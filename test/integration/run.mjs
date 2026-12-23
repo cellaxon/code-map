@@ -1,4 +1,6 @@
 // npm run test:integration [-- trusted|untrusted] : drives the built extension inside a real VS Code.
+// CODEMAP_TEST_ONLY: runs the tests whose name contains this. CODEMAP_TEST_PROJECT: another project to open, in place;
+// combine it with a test that does not depend on the fixture, such as "responsive".
 // CODEMAP_VSCODE: executable to use; otherwise the version in CODEMAP_VSCODE_VERSION (default: stable) is downloaded.
 import * as esbuild from 'esbuild'
 import { downloadAndUnzipVSCode } from '@vscode/test-electron'
@@ -17,10 +19,12 @@ await esbuild.build({ ...nodeBundle, entryPoints: [join(root, 'test/integration/
 
 async function run(mode) {
   const dir = mkdtempSync(join(tmpdir(), 'codemap-it-'))
-  const project = join(dir, 'shop')
+  const project = process.env.CODEMAP_TEST_PROJECT ? resolve(process.env.CODEMAP_TEST_PROJECT) : join(dir, 'shop')
   const report = join(dir, 'report.txt')
-  cpSync(join(root, 'test/fixtures/basic'), project, { recursive: true })
-  writeFileSync(join(project, 'pom.xml'), '<project/>\n')
+  if (!process.env.CODEMAP_TEST_PROJECT) {
+    cpSync(join(root, 'test/fixtures/basic'), project, { recursive: true })
+    writeFileSync(join(project, 'pom.xml'), '<project/>\n')
+  }
   mkdirSync(join(dir, 'user/User'), { recursive: true })
   writeFileSync(join(dir, 'user/User/settings.json'), JSON.stringify({ 'security.workspace.trust.startupPrompt': 'never', 'telemetry.telemetryLevel': 'off' }))
   const env = { ...process.env, CODEMAP_TEST_MODE: mode, CODEMAP_TEST_REPORT: report }

@@ -101,7 +101,8 @@ const trusted: Record<string, () => Promise<void>> = {
   },
   'keeps the extension host responsive while it analyses': async () => {
     const api = await start()
-    const [, project] = only(api.projects)
+    const project = await until('a project', () => [...api.projects.values()][0])
+    await project.ready()
     let worst = 0
     let last = performance.now()
     const timer = setInterval(() => {
@@ -109,9 +110,10 @@ const trusted: Record<string, () => Promise<void>> = {
       worst = Math.max(worst, now - last - 10)
       last = now
     }, 10)
+    const started = last
     await project.reanalyse()
     clearInterval(timer)
-    report(`     longest pause ${worst.toFixed(0)} ms`)
+    report(`     longest pause ${worst.toFixed(0)} ms in ${(performance.now() - started).toFixed(0)} ms`)
     assert.ok(worst < 250)
   },
   'offers the MCP server, whose tools answer': async () => {
@@ -145,9 +147,10 @@ export async function run(): Promise<void> {
   let failed = 0
   const tests = process.env.CODEMAP_TEST_MODE === 'untrusted' ? untrusted : trusted
   for (const [name, test] of Object.entries(tests)) {
+    if (!name.includes(process.env.CODEMAP_TEST_ONLY ?? '')) continue
     const started = performance.now()
     try {
-      await Promise.race([test(), new Promise((_, fail) => setTimeout(() => fail(new Error('timed out')), 40_000))])
+      await Promise.race([test(), new Promise((_, fail) => setTimeout(() => fail(new Error('timed out')), 120_000))])
       report(`ok   ${name} (${Math.round(performance.now() - started)} ms)`)
     } catch (e) {
       failed++
