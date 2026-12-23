@@ -1,6 +1,8 @@
 // Every text shown outside package.json, in English and Korean. The webview, the CLI, the MCP server
 // and the extension all use this file, so a remark reads the same everywhere.
 
+import type { Progress } from '../core/types'
+
 const en = {
   // kinds of nodes
   'kind.endpoint': 'Endpoint',
@@ -61,6 +63,11 @@ const en = {
   // map view
   'ui.title': 'Code Map',
   'ui.loading': 'Analysing…',
+  'progress.scan': 'Looking for source files: {files} found in {folders} folders',
+  'progress.read': 'Reading files: {done} of {total} ({percent}%)',
+  'progress.build': 'Connecting the code of {files} files',
+  'progress.elapsed': '{seconds} s',
+  'progress.still': '{seconds} s, no progress for {quiet} s',
   'ui.stats': '{classes} classes · {mappers} mapper XML',
   'ui.filter': 'Find an API, class, mapper or SQL',
   'ui.noMatch': 'Nothing found.',
@@ -104,7 +111,6 @@ const en = {
   // extension
   'ext.status': 'Code Map: {endpoints} endpoints',
   'ext.statusGaps': 'Code Map: {endpoints} endpoints, {gaps} gaps',
-  'ext.analysing': 'Code Map: analysing…',
   'ext.noFolder': 'Open a folder with a Java Spring project first.',
   'ext.pickFolder': 'Which project?',
   'ext.noMethod': 'There is no analysed method at the cursor.',
@@ -194,6 +200,11 @@ const ko: Record<MessageKey, string> = {
   'store.invalidEntries': '.codemap/links.json의 기록 일부가 형식에 맞지 않아 건너뛰었습니다.',
   'ui.title': 'Code Map',
   'ui.loading': '분석 중…',
+  'progress.scan': '소스 파일 찾는 중: 폴더 {folders}개에서 {files}개 발견',
+  'progress.read': '파일 읽는 중: {total}개 중 {done}개 ({percent}%)',
+  'progress.build': '파일 {files}개의 코드를 연결하는 중',
+  'progress.elapsed': '{seconds}초 경과',
+  'progress.still': '{seconds}초 경과, {quiet}초째 변화 없음',
   'ui.stats': '클래스 {classes} · Mapper XML {mappers}',
   'ui.filter': 'API, 클래스, Mapper, SQL 찾기',
   'ui.noMatch': '찾은 것이 없습니다.',
@@ -236,7 +247,6 @@ const ko: Record<MessageKey, string> = {
   'ui.error': '문제가 생겼습니다: {message}',
   'ext.status': 'Code Map: 엔드포인트 {endpoints}',
   'ext.statusGaps': 'Code Map: 엔드포인트 {endpoints}, 빈 곳 {gaps}',
-  'ext.analysing': 'Code Map: 분석 중…',
   'ext.noFolder': 'Java Spring 프로젝트 폴더를 먼저 여세요.',
   'ext.pickFolder': '어느 프로젝트인가요?',
   'ext.noMethod': '커서 위치에 분석된 메서드가 없습니다.',
@@ -274,6 +284,12 @@ export const toLocale = (language: string | undefined): Locale => (language?.toL
 export function translator(locale: Locale): Translate {
   const texts = locale === 'ko' ? ko : en
   return (key, params = {}) => texts[key].replace(/\{(\w+)\}/g, (all, name: string) => (name in params ? String(params[name]) : all))
+}
+
+export function progressText(t: Translate, p: Progress): string {
+  if (p.phase === 'scan') return t('progress.scan', { folders: p.folders, files: p.files })
+  if (p.phase === 'build') return t('progress.build', { files: p.files })
+  return t('progress.read', { done: p.done, total: p.total, percent: Math.floor((100 * p.done) / p.total) })
 }
 
 /** Text for an error thrown by the core, or its own message when it is something else. */

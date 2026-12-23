@@ -45,6 +45,9 @@ body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font: v
 #app { height: 100vh; display: grid; grid-template: minmax(0, 1fr) / 300px minmax(0, 1fr) 320px; }
 #message { position: fixed; inset: 0; padding: 48px; background: var(--bg); z-index: 3; }
 #message > * { max-width: 60ch; }
+.progress { display: grid; gap: 8px; }
+.progress p { margin: 0; min-height: 1.45em; font-variant-numeric: tabular-nums; }
+progress { width: 100%; height: 6px; accent-color: var(--vscode-progressBar-background, var(--accent)); }
 [hidden] { display: none !important; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
 button:disabled { opacity: .35; cursor: default; }

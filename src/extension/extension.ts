@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import * as vscode from 'vscode'
-import type { EndpointRef, MethodHit } from '../core/types'
-import { toLocale, translator } from '../shared/messages'
+import type { EndpointRef, MethodHit, Progress } from '../core/types'
+import { progressText, toLocale, translator } from '../shared/messages'
 import { MapPanel, VIEW_TYPE, type PanelContext } from './map-panel'
 import { registerMcpServers } from './mcp-provider'
 import { Project } from './project'
@@ -67,7 +67,8 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
   }
   const analyseAll = async (): Promise<void> => {
     for (const folder of await buildFolders()) {
-      await projectOf(folder).ready().catch((e: unknown) => log.error(e instanceof Error ? e : String(e)))
+      const project = projectOf(folder)
+      await whileAnalysing(project, () => project.ready()).then(undefined, (e: unknown) => log.error(e instanceof Error ? e : String(e)))
     }
   }
 
@@ -111,14 +112,25 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
       })
     context.subscriptions.push(vscode.commands.registerCommand(id, guarded))
   }
-  const whileAnalysing = <T>(work: () => Promise<T>): Thenable<T> => vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: t('ext.analysing') }, work)
+  const whileAnalysing = <T>(project: Project, work: () => Promise<T>): Thenable<T> =>
+    vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: 'Code Map' }, async (shown) => {
+      const show = (p: Progress): void => shown.report({ message: progressText(t, p) })
+      if (project.progress) show(project.progress)
+      else shown.report({ message: t('ui.loading') })
+      const listener = project.onDidProgress(show)
+      try {
+        return await work()
+      } finally {
+        listener.dispose()
+      }
+    })
 
   const methodAtCursor = async (): Promise<{ project: Project; hit: MethodHit } | undefined> => {
     const editor = vscode.window.activeTextEditor
     const folder = editor && vscode.workspace.getWorkspaceFolder(editor.document.uri)
     const project = folder?.uri.scheme === 'file' ? projectOf(folder) : undefined
     const at = editor && project && { file: project.relative(editor.document.uri), line: editor.selection.active.line + 1 }
-    const hit = at && (await whileAnalysing(() => project.request('methodAt', at)))
+    const hit = at && (await whileAnalysing(project, () => project.request('methodAt', at)))
     if (project && hit) return { project, hit }
     void vscode.window.showInformationMessage(t('ext.noMethod'))
     return undefined
@@ -154,7 +166,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
   })
   command('codemap.reanalyse', async () => {
     const project = await pickProject()
-    if (project) await whileAnalysing(() => project.reanalyse())
+    if (project) await whileAnalysing(project, () => project.reanalyse())
   })
 
   // --- life cycle -----------------------------------------------------------------------------------------------

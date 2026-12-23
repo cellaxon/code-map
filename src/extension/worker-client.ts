@@ -1,5 +1,6 @@
 import { Worker } from 'node:worker_threads'
-import type { WorkerData, WorkerMethod, WorkerRequests } from './worker-protocol'
+import type { Progress } from '../core/types'
+import type { WorkerData, WorkerMethod, WorkerProgress, WorkerRequests } from './worker-protocol'
 
 /** Talks to the worker. One that died is replaced at the next request. */
 export class WorkerClient {
@@ -10,6 +11,7 @@ export class WorkerClient {
   constructor(
     private readonly script: string,
     private readonly data: WorkerData,
+    private readonly onProgress: (p: Progress) => void,
   ) {}
 
   request<M extends WorkerMethod>(method: M, params: WorkerRequests[M]['params']): Promise<WorkerRequests[M]['result']> {
@@ -25,7 +27,8 @@ export class WorkerClient {
   private start(): Worker {
     const worker = new Worker(this.script, { workerData: this.data })
     let failure = new Error('the analysis stopped')
-    worker.on('message', (m: { id: number; result: never } | { id: number; error: string }) => {
+    worker.on('message', (m: { id: number; result: never } | { id: number; error: string } | WorkerProgress) => {
+      if ('progress' in m) return this.onProgress(m.progress)
       const w = this.waiting.get(m.id)
       this.waiting.delete(m.id)
       if ('error' in m) w?.fail(new Error(m.error))

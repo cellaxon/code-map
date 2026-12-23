@@ -1,5 +1,5 @@
 import { openGaps, type EndpointInfo, type EndpointRef, type Flow, type FlowEdge, type FlowNode, type FoundCode, type ProjectSummary, type RecordInfo, type TypeRef } from '../core/types'
-import { errorText, toLocale, translator } from '../shared/messages'
+import { errorText, progressText, toLocale, translator } from '../shared/messages'
 import { h, icon, iconButton } from './dom'
 import { describe, GraphView, type Direction, type View } from './graph'
 import { groupEndpoints } from './groups'
@@ -18,6 +18,9 @@ interface State {
   direction?: Direction
   view?: View
 }
+
+/** After this long without news, the page says so: large projects take long, but they keep moving. */
+const QUIET_S = 5
 
 const host = connect()
 const t = translator(toLocale(document.documentElement.lang))
@@ -430,15 +433,51 @@ function showEmpty(): void {
   showMessage(h('h1', {}, t('ui.empty')), h('p', {}, t('ui.emptyWhy')))
 }
 
+/** Shows how far the first analysis is, until the function it returns is called. */
+function showProgress(): () => void {
+  const what = h('p', {}, t('ui.loading'))
+  const bar = h('progress', { max: 1 })
+  bar.setAttribute('aria-label', t('ui.loading'))
+  const at = h('p', { className: 'muted small cut' })
+  const time = h('p', { className: 'muted small' })
+  const started = performance.now()
+  let moved = started
+  let running = true
+  const tick = (): void => {
+    const now = performance.now()
+    const seconds = Math.floor((now - started) / 1000)
+    const quiet = Math.floor((now - moved) / 1000)
+    time.textContent = t(quiet >= QUIET_S ? 'progress.still' : 'progress.elapsed', { seconds, quiet })
+  }
+  const timer = setInterval(tick, 1000)
+  tick()
+  showMessage(h('div', { className: 'progress' }, what, bar, at, time))
+  host.onEvent((e) => {
+    if (!running || e.event !== 'progress') return
+    const { progress: p } = e
+    moved = performance.now()
+    what.textContent = progressText(t, p)
+    at.textContent = at.title = 'at' in p ? p.at : ''
+    // Only reading has a known end; the bar of the other phases just moves.
+    if (p.phase === 'read') bar.value = p.done / p.total
+    else bar.removeAttribute('value')
+    tick()
+  })
+  return () => {
+    running = false
+    clearInterval(timer)
+  }
+}
+
 async function start(): Promise<void> {
-  showMessage(h('p', { className: 'muted' }, t('ui.loading')))
+  const stopProgress = showProgress()
   if (saved.direction === 'TB') graph.turn()
-  project = await host.request('project', {})
+  project = await host.request('project', {}).finally(stopProgress)
   let shown: { endpoint: string; node?: string } | undefined
   let ready = false
   host.onEvent((e) => {
     if (e.event === 'changed') run(reload())
-    else {
+    else if (e.event === 'show') {
       shown = e
       if (ready) run(showEndpoint(e.endpoint, e.node ? { node: e.node } : {}))
     }

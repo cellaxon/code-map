@@ -17,7 +17,7 @@ export const isAnalysedPath = (file: string): boolean =>
   /\.(java|xml)$/.test(file) && !TEST_SOURCES.test(file) && !file.split('/').slice(0, -1).some((d) => d.startsWith('.') || SKIP_DIRS.has(d))
 
 /** Lists Java and XML files. Symbolic links are not followed; folders that cannot be read are skipped. */
-export async function listSources(root: string): Promise<SourceFile[]> {
+export async function listSources(root: string, onFolder?: (folder: string, folders: number, files: number) => void): Promise<SourceFile[]> {
   const out: SourceFile[] = []
   const add = async (file: string): Promise<void> => {
     try {
@@ -27,8 +27,10 @@ export async function listSources(root: string): Promise<SourceFile[]> {
       // deleted since it was listed
     }
   }
+  let folders = 0
   const walk = async (dir: string): Promise<void> => {
     const entries = await readdir(join(root, dir), { withFileTypes: true }).catch((): Dirent[] => [])
+    onFolder?.(dir, ++folders, out.length)
     await Promise.all(
       entries.map((e) => {
         const path = dir ? `${dir}/${e.name}` : e.name

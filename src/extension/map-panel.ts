@@ -22,6 +22,8 @@ export class MapPanel {
   /** The page listens only after it has received the project; until then an event would be lost. */
   private listening = false
   private pending?: HostEvent
+  /** The page has asked for the project and shows how far the analysis is. */
+  private waiting = false
 
   static create(project: Project, context: PanelContext): MapPanel {
     const title = vscode.workspace.workspaceFolders?.length === 1 ? 'Code Map' : `Code Map: ${project.folder.name}`
@@ -41,6 +43,11 @@ export class MapPanel {
       webview.onDidReceiveMessage((m: RequestMessage) => void this.receive(m)),
       project.onDidChange(() => {
         if (this.listening) this.send({ event: 'changed' })
+      }),
+    )
+    this.disposables.push(
+      project.onDidProgress((progress) => {
+        if (this.waiting) this.send({ event: 'progress', progress })
       }),
     )
     panel.onDidDispose(() => this.disposables.forEach((d) => d.dispose()))
@@ -67,6 +74,11 @@ export class MapPanel {
   }
 
   private async receive({ id, method, params }: RequestMessage): Promise<void> {
+    if (method === 'project' && !this.listening) {
+      this.waiting = true
+      const { progress } = this.project
+      if (progress) this.send({ event: 'progress', progress })
+    }
     try {
       if (!METHODS.includes(method)) throw new Error(`unknown request: ${String(method)}`)
       this.send({ id, result: await this.answer(method, params) })
@@ -76,6 +88,8 @@ export class MapPanel {
       this.pending = undefined
     } catch (e) {
       this.send({ id, error: e instanceof Error ? e.message : String(e) })
+    } finally {
+      if (method === 'project') this.waiting = false
     }
   }
 

@@ -4,7 +4,7 @@ import { analyze, type Analysis, type FileCache } from '../core/analyze'
 import { answer, knownFile } from '../core/requests'
 import { openGaps } from '../core/types'
 import { errorText, toLocale, translator } from '../shared/messages'
-import type { Overview, WorkerData, WorkerRequest, WorkerRequests } from './worker-protocol'
+import type { Overview, WorkerData, WorkerProgress, WorkerRequest, WorkerRequests } from './worker-protocol'
 
 const { root, wasmDir, locale } = workerData as WorkerData
 const t = translator(toLocale(locale))
@@ -21,7 +21,7 @@ function refresh(full: boolean): Promise<Overview> {
 
 async function update(full: boolean): Promise<Overview> {
   if (full) cache.clear()
-  analysis = await analyze(root, { wasmDir, cache })
+  analysis = await analyze(root, { wasmDir, cache, onProgress: (progress) => parentPort?.postMessage({ progress } satisfies WorkerProgress) })
   const { endpoints, gaps } = analysis.summary
   return { endpoints: endpoints.length, gaps: openGaps(gaps) }
 }

@@ -191,3 +191,10 @@ export interface MethodHit {
   /** Endpoints whose path contains this method. */
   reach: EndpointRef[]
 }
+
+/** How far an analysis has come. */
+export type Progress =
+  | { phase: 'scan'; folders: number; files: number; at: string }
+  /** `done` of `total` new or changed files have been read; `at` is the one being parsed. */
+  | { phase: 'read'; done: number; total: number; at: string }
+  | { phase: 'build'; files: number }

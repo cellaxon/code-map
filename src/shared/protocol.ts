@@ -1,5 +1,5 @@
 // Messages between the map view and whatever hosts it: the extension, or the CLI's local server.
-import type { EndpointRef, Flow, FoundCode, ProjectSummary } from '../core/types'
+import type { EndpointRef, Flow, FoundCode, Progress, ProjectSummary } from '../core/types'
 
 export interface SourceExcerpt {
   /** Line number of the first line. */
@@ -28,6 +28,8 @@ export interface RequestMessage {
 export type ResponseMessage = { id: number; result: unknown } | { id: number; error: string }
 
 export type HostEvent =
+  /** Sent only until the first answer to `project`. */
+  | { event: 'progress'; progress: Progress }
   /** The map was recomputed. */
   | { event: 'changed' }
   /** Show this endpoint, and optionally select one node of its path. */

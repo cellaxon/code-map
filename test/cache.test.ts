@@ -2,6 +2,7 @@ import { rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { analyze, type Analysis, type FileCache } from '../src/core/analyze'
+import type { Progress } from '../src/core/types'
 import { fixture, tempProject, wasmDir } from './helpers/project'
 
 const freeze = (value: unknown): void => {
@@ -33,4 +34,17 @@ it('reads only what changed, and forgets deleted files', async () => {
   expect(await run()).toEqual({ read: 1, paths: ['/changed'], files: 2 })
   rmSync(join(root, 'src/a/C.java'))
   expect(await run()).toEqual({ read: 0, paths: [], files: 1 })
+})
+
+it('reports how far it is, and names the phases in order', async () => {
+  const seen: Progress[] = []
+  const cache: FileCache = new Map()
+  const run = () => analyze(fixture('basic'), { wasmDir, cache, onProgress: (p) => seen.push(p) })
+  const { filesRead } = (await run()).timings
+  expect([...new Set(seen.map((p) => p.phase))]).toEqual(['scan', 'read', 'build'])
+  expect(seen.find((p) => p.phase === 'read')).toMatchObject({ done: 0, total: filesRead })
+  // Nothing has changed, so nothing is read.
+  seen.length = 0
+  await run()
+  expect(seen.map((p) => p.phase)).not.toContain('read')
 })

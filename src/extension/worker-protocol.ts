@@ -1,6 +1,6 @@
 // Messages between the extension host and the worker that holds the map of one project.
 import type { AnalysisMethod } from '../core/requests'
-import type { MethodHit } from '../core/types'
+import type { MethodHit, Progress } from '../core/types'
 import type { Requests } from '../shared/protocol'
 
 export interface WorkerData {
@@ -21,6 +21,10 @@ export interface WorkerRequests extends Pick<Requests, AnalysisMethod> {
   methodAt: { params: { file: string; line: number }; result: MethodHit | null }
   /** Checks that a file named by the map view is one that was analysed. */
   locate: { params: { file: string; line: number }; result: { file: string; line: number } }
+}
+/** Sent without being asked while an analysis runs. */
+export interface WorkerProgress {
+  progress: Progress
 }
 export type WorkerMethod = keyof WorkerRequests
 

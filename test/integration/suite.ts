@@ -101,6 +101,18 @@ const trusted: Record<string, () => Promise<void>> = {
     rmSync(folder, { recursive: true })
     await until('the endpoint to go', () => project.overview?.endpoints === before)
   },
+  'tells how many files have been read': async () => {
+    const api = await start()
+    const [, project] = only(api.projects)
+    const phases: string[] = []
+    const listener = project.onDidProgress((p) => phases.push(p.phase === 'read' ? `read ${p.done} of ${p.total}` : p.phase))
+    await project.reanalyse()
+    listener.dispose()
+    assert.equal(phases[0], 'scan')
+    assert.match(phases.find((p) => p.startsWith('read')) ?? '', /^read 0 of [1-9]/)
+    assert.equal(phases.at(-1), 'build')
+    assert.equal(project.progress, undefined)
+  },
   'keeps the extension host responsive while it analyses': async () => {
     const api = await start()
     const project = await until('a project', () => [...api.projects.values()][0])

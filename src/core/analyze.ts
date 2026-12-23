@@ -10,7 +10,7 @@ import { findSnippet, loadRecords, rangeHash, type CodeRecord, type StoreProblem
 import { Resolver } from './resolver'
 import { listSources, loadSource, readAhead, readSource, splitLines, type SourceFile, type SourceText } from './source-files'
 import { createJavaParser } from './syntax'
-import type { EndpointRef, FileProblem, Flow, FoundCode, MethodHit, ProjectSummary, TypeRef } from './types'
+import type { EndpointRef, FileProblem, Flow, FoundCode, MethodHit, Progress, ProjectSummary, TypeRef } from './types'
 
 export interface AnalyzeOptions {
   /** Folder that holds web-tree-sitter.wasm and tree-sitter-java.wasm. */
@@ -18,6 +18,8 @@ export interface AnalyzeOptions {
   maxDepth?: number
   /** Keep and pass the same map to read only changed files the next time. */
   cache?: FileCache
+  /** Called at every change of phase, and at most every 100 ms within one. */
+  onProgress?: (p: Progress) => void
 }
 /** What one file contributes to the map. Later steps must not change it. */
 export interface ExtractedFile {
@@ -37,7 +39,21 @@ export interface Timings {
 }
 
 const YIELD_EVERY_MS = 30
+const REPORT_EVERY_MS = 100
 const nextTurn = (): Promise<void> => new Promise((done) => setImmediate(done))
+
+/** Passes on the first report of each phase and then only one now and then: there may be thousands. */
+function throttle(report: AnalyzeOptions['onProgress']): (p: Progress) => void {
+  let phase = ''
+  let last = 0
+  return (p) => {
+    const now = performance.now()
+    if (!report || (p.phase === phase && now - last < REPORT_EVERY_MS)) return
+    phase = p.phase
+    last = now
+    report(p)
+  }
+}
 
 function extract(parser: Parser, { file, mtimeMs, size }: SourceFile, source: SourceText | Error): ExtractedFile {
   const problems: FileProblem[] = []
@@ -64,7 +80,7 @@ function extract(parser: Parser, { file, mtimeMs, size }: SourceFile, source: So
 }
 
 /** Brings the cache in line with the files on disk: reads new and changed files, forgets deleted ones. */
-async function updateCache(cache: FileCache, sources: SourceFile[], root: string, wasmDir: string): Promise<number> {
+async function updateCache(cache: FileCache, sources: SourceFile[], root: string, wasmDir: string, report: (p: Progress) => void): Promise<number> {
   const listed = new Set(sources.map((s) => s.file))
   for (const file of cache.keys()) if (!listed.has(file)) cache.delete(file)
   const changed = sources.filter((s) => {
@@ -80,7 +96,11 @@ async function updateCache(cache: FileCache, sources: SourceFile[], root: string
       s,
       source: await loadSource(root, s.file).catch((e: unknown) => (e instanceof Error ? e : new Error(String(e)))),
     })
+    let done = 0
+    report({ phase: 'read', done, total: changed.length, at: changed[0]?.file ?? '' })
     for await (const { s, source } of readAhead(changed, load)) {
+      // Before parsing, so that a file that takes long is the one named.
+      report({ phase: 'read', done: done++, total: changed.length, at: s.file })
       cache.set(s.file, extract(parser, s, source))
       if (performance.now() - lastYield > YIELD_EVERY_MS) {
         await nextTurn()
@@ -96,9 +116,10 @@ async function updateCache(cache: FileCache, sources: SourceFile[], root: string
 /** Analyses a project folder. Yields between files so that the calling thread can answer messages. */
 export async function analyze(root: string, options: AnalyzeOptions): Promise<Analysis> {
   const started = performance.now()
-  const sources = await listSources(root)
+  const report = throttle(options.onProgress)
+  const sources = await listSources(root, (at, folders, files) => report({ phase: 'scan', folders, files, at }))
   const cache = options.cache ?? new Map<string, ExtractedFile>()
-  const filesRead = await updateCache(cache, sources, root, options.wasmDir)
+  const filesRead = await updateCache(cache, sources, root, options.wasmDir, report)
   const java: JavaFileData[] = []
   const mappers: MapperFileData[] = []
   const problems: FileProblem[] = []
@@ -112,6 +133,7 @@ export async function analyze(root: string, options: AnalyzeOptions): Promise<An
     if (known.java || known.mapper) files.add(file)
   }
   const extracted = performance.now()
+  report({ phase: 'build', files: files.size })
   const program = new Program(java, mappers)
   const handlers = findEndpoints(program)
   const { entries, problem } = loadRecords(root)
