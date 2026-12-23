@@ -1,0 +1,165 @@
+// Adding and confirming records. A record is accepted only when it points at code the analysis can see.
+import type { Analysis } from './analyze'
+import { CodeMapError } from './errors'
+import type { MethodInfo } from './program'
+import {
+  ENTRY_TYPES,
+  newRecordId,
+  rangeHash,
+  snippetAt,
+  today,
+  updateRecord,
+  updateRecords,
+  type EntryRecord,
+  type EntryType,
+  type LinkRecord,
+} from './records'
+import { readSource, splitLines } from './source-files'
+
+export interface EntryPointInput {
+  type: string
+  name: string
+  class: string
+  /** Name, or name with parameter types when it is overloaded: "handle(String)". */
+  method: string
+  /** "METHOD /path", an endpoint ID, or "*". */
+  appliesTo?: string[]
+  note?: string
+}
+export interface LinkInput {
+  fromClass: string
+  fromMethod: string
+  toClass: string
+  toMethod: string
+  /** Line inside the calling method that shows the connection. */
+  line: number
+  note?: string
+}
+type Author = 'agent' | 'human'
+
+const linesOf = (a: Analysis, m: MethodInfo): string[] => splitLines(readSource(a.root, m.owner.file).text)
+
+function findMethods(a: Analysis, className: string, method: string): MethodInfo[] {
+  const classes = a.classesNamed(className.trim())
+  const [cls] = classes
+  if (!cls) throw new CodeMapError('classNotFound', { class: className })
+  if (classes.length > 1) throw new CodeMapError('classAmbiguous', { class: className, candidates: classes.map((c) => c.id).join(', ') })
+  const wanted = method.replace(/\s+/g, '')
+  const byName = cls.methods.filter((m) => m.name === wanted || m.id.slice(m.id.indexOf('#') + 1) === wanted)
+  if (byName.length) return byName
+  throw new CodeMapError('methodNotFound', { class: cls.fqn, method, methods: [...new Set(cls.methods.map((m) => m.name))].join(', ') })
+}
+
+function single(found: MethodInfo[], method: string): MethodInfo {
+  const [first] = found
+  if (first && found.length === 1) return first
+  throw new CodeMapError('methodAmbiguous', { method, candidates: found.map((m) => m.id.slice(m.id.indexOf('#') + 1)).join(', ') })
+}
+
+export function addEntryPoint(a: Analysis, input: EntryPointInput, by: Author = 'agent'): EntryRecord {
+  if (!(ENTRY_TYPES as readonly string[]).includes(input.type)) throw new CodeMapError('entryType', { types: ENTRY_TYPES.join(', ') })
+  const name = input.name?.trim()
+  if (!name) throw new CodeMapError('nameRequired')
+  const found = findMethods(a, input.class ?? '', input.method ?? '')
+  const withBody = found.filter((m) => m.hasBody)
+  if (!withBody.length) throw new CodeMapError('noBody', { method: input.method })
+  const m = single(withBody, input.method)
+  const appliesTo = endpointIds(a, input.appliesTo ?? [])
+  const record: EntryRecord = {
+    id: newRecordId(),
+    type: 'entry',
+    entryType: input.type as EntryType,
+    name,
+    method: m.id,
+    appliesTo,
+    file: m.owner.file,
+    line: m.line,
+    snippet: snippetAt(linesOf(a, m), m.line),
+    hash: rangeHash(linesOf(a, m), m),
+    note: input.note ?? '',
+    addedBy: by,
+    addedAt: today(),
+  }
+  updateRecords(a.root, (entries) => {
+    const same = entries.find((e) => e.type === 'entry' && e.method === record.method && e.name === name)
+    if (same) throw new CodeMapError('duplicate', { id: same.id })
+    return [...entries, record]
+  })
+  return record
+}
+
+function endpointIds(a: Analysis, wanted: string[]): string[] {
+  const own = a.graph.endpoints.filter((e) => !e.source)
+  const unknown: string[] = []
+  const ids = wanted.flatMap((w) => {
+    if (w === '*') return ['*']
+    const hits = own.filter((e) => e.id === w || `${e.http} ${e.path}`.toLowerCase() === w.trim().toLowerCase())
+    if (!hits.length) unknown.push(w)
+    return hits.map((e) => e.id)
+  })
+  if (unknown.length) throw new CodeMapError('unknownEndpoints', { endpoints: unknown.join(', ') })
+  return [...new Set(ids)]
+}
+
+export function addLink(a: Analysis, input: LinkInput, by: Author = 'agent'): LinkRecord {
+  const candidates = findMethods(a, input.fromClass ?? '', input.fromMethod ?? '').filter((m) => m.hasBody)
+  if (!candidates.length) throw new CodeMapError('noBody', { method: input.fromMethod })
+  const line = Number(input.line)
+  // The line also tells overloads apart.
+  const from = candidates.find((m) => line >= m.start && line <= m.endLine)
+  if (!from) throw new CodeMapError('lineOutside', { line: String(input.line), ranges: candidates.map((m) => `${m.start}-${m.endLine}`).join(', ') })
+  const to = callee(a, input)
+  const lines = linesOf(a, from)
+  const record: LinkRecord = {
+    id: newRecordId(),
+    type: 'link',
+    from: from.id,
+    to: to.id,
+    file: from.owner.file,
+    line,
+    snippet: snippetAt(lines, line),
+    hash: rangeHash(lines, from),
+    note: input.note ?? '',
+    addedBy: by,
+    addedAt: today(),
+  }
+  updateRecords(a.root, (entries) => {
+    const same = entries.find((e) => e.type === 'link' && e.from === record.from && e.to === record.to)
+    if (same) throw new CodeMapError('duplicate', { id: same.id })
+    return [...entries, record]
+  })
+  return record
+}
+
+/** The called method. For an interface with one implementation that is the implementation. */
+function callee(a: Analysis, input: LinkInput): MethodInfo {
+  const { program } = a
+  const to = single(findMethods(a, input.toClass ?? '', input.toMethod ?? ''), input.toMethod)
+  const role = program.role(to.owner)
+  if (to.hasBody || role === 'mapper' || role === 'repository') return to
+  const signature = to.id.slice(to.id.indexOf('#'))
+  const impls = program.implementersOf(to.owner).flatMap((c) => c.methods.filter((m) => m.hasBody && m.id.endsWith(signature)))
+  if (impls.length > 1) throw new CodeMapError('severalImpl', { method: `${to.owner.name}.${to.name}`, candidates: impls.map((m) => m.owner.fqn).join(', ') })
+  return impls[0] ?? to
+}
+
+/** A person looked at the record and the code and agrees: pin the evidence to the current code. */
+export function confirmRecord(a: Analysis, id: string): void {
+  const r = a.records.find((x) => x.id === id)
+  if (!r) throw new CodeMapError('noRecord', { id })
+  const evidence = a.program.methodById.get(r.type === 'entry' ? r.method : r.from)
+  if (!evidence || r.status === 'broken') throw new CodeMapError('recordBroken', { id })
+  const lines = linesOf(a, evidence)
+  // A link whose evidence line is gone cannot be confirmed as it stands: it has to be recorded again.
+  if (r.type === 'link' && r.status === 'stale') throw new CodeMapError('evidenceGone', { id })
+  const known = new Set(['*', ...a.graph.endpoints.map((e) => e.id)])
+  if (r.type === 'entry' && !r.appliesTo.every((e) => known.has(e))) throw new CodeMapError('evidenceGone', { id })
+  updateRecord(a.root, id, {
+    confirmed: true,
+    confirmedAt: today(),
+    file: evidence.owner.file,
+    line: r.line,
+    snippet: snippetAt(lines, r.line),
+    hash: rangeHash(lines, evidence),
+  })
+}
