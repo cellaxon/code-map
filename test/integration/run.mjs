@@ -10,7 +10,8 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { nodeBundle } from '../../scripts/bundle-options.mjs'
 
-const TIMEOUT_MS = 150_000
+// Generous: starting and closing a window takes minutes on a slow disk.
+const TIMEOUT_MS = 300_000
 const root = resolve(import.meta.dirname, '../..')
 const wanted = process.argv.slice(2)
 const modes = wanted.length ? wanted : ['trusted', 'untrusted']

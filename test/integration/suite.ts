@@ -42,7 +42,9 @@ async function cursorAt(file: string, text: string): Promise<void> {
 }
 const mcpTools = (): string[] => vscode.lm.tools.map((t) => t.name).filter((n) => n.startsWith('mcp_'))
 /** Starts every known MCP server, as an agent session would. */
-const startServers = (): Thenable<unknown> => vscode.commands.executeCommand('workbench.mcp.startServer', '*', { autoTrustChanges: true, waitForLiveTools: true })
+const startServers = (): Promise<unknown> =>
+  // Older versions know only the first form.
+  Promise.all(['cellaxon.cellaxon-code-map/CELLAXON Code Map', '*'].map((id) => vscode.commands.executeCommand('workbench.mcp.startServer', id, { autoTrustChanges: true, waitForLiveTools: true })))
 
 const trusted: Record<string, () => Promise<void>> = {
   'analyses in the background and shows the status bar': async () => {
@@ -117,8 +119,9 @@ const trusted: Record<string, () => Promise<void>> = {
     assert.ok(worst < 250)
   },
   'offers the MCP server, whose tools answer': async () => {
-    await startServers()
-    const name = await until('the tools', () => mcpTools().find((n) => n.endsWith('list_endpoints')))
+    // The servers become known some time after activation, and starting an unknown one does nothing.
+    const retry = setInterval(() => void startServers(), 1000)
+    const name = await until('the tools', () => mcpTools().find((n) => n.endsWith('list_endpoints'))).finally(() => clearInterval(retry))
     assert.equal(mcpTools().length, 7)
     const result = await vscode.lm.invokeTool(name, { input: {}, toolInvocationToken: undefined })
     const text = result.content.map((c) => (c instanceof vscode.LanguageModelTextPart ? c.value : '')).join('')
