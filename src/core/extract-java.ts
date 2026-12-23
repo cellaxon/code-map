@@ -154,7 +154,10 @@ function declareClass(n: Node, outer: string | undefined, data: JavaFileData): v
   const body = n.childForFieldName('body')
   const members = (body ? kids(body) : []).flatMap((m) => (m.type === 'enum_body_declarations' ? kids(m) : [m]))
   for (const m of members) {
-    if (m.type === 'field_declaration' || m.type === 'constant_declaration') {
+    if (m.type === 'enum_constant') {
+      const constant = m.childForFieldName('name')?.text
+      if (constant) cls.fields[constant] = name
+    } else if (m.type === 'field_declaration' || m.type === 'constant_declaration') {
       for (const d of kids(m)) {
         const field = d.type === 'variable_declarator' ? d.childForFieldName('name')?.text : undefined
         if (field) cls.fields[field] = declaredType(m.childForFieldName('type'), d)
