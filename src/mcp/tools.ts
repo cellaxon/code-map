@@ -120,19 +120,12 @@ export function createTools(locale: Locale): Tool[] {
       annotations: { readOnlyHint: true },
       run: (a, args) => {
         const f = text(args.name).toLowerCase()
-        const found = new Map<string, TypeRef & Partial<FlowNode>>()
-        for (const flow of a.graph.flows.values()) {
-          for (const n of flow.nodes) {
-            for (const x of [n, ...(n.types ?? [])] as (TypeRef & Partial<FlowNode>)[]) {
-              if (x.kind !== 'endpoint' && !found.has(x.id) && `${x.label} ${x.file} ${x.sub ?? ''}`.toLowerCase().includes(f)) found.set(x.id, x)
-            }
-          }
-        }
-        if (!found.size) return m.noItem
-        const out = [...found.values()]
+        const found = a.graph.items().filter((x) => `${x.label} ${x.file} ${x.sub ?? ''}`.toLowerCase().includes(f))
+        if (!found.length) return m.noItem
+        const out = found
           .slice(0, MAX_USAGES)
           .map((n) => [`[${tag(n)}] ${n.label}  ${n.file}:${n.line}`, ...a.reach(n.id).map((e) => `    ${e.http} ${e.path}`)].join('\n'))
-        if (found.size > MAX_USAGES) out.push(fill(m.more, { count: found.size - MAX_USAGES }))
+        if (found.length > MAX_USAGES) out.push(fill(m.more, { count: found.length - MAX_USAGES }))
         return `${out.join('\n')}\n\n${coverage(a)}`
       },
     },

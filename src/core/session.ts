@@ -1,12 +1,13 @@
 import { statSync } from 'node:fs'
 import { join } from 'node:path'
-import { analyze, fingerprint, type Analysis, type AnalyzeOptions } from './analyze'
+import { analyze, fingerprint, type Analysis, type AnalyzeOptions, type FileCache } from './analyze'
 import { STORE_FILE } from './records'
 import { listSources } from './source-files'
 
 /** Keeps one project's map up to date for a process that answers questions about it. */
 export class Session {
   private analysis?: Analysis
+  private readonly cache: FileCache = new Map()
   private seen = ''
   private running?: Promise<Analysis>
 
@@ -24,15 +25,15 @@ export class Session {
   }
 
   private async refresh(): Promise<Analysis> {
-    const now = this.state()
+    const now = await this.state()
     if (this.analysis && now === this.seen) return this.analysis
-    this.analysis = await analyze(this.root, this.options)
+    this.analysis = await analyze(this.root, { ...this.options, cache: this.cache })
     // Taken before the analysis: a change made while it ran shows up at the next call.
     this.seen = now
     return this.analysis
   }
 
-  private state(): string {
+  private async state(): Promise<string> {
     let store = ''
     try {
       const s = statSync(join(this.root, STORE_FILE))
@@ -40,6 +41,6 @@ export class Session {
     } catch {
       // no records yet
     }
-    return `${store}\n${fingerprint(listSources(this.root))}`
+    return `${store}\n${fingerprint(await listSources(this.root))}`
   }
 }

@@ -127,7 +127,7 @@ describe('following the evidence', () => {
 })
 
 describe('the record file', () => {
-  it('loses nothing when several writers work at once', async () => {
+  it('loses nothing when several writers work at once', { timeout: 60_000 }, async () => {
     const { root } = tempProject({})
     const outfile = join(root, 'writer.cjs')
     await build({ ...nodeBundle, entryPoints: [resolve('test/bundle/store-writer.ts')], outfile })

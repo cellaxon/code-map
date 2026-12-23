@@ -58,7 +58,7 @@ id ep:com.hole.HoleController#unknown()
 
 # gaps
 uncertain missingSource: GoneService.run (com.hole.gone.GoneService) HoleController.java:18
+uncertain unknownReceiver: ?.selectHole (HoleMapper.selectHole) HoleController.java:24
 uncertain noImpl: Widget.draw (com.hole) Widget.java:4
 uncertain sqlNotFound: HoleMapper.missingStatement HoleMapper.java:13
-uncertain unknownReceiver: ?.selectHole (HoleMapper.selectHole) HoleController.java:24
 file syntax Broken.java:6

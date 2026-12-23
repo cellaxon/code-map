@@ -29,16 +29,16 @@ id ep:pay.PayController#byRaw()
   2     service LedgerService.read (pay) LedgerService.java:9  m:pay.LedgerService#read(String)
   3     service LedgerService.read (pay) LedgerService.java:13  m:pay.LedgerService#read(Long)
   4       mapper PayMapper.selectByCode (pay) PayMapper.java:23  m:pay.PayMapper#selectByCode(String)
-  5         sql @Select [read] (PayMapper.java) PayMapper.java:22  sql:pay.PayMapper#selectByCode(String)@
-  6       mapper PayMapper.selectByNumber (pay) PayMapper.java:26  m:pay.PayMapper#selectByNumber(Long)
+  5       mapper PayMapper.selectByNumber (pay) PayMapper.java:26  m:pay.PayMapper#selectByNumber(Long)
+  6         sql @Select [read] (PayMapper.java) PayMapper.java:22  sql:pay.PayMapper#selectByCode(String)@
   7         sql @Select [read] (PayMapper.java) PayMapper.java:25  sql:pay.PayMapper#selectByNumber(Long)@
   0 -> 1
   1 -> 2 line 46 [uncertain overload]
   1 -> 3 line 46 [uncertain overload]
   2 -> 4 line 10
-  4 -> 5
-  3 -> 6 line 14
-  6 -> 7
+  3 -> 5 line 14
+  4 -> 6
+  5 -> 7
 
 # POST /notify
 id ep:pay.PayController#notifyAll(PayForm)
@@ -47,17 +47,17 @@ id ep:pay.PayController#notifyAll(PayForm)
   2     component MailNotifier.send (pay) MailNotifier.java:10  m:pay.MailNotifier#send(PayForm)
   3     component SmsNotifier.send (pay) SmsNotifier.java:10  m:pay.SmsNotifier#send(PayForm)
   4       mapper PayMapper.insertMail (pay) PayMapper.java:11  m:pay.PayMapper#insertMail(PayForm)
-  5         sql @Insert [write] (PayMapper.java) PayMapper.java:10  sql:pay.PayMapper#insertMail(PayForm)@
-  6       mapper PayMapper.insertSms (pay) PayMapper.java:14  m:pay.PayMapper#insertSms(PayForm)
+  5       mapper PayMapper.insertSms (pay) PayMapper.java:14  m:pay.PayMapper#insertSms(PayForm)
+  6         sql @Insert [write] (PayMapper.java) PayMapper.java:10  sql:pay.PayMapper#insertMail(PayForm)@
   7         sql @Insert [write] (PayMapper.java) PayMapper.java:13  sql:pay.PayMapper#insertSms(PayForm)@
   8   dto PayForm [request] (pay) PayForm.java:3  dto:pay.PayForm
   0 -> 1
   1 -> 2 line 29 [uncertain multipleImpl]
   1 -> 3 line 29 [uncertain multipleImpl]
   2 -> 4 line 11
-  4 -> 5
-  3 -> 6 line 11
-  6 -> 7
+  3 -> 5 line 11
+  4 -> 6
+  5 -> 7
   8 -> 1 [request]
 
 # POST /pay
@@ -119,5 +119,5 @@ id ep:pay.PayController#partial(PayForm)
   6 -> 1 [request]
 
 # gaps
-uncertain overload: PayController.byRaw → LedgerService.read PayController.java:46
 uncertain multipleImpl: PayController.notifyAll → MailNotifier.send, SmsNotifier.send PayController.java:29
+uncertain overload: PayController.byRaw → LedgerService.read PayController.java:46

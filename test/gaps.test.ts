@@ -6,14 +6,14 @@ const notes = async (name: string, maxDepth?: number) => (await analyzeAt(fixtur
 it('lists each kind of doubt once', async () => {
   expect(await notes('gaps')).toEqual([
     'missingSource GoneService.run',
+    'unknownReceiver ?.selectHole',
     'noImpl Widget.draw',
     'sqlNotFound HoleMapper.missingStatement',
-    'unknownReceiver ?.selectHole',
   ])
   expect(await notes('names')).toEqual(['ambiguousClass WildcardController.byWildcard → Store.load'])
   expect(await notes('dispatch')).toEqual([
-    'overload PayController.byRaw → LedgerService.read',
     'multipleImpl PayController.notifyAll → MailNotifier.send, SmsNotifier.send',
+    'overload PayController.byRaw → LedgerService.read',
   ])
 })
 

@@ -52,7 +52,7 @@ async function main(): Promise<void> {
   }
   const { summary, graph } = await session.current()
   if (command === 'analyze' && values.json) {
-    process.stdout.write(`${JSON.stringify({ ...summary, flows: Object.fromEntries(graph.flows) }, null, 2)}\n`)
+    process.stdout.write(`${JSON.stringify({ ...summary, flows: Object.fromEntries(graph.endpoints.map((e) => [e.id, graph.flow(e.id)])) }, null, 2)}\n`)
     return
   }
   const { stats } = summary

@@ -1,15 +1,14 @@
 import { basename } from 'node:path'
 import type { Parser } from 'web-tree-sitter'
 import { findEndpoints, type Handler } from './endpoints'
-import { CodeMapError } from './errors'
 import { extractJava } from './extract-java'
 import { extractMapper } from './extract-mapper'
-import { buildGraph, type AppliedRecord, type Graph } from './graph'
+import { Graph, type AppliedRecord } from './graph'
 import type { JavaFileData, MapperFileData } from './model'
 import { Program, type ClassInfo, type MethodInfo } from './program'
 import { findSnippet, loadRecords, rangeHash, type CodeRecord, type StoreProblem } from './records'
 import { Resolver } from './resolver'
-import { listSources, readSource, splitLines, type SourceFile } from './source-files'
+import { listSources, loadSource, readAhead, readSource, splitLines, type SourceFile, type SourceText } from './source-files'
 import { createJavaParser } from './syntax'
 import type { EndpointRef, FileProblem, Flow, MethodHit, ProjectSummary } from './types'
 
@@ -17,8 +16,21 @@ export interface AnalyzeOptions {
   /** Folder that holds web-tree-sitter.wasm and tree-sitter-java.wasm. */
   wasmDir: string
   maxDepth?: number
+  /** Keep and pass the same map to read only changed files the next time. */
+  cache?: FileCache
 }
+/** What one file contributes to the map. Later steps must not change it. */
+export interface ExtractedFile {
+  mtimeMs: number
+  size: number
+  problems: FileProblem[]
+  java?: JavaFileData
+  mapper?: MapperFileData
+}
+export type FileCache = Map<string, ExtractedFile>
+
 export interface Timings {
+  filesRead: number
   /** Reading and parsing files. */
   extractMs: number
   graphMs: number
@@ -27,53 +39,85 @@ export interface Timings {
 const YIELD_EVERY_MS = 30
 const nextTurn = (): Promise<void> => new Promise((done) => setImmediate(done))
 
-/** Analyses a project folder. Yields between files so that the calling thread can answer messages. */
-export async function analyze(root: string, options: AnalyzeOptions): Promise<Analysis> {
-  const parser = await createJavaParser(options.wasmDir)
+function extract(parser: Parser, { file, mtimeMs, size }: SourceFile, source: SourceText | Error): ExtractedFile {
+  const problems: FileProblem[] = []
+  const done = (data?: Pick<ExtractedFile, 'java' | 'mapper'>): ExtractedFile => ({ mtimeMs, size, problems, ...data })
   try {
-    return await analyzeWith(parser, root, options)
-  } finally {
-    parser.delete()
+    if (source instanceof Error) throw source
+    const { text, utf8 } = source
+    if (!file.endsWith('.java')) {
+      const mapper = text.includes('<mapper') ? extractMapper(file, text) : null
+      if (!mapper) return done()
+      if (!utf8) problems.push({ file, reason: 'encoding' })
+      return done({ mapper })
+    }
+    const java = extractJava(parser, file, text)
+    if (java.syntaxErrorLine !== undefined) problems.push({ file, reason: 'syntax', line: java.syntaxErrorLine })
+    if (!utf8) problems.push({ file, reason: 'encoding' })
+    return done({ java })
+  } catch (e) {
+    // The message of a file system error holds the full path; its code says enough.
+    const detail = e instanceof Error ? ((e as NodeJS.ErrnoException).code ?? e.message.split('\n')[0] ?? '') : String(e)
+    problems.push({ file, reason: 'read', detail })
+    return done()
   }
 }
 
-async function analyzeWith(parser: Parser, root: string, options: AnalyzeOptions): Promise<Analysis> {
+/** Brings the cache in line with the files on disk: reads new and changed files, forgets deleted ones. */
+async function updateCache(cache: FileCache, sources: SourceFile[], root: string, wasmDir: string): Promise<number> {
+  const listed = new Set(sources.map((s) => s.file))
+  for (const file of cache.keys()) if (!listed.has(file)) cache.delete(file)
+  const changed = sources.filter((s) => {
+    const known = cache.get(s.file)
+    // A file that could not be read may be readable now, without having changed.
+    return !known || known.mtimeMs !== s.mtimeMs || known.size !== s.size || known.problems.some((p) => p.reason === 'read')
+  })
+  if (!changed.length) return 0
+  const parser = await createJavaParser(wasmDir)
+  try {
+    let lastYield = performance.now()
+    const load = async (s: SourceFile): Promise<{ s: SourceFile; source: SourceText | Error }> => ({
+      s,
+      source: await loadSource(root, s.file).catch((e: unknown) => (e instanceof Error ? e : new Error(String(e)))),
+    })
+    for await (const { s, source } of readAhead(changed, load)) {
+      cache.set(s.file, extract(parser, s, source))
+      if (performance.now() - lastYield > YIELD_EVERY_MS) {
+        await nextTurn()
+        lastYield = performance.now()
+      }
+    }
+  } finally {
+    parser.delete()
+  }
+  return changed.length
+}
+
+/** Analyses a project folder. Yields between files so that the calling thread can answer messages. */
+export async function analyze(root: string, options: AnalyzeOptions): Promise<Analysis> {
   const started = performance.now()
-  const sources = listSources(root)
+  const sources = await listSources(root)
+  const cache = options.cache ?? new Map<string, ExtractedFile>()
+  const filesRead = await updateCache(cache, sources, root, options.wasmDir)
   const java: JavaFileData[] = []
   const mappers: MapperFileData[] = []
   const problems: FileProblem[] = []
   const files = new Set<string>()
-  let lastYield = started
   for (const { file } of sources) {
-    try {
-      const { text, utf8 } = readSource(root, file)
-      if (file.endsWith('.java')) {
-        const data = extractJava(parser, file, text)
-        java.push(data)
-        if (data.syntaxErrorLine !== undefined) problems.push({ file, reason: 'syntax', line: data.syntaxErrorLine })
-      } else {
-        const data = text.includes('<mapper') ? extractMapper(file, text) : null
-        if (!data) continue
-        mappers.push(data)
-      }
-      files.add(file)
-      if (!utf8) problems.push({ file, reason: 'encoding' })
-    } catch (e) {
-      problems.push({ file, reason: 'read', detail: e instanceof Error ? e.message.split('\n')[0]?.replaceAll(root, '') ?? '' : String(e) })
-    }
-    if (performance.now() - lastYield > YIELD_EVERY_MS) {
-      await nextTurn()
-      lastYield = performance.now()
-    }
+    const known = cache.get(file)
+    if (!known) continue
+    problems.push(...known.problems)
+    if (known.java) java.push(known.java)
+    if (known.mapper) mappers.push(known.mapper)
+    if (known.java || known.mapper) files.add(file)
   }
-  const parsed = performance.now()
+  const extracted = performance.now()
   const program = new Program(java, mappers)
   const handlers = findEndpoints(program)
   const { entries, problem } = loadRecords(root)
   const records = applyRecords(root, program, handlers, entries)
-  const graph = buildGraph({ program, resolver: new Resolver(program), handlers, records, files: problems, ...(options.maxDepth === undefined ? {} : { maxDepth: options.maxDepth }) })
-  const timings = { extractMs: parsed - started, graphMs: performance.now() - parsed }
+  const graph = new Graph({ program, resolver: new Resolver(program), handlers, records, files: problems, ...(options.maxDepth === undefined ? {} : { maxDepth: options.maxDepth }) })
+  const timings = { filesRead, extractMs: extracted - started, graphMs: performance.now() - extracted }
   return new Analysis(root, sources, files, program, records, graph, timings, problem)
 }
 
@@ -99,6 +143,8 @@ function applyRecords(root: string, program: Program, handlers: Handler[], entri
     return { ...r, file, line: line ?? evidence.line, status: line === null ? 'stale' : 'ok' }
   })
 }
+
+const reference = ({ id, http, path }: EndpointRef): EndpointRef => ({ id, http, path })
 
 /** The finished map and the questions that can be asked of it. */
 export class Analysis {
@@ -134,14 +180,11 @@ export class Analysis {
   }
 
   flow(endpoint: string): Flow {
-    const flow = this.graph.flows.get(endpoint)
-    if (!flow) throw new CodeMapError('unknownEndpoint', { id: endpoint })
-    return flow
+    return this.graph.flow(endpoint)
   }
 
   reach(node: string): EndpointRef[] {
-    const ids = this.graph.reach.get(node)
-    return ids ? this.graph.endpoints.filter((e) => ids.has(e.id)).map(({ id, http, path }) => ({ id, http, path })) : []
+    return this.graph.reach(node).map(reference)
   }
 
   /** Only files that took part in the analysis may be read or opened for the user. */
@@ -159,9 +202,7 @@ export class Analysis {
     }
     if (!best) return null
     const id = `m:${best.id}`
-    const reach = this.reach(id)
-    const own = new Set([...this.graph.endpoints].filter((e) => this.graph.flows.get(e.id)?.edges.some((x) => x.from === e.id && x.to === id && !x.via)).map((e) => e.id))
-    return { id, label: `${best.owner.name}.${best.name}`, handles: reach.filter((e) => own.has(e.id)), reach }
+    return { id, label: `${best.owner.name}.${best.name}`, handles: this.graph.handledBy(best).map(reference), reach: this.reach(id) }
   }
 
   classesNamed(name: string): ClassInfo[] {
