@@ -1,0 +1,29 @@
+# build and tooling output
+node_modules/
+dist/
+out/
+coverage/
+*.vsix
+*.tsbuildinfo
+.vscode-test/
+tmp/
+output/
+
+# data the extension writes into an analysed project
+.codemap/
+
+# local-only material (kept outside this repository; listed here as a second barrier)
+/plan/
+/eval/
+/samples/
+/release/
+/prototype/
+*.local.md
+*.local.json
+.env
+.env.*
+
+# OS and editor
+.DS_Store
+Thumbs.db
+.idea/
