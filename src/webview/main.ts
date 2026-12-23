@@ -6,6 +6,8 @@ import { connect } from './host'
 import './style.css'
 
 interface State {
+  /** Tells the extension which folder a restored tab belongs to. */
+  project?: string
   endpoint?: string
   filter?: string
   direction?: Direction
@@ -77,7 +79,7 @@ const run = (work: Promise<unknown>): void => void work.catch(report)
 /** Nothing is saved until the first endpoint is shown, or it would overwrite what is to be restored. */
 let settled = false
 const save = (): void => {
-  if (settled) host.saveState({ endpoint: current, filter: filter.value, direction: graph.direction, view: graph.view() } satisfies State)
+  if (settled) host.saveState({ project: project.name, endpoint: current, filter: filter.value, direction: graph.direction, view: graph.view() } satisfies State)
 }
 
 // --- list ------------------------------------------------------------------------------------------------

@@ -10,13 +10,114 @@
   "engines": {
     "vscode": "^1.101.0"
   },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/cellaxon/code-map.git"
+  },
+  "categories": [
+    "Visualization",
+    "Other"
+  ],
+  "keywords": [
+    "java",
+    "spring",
+    "mybatis",
+    "call graph",
+    "mcp"
+  ],
+  "preview": true,
+  "extensionKind": [
+    "workspace"
+  ],
+  "main": "./dist/extension.cjs",
+  "activationEvents": [
+    "workspaceContains:**/pom.xml",
+    "workspaceContains:**/build.gradle",
+    "workspaceContains:**/build.gradle.kts",
+    "onWebviewPanel:codemap.map"
+  ],
+  "capabilities": {
+    "virtualWorkspaces": false,
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "%capabilities.untrusted.description%"
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "codemap.openMap",
+        "title": "%command.openMap%",
+        "category": "Code Map"
+      },
+      {
+        "command": "codemap.showMethodPath",
+        "title": "%command.showMethodPath%",
+        "category": "Code Map"
+      },
+      {
+        "command": "codemap.showMethodApis",
+        "title": "%command.showMethodApis%",
+        "category": "Code Map"
+      },
+      {
+        "command": "codemap.reanalyse",
+        "title": "%command.reanalyse%",
+        "category": "Code Map"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "codemap.showMethodPath",
+          "when": "resourceExtname == .java"
+        },
+        {
+          "command": "codemap.showMethodApis",
+          "when": "resourceExtname == .java"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "CELLAXON Code Map",
+      "properties": {
+        "codemap.openWith": {
+          "type": "string",
+          "enum": [
+            "vscode",
+            "idea"
+          ],
+          "enumDescriptions": [
+            "%config.openWith.vscode%",
+            "%config.openWith.idea%"
+          ],
+          "default": "vscode",
+          "scope": "machine",
+          "description": "%config.openWith%"
+        },
+        "codemap.ideaPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "%config.ideaPath%"
+        }
+      }
+    },
+    "mcpServerDefinitionProviders": [
+      {
+        "id": "codemap",
+        "label": "CELLAXON Code Map"
+      }
+    ]
+  },
   "scripts": {
     "build": "node esbuild.mjs",
     "watch": "node esbuild.mjs --watch",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.webview.json",
     "lint": "oxlint src scripts test",
     "test": "vitest run --passWithNoTests",
-    "check:clean": "node scripts/check-clean.mjs"
+    "check:clean": "node scripts/check-clean.mjs",
+    "test:integration": "node test/integration/run.mjs"
   },
   "devDependencies": {
     "@types/node": "22.20.8",

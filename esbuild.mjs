@@ -5,7 +5,7 @@ import { copyGrammar, nodeBundle } from './scripts/bundle-options.mjs'
 const watch = process.argv.includes('--watch')
 
 /** Node bundles, written to dist/<name>.cjs. */
-const node = { mcp: 'src/mcp/main.ts', cli: 'src/cli/main.ts' }
+const node = { extension: 'src/extension/extension.ts', worker: 'src/extension/worker.ts', mcp: 'src/mcp/main.ts', cli: 'src/cli/main.ts' }
 
 if (!watch) await rm('dist', { recursive: true, force: true })
 await copyGrammar('dist')

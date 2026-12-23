@@ -1,0 +1,52 @@
+// npm run test:integration [-- trusted|untrusted] : drives the built extension inside a real VS Code.
+// CODEMAP_VSCODE: executable to use; otherwise the version in CODEMAP_VSCODE_VERSION (default: stable) is downloaded.
+import * as esbuild from 'esbuild'
+import { downloadAndUnzipVSCode } from '@vscode/test-electron'
+import { spawn } from 'node:child_process'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { nodeBundle } from '../../scripts/bundle-options.mjs'
+
+const TIMEOUT_MS = 150_000
+const root = resolve(import.meta.dirname, '../..')
+const wanted = process.argv.slice(2)
+const modes = wanted.length ? wanted : ['trusted', 'untrusted']
+const code = process.env.CODEMAP_VSCODE ?? (await downloadAndUnzipVSCode({ version: process.env.CODEMAP_VSCODE_VERSION ?? 'stable', cachePath: join(root, '.vscode-test') }))
+await esbuild.build({ ...nodeBundle, entryPoints: [join(root, 'test/integration/suite.ts')], outfile: join(root, 'tmp/integration/suite.cjs') })
+
+async function run(mode) {
+  const dir = mkdtempSync(join(tmpdir(), 'codemap-it-'))
+  const project = join(dir, 'shop')
+  const report = join(dir, 'report.txt')
+  cpSync(join(root, 'test/fixtures/basic'), project, { recursive: true })
+  writeFileSync(join(project, 'pom.xml'), '<project/>\n')
+  mkdirSync(join(dir, 'user/User'), { recursive: true })
+  writeFileSync(join(dir, 'user/User/settings.json'), JSON.stringify({ 'security.workspace.trust.startupPrompt': 'never', 'telemetry.telemetryLevel': 'off' }))
+  const env = { ...process.env, CODEMAP_TEST_MODE: mode, CODEMAP_TEST_REPORT: report }
+  for (const key of Object.keys(env)) if (key === 'ELECTRON_RUN_AS_NODE' || key.startsWith('VSCODE_')) delete env[key]
+  const args = [
+    project,
+    `--user-data-dir=${join(dir, 'user')}`,
+    `--extensions-dir=${join(dir, 'extensions')}`,
+    `--extensionDevelopmentPath=${process.env.CODEMAP_EXTENSION ?? root}`,
+    `--extensionTestsPath=${join(root, 'tmp/integration/suite.cjs')}`,
+    '--disable-updates',
+    '--skip-welcome',
+    '--skip-release-notes',
+    ...(mode === 'trusted' ? ['--disable-workspace-trust'] : []),
+  ]
+  const status = await new Promise((done, fail) => {
+    const child = spawn(code, args, { env, stdio: 'ignore' })
+    const timer = setTimeout(() => (child.kill(), done('timeout')), TIMEOUT_MS)
+    child.on('error', fail)
+    child.on('exit', (exit) => (clearTimeout(timer), done(exit)))
+  })
+  console.log(`== ${mode}: ${status === 0 ? 'passed' : `FAILED (${status})`}\n${existsSync(report) ? readFileSync(report, 'utf8') : 'no report'}`)
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })
+  return status === 0
+}
+
+let ok = true
+for (const mode of modes) ok = (await run(mode)) && ok
+process.exit(ok ? 0 : 1)

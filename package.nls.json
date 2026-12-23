@@ -1,0 +1,12 @@
+{
+  "extension.description": "Maps every API of a Java Spring project to the service, MyBatis mapper or repository, and SQL behind it. Agents can query the same map over MCP.",
+  "command.openMap": "Open Map",
+  "command.showMethodPath": "Show the Path of This Method",
+  "command.showMethodApis": "Show APIs That Pass Through This Method",
+  "command.reanalyse": "Analyse Again",
+  "config.openWith": "Where files open when you click a node of the map.",
+  "config.openWith.vscode": "VS Code, next to the map",
+  "config.openWith.idea": "IntelliJ IDEA (needs `codemap.ideaPath`)",
+  "config.ideaPath": "Full path of the IntelliJ IDEA executable, for example `idea64.exe`. Scripts (`.cmd`, `.bat`) do not work.",
+  "capabilities.untrusted.description": "In an untrusted folder the map works, but the MCP server is not offered and files do not open in another editor."
+}
