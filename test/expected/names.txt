@@ -1,0 +1,42 @@
+# GET /import
+id ep:app.ImportController#byImport()
+  0 endpoint GET /import ImportController.java:11  ep:app.ImportController#byImport()
+  1   controller ImportController.byImport (app) ImportController.java:11  m:app.ImportController#byImport()
+  2     class Store.load (app.b) Store.java:8  m:app.b.Store#load()
+  3       mapper Db.fromB (app) Db.java:11  m:app.Db#fromB()
+  4         sql @Select [read] (Db.java) Db.java:10  sql:app.Db#fromB()@
+  0 -> 1
+  1 -> 2 line 12
+  2 -> 3 line 9
+  3 -> 4
+
+# POST /nested
+id ep:app.NestedController#nested(Query)
+  0 endpoint POST /nested NestedController.java:13  ep:app.NestedController#nested(Query)
+  1   controller NestedController.nested (app) NestedController.java:13  m:app.NestedController#nested(Query)
+  2     class Access.check (app) Access.java:6  m:app.Access#check(Db)
+  3       mapper Db.fromA (app) Db.java:8  m:app.Db#fromA()
+  4         sql @Select [read] (Db.java) Db.java:7  sql:app.Db#fromA()@
+  5   dto Query [request] (app) Dtos.java:4  dto:app.Dtos.Query
+  6   dto Answer [response] (app) Dtos.java:6  dto:app.Dtos.Answer
+  0 -> 1
+  1 -> 2 line 14
+  2 -> 3 line 7
+  3 -> 4
+  5 -> 1 [request]
+  1 -> 6 [response]
+
+# GET /wildcard
+id ep:app.WildcardController#byWildcard()
+  0 endpoint GET /wildcard WildcardController.java:13  ep:app.WildcardController#byWildcard()
+  1   controller WildcardController.byWildcard (app) WildcardController.java:13  m:app.WildcardController#byWildcard()
+  2     class Store.load (app.a) Store.java:8  m:app.a.Store#load()
+  3       mapper Db.fromA (app) Db.java:8  m:app.Db#fromA()
+  4         sql @Select [read] (Db.java) Db.java:7  sql:app.Db#fromA()@
+  0 -> 1
+  1 -> 2 line 14 [uncertain ambiguousClass]
+  2 -> 3 line 9
+  3 -> 4
+
+# gaps
+uncertain ambiguousClass: WildcardController.byWildcard → Store.load WildcardController.java:14

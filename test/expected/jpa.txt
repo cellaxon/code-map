@@ -1,0 +1,44 @@
+# DELETE /authors/{id}
+id ep:library.BookController#removeAuthor(Long)
+  0 endpoint DELETE /authors/{id} BookController.java:34  ep:library.BookController#removeAuthor(Long)
+  1   controller BookController.removeAuthor (library) BookController.java:34  m:library.BookController#removeAuthor(Long)
+  2     repository AuthorRepository.deleteById [write inheritedMethod] AuthorRepository.java:3  m:library.AuthorRepository#deleteById(?)
+  3       entity Author [entity] Author.java:6  entity:library.Author
+  0 -> 1
+  1 -> 2 line 35
+  2 -> 3 [write]
+
+# GET /books
+id ep:library.BookController#list(String)
+  0 endpoint GET /books BookController.java:19  ep:library.BookController#list(String)
+  1   controller BookController.list (library) BookController.java:19  m:library.BookController#list(String)
+  2     repository BookRepository.findByTitle [read derivedQuery] BookRepository.java:7  m:library.BookRepository#findByTitle(String)
+  3       entity Book [response entity] (books) Book.java:7  entity:library.Book
+  0 -> 1
+  1 -> 2 line 20
+  2 -> 3 [read]
+  1 -> 3 [response]
+
+# POST /books
+id ep:library.BookController#add(Book)
+  0 endpoint POST /books BookController.java:24  ep:library.BookController#add(Book)
+  1   controller BookController.add (library) BookController.java:24  m:library.BookController#add(Book)
+  2     repository BookRepository.save [write inheritedMethod] BookRepository.java:6  m:library.BookRepository#save(?)
+  3       entity Book [request entity] (books) Book.java:7  entity:library.Book
+  0 -> 1
+  1 -> 2 line 25
+  2 -> 3 [write]
+  3 -> 1 [request]
+  1 -> 3 [response]
+
+# PUT /books/{id}/archive
+id ep:library.BookController#archive(Long)
+  0 endpoint PUT /books/{id}/archive BookController.java:29  ep:library.BookController#archive(Long)
+  1   controller BookController.archive (library) BookController.java:29  m:library.BookController#archive(Long)
+  2     repository BookRepository.archive [write query] BookRepository.java:11  m:library.BookRepository#archive(Long)
+  3       entity Book [entity] (books) Book.java:7  entity:library.Book
+  0 -> 1
+  1 -> 2 line 30
+  2 -> 3 [write]
+
+# gaps

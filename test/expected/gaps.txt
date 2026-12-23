@@ -1,0 +1,64 @@
+# GET /deep
+id ep:com.hole.HoleController#deep()
+  0 endpoint GET /deep HoleController.java:35  ep:com.hole.HoleController#deep()
+  1   controller HoleController.deep (com.hole) HoleController.java:35  m:com.hole.HoleController#deep()
+  2     service Deep.one (com.hole) Deep.java:9  m:com.hole.Deep#one()
+  3       service Deep.two (com.hole) Deep.java:11  m:com.hole.Deep#two()
+  4         service Deep.three (com.hole) Deep.java:13  m:com.hole.Deep#three()
+  5           service Deep.four (com.hole) Deep.java:15  m:com.hole.Deep#four()
+  6             mapper HoleMapper.selectHole (com.hole) HoleMapper.java:8  m:com.hole.HoleMapper#selectHole(int)
+  7               sql @Select [read] (HoleMapper.java) HoleMapper.java:7  sql:com.hole.HoleMapper#selectHole(int)@
+  0 -> 1
+  1 -> 2 line 36
+  2 -> 3 line 9
+  3 -> 4 line 11
+  4 -> 5 line 13
+  5 -> 6 line 15
+  6 -> 7
+
+# GET /gone
+id ep:com.hole.HoleController#gone()
+  0 endpoint GET /gone HoleController.java:17  ep:com.hole.HoleController#gone()
+  1   controller HoleController.gone (com.hole) HoleController.java:17  m:com.hole.HoleController#gone()
+  2     unknown GoneService.run [uncertain missingSource] (com.hole.gone.GoneService) HoleController.java:18  missing:com.hole.HoleController#gone()>com.hole.gone.GoneService#run
+  0 -> 1
+  1 -> 2 line 18 [uncertain missingSource]
+
+# GET /harmless
+id ep:com.hole.HoleController#harmless()
+  0 endpoint GET /harmless HoleController.java:29  ep:com.hole.HoleController#harmless()
+  1   controller HoleController.harmless (com.hole) HoleController.java:29  m:com.hole.HoleController#harmless()
+  0 -> 1
+
+# GET /no-impl
+id ep:com.hole.HoleController#noImpl()
+  0 endpoint GET /no-impl HoleController.java:40  ep:com.hole.HoleController#noImpl()
+  1   controller HoleController.noImpl (com.hole) HoleController.java:40  m:com.hole.HoleController#noImpl()
+  2     class Widget.draw [uncertain noImpl] (com.hole) Widget.java:4  m:com.hole.Widget#draw()
+  0 -> 1
+  1 -> 2 line 41
+
+# GET /no-sql
+id ep:com.hole.HoleController#noSql()
+  0 endpoint GET /no-sql HoleController.java:45  ep:com.hole.HoleController#noSql()
+  1   controller HoleController.noSql (com.hole) HoleController.java:45  m:com.hole.HoleController#noSql()
+  2     mapper HoleMapper.missingStatement (com.hole) HoleMapper.java:13  m:com.hole.HoleMapper#missingStatement()
+  3       sql HoleMapper.missingStatement [uncertain sqlNotFound] HoleMapper.java:13  sql?:com.hole.HoleMapper#missingStatement()
+  0 -> 1
+  1 -> 2 line 46
+  2 -> 3 [uncertain sqlNotFound]
+
+# GET /unknown
+id ep:com.hole.HoleController#unknown()
+  0 endpoint GET /unknown HoleController.java:23  ep:com.hole.HoleController#unknown()
+  1   controller HoleController.unknown (com.hole) HoleController.java:23  m:com.hole.HoleController#unknown()
+  2     unknown ?.selectHole [uncertain unknownReceiver] (HoleMapper.selectHole) HoleController.java:24  unknown:com.hole.HoleController#unknown():0
+  0 -> 1
+  1 -> 2 line 24 [uncertain unknownReceiver]
+
+# gaps
+uncertain missingSource: GoneService.run (com.hole.gone.GoneService) HoleController.java:18
+uncertain noImpl: Widget.draw (com.hole) Widget.java:4
+uncertain sqlNotFound: HoleMapper.missingStatement HoleMapper.java:13
+uncertain unknownReceiver: ?.selectHole (HoleMapper.selectHole) HoleController.java:24
+file syntax Broken.java:6

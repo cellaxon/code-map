@@ -1,0 +1,91 @@
+# GET /{id}
+id ep:web.MultiController#constant(long)
+  0 endpoint GET /{id} [uncertain pathConstant] MultiController.java:28  ep:web.MultiController#constant(long)
+  1   controller MultiController.constant (web) MultiController.java:28  m:web.MultiController#constant(long)
+  2     mapper ItemMapper.selectItem (web) ItemMapper.java:8  m:web.ItemMapper#selectItem(long)
+  3       sql @Select [read] (ItemMapper.java) ItemMapper.java:7  sql:web.ItemMapper#selectItem(long)@
+  0 -> 1
+  1 -> 2 line 29
+  2 -> 3
+
+# GET /a
+id ep:web.MultiController#paths(long)
+  0 endpoint GET /a MultiController.java:13  ep:web.MultiController#paths(long)
+  1   controller MultiController.paths (web) MultiController.java:13  m:web.MultiController#paths(long)
+  2     mapper ItemMapper.selectItem (web) ItemMapper.java:8  m:web.ItemMapper#selectItem(long)
+  3       sql @Select [read] (ItemMapper.java) ItemMapper.java:7  sql:web.ItemMapper#selectItem(long)@
+  0 -> 1
+  1 -> 2 line 14
+  2 -> 3
+
+# ANY /any
+id ep:web.MultiController#any(long)
+  0 endpoint ANY /any MultiController.java:23  ep:web.MultiController#any(long)
+  1   controller MultiController.any (web) MultiController.java:23  m:web.MultiController#any(long)
+  2     mapper ItemMapper.selectItem (web) ItemMapper.java:8  m:web.ItemMapper#selectItem(long)
+  3       sql @Select [read] (ItemMapper.java) ItemMapper.java:7  sql:web.ItemMapper#selectItem(long)@
+  0 -> 1
+  1 -> 2 line 24
+  2 -> 3
+
+# GET /api/composed/{id}
+id ep:web.ComposedController#composed(long)
+  0 endpoint GET /api/composed/{id} ComposedController.java:8  ep:web.ComposedController#composed(long)
+  1   controller ComposedController.composed (web) ComposedController.java:8  m:web.ComposedController#composed(long)
+  2     mapper ItemMapper.selectItem (web) ItemMapper.java:8  m:web.ItemMapper#selectItem(long)
+  3       sql @Select [read] (ItemMapper.java) ItemMapper.java:7  sql:web.ItemMapper#selectItem(long)@
+  0 -> 1
+  1 -> 2 line 9
+  2 -> 3
+
+# GET /b
+id ep:web.MultiController#paths(long)~1
+  0 endpoint GET /b MultiController.java:13  ep:web.MultiController#paths(long)~1
+  1   controller MultiController.paths (web) MultiController.java:13  m:web.MultiController#paths(long)
+  2     mapper ItemMapper.selectItem (web) ItemMapper.java:8  m:web.ItemMapper#selectItem(long)
+  3       sql @Select [read] (ItemMapper.java) ItemMapper.java:7  sql:web.ItemMapper#selectItem(long)@
+  0 -> 1
+  1 -> 2 line 14
+  2 -> 3
+
+# GET /both
+id ep:web.MultiController#methods(long)
+  0 endpoint GET /both MultiController.java:18  ep:web.MultiController#methods(long)
+  1   controller MultiController.methods (web) MultiController.java:18  m:web.MultiController#methods(long)
+  2     mapper ItemMapper.selectItem (web) ItemMapper.java:8  m:web.ItemMapper#selectItem(long)
+  3       sql @Select [read] (ItemMapper.java) ItemMapper.java:7  sql:web.ItemMapper#selectItem(long)@
+  0 -> 1
+  1 -> 2 line 19
+  2 -> 3
+
+# POST /both
+id ep:web.MultiController#methods(long)~1
+  0 endpoint POST /both MultiController.java:18  ep:web.MultiController#methods(long)~1
+  1   controller MultiController.methods (web) MultiController.java:18  m:web.MultiController#methods(long)
+  2     mapper ItemMapper.selectItem (web) ItemMapper.java:8  m:web.ItemMapper#selectItem(long)
+  3       sql @Select [read] (ItemMapper.java) ItemMapper.java:7  sql:web.ItemMapper#selectItem(long)@
+  0 -> 1
+  1 -> 2 line 19
+  2 -> 3
+
+# DELETE /items/{id}
+id ep:web.ItemController#deleteItem(long)
+  0 endpoint DELETE /items/{id} ItemController.java:15  ep:web.ItemController#deleteItem(long)
+  1   controller ItemController.deleteItem (web) ItemController.java:15  m:web.ItemController#deleteItem(long)
+  2     mapper ItemMapper.deleteItem (web) ItemMapper.java:11  m:web.ItemMapper#deleteItem(long)
+  3       sql @Delete [write] (ItemMapper.java) ItemMapper.java:10  sql:web.ItemMapper#deleteItem(long)@
+  0 -> 1
+  1 -> 2 line 16
+  2 -> 3
+
+# GET /items/{id}
+id ep:web.ItemController#getItem(long)
+  0 endpoint GET /items/{id} ItemController.java:10  ep:web.ItemController#getItem(long)
+  1   controller ItemController.getItem (web) ItemController.java:10  m:web.ItemController#getItem(long)
+  2     mapper ItemMapper.selectItem (web) ItemMapper.java:8  m:web.ItemMapper#selectItem(long)
+  3       sql @Select [read] (ItemMapper.java) ItemMapper.java:7  sql:web.ItemMapper#selectItem(long)@
+  0 -> 1
+  1 -> 2 line 11
+  2 -> 3
+
+# gaps

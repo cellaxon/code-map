@@ -1,0 +1,47 @@
+# POST /orders
+id ep:shop.OrderController#create(OrderForm)
+  0 endpoint POST /orders OrderController.java:20  ep:shop.OrderController#create(OrderForm)
+  1   controller OrderController.create (shop) OrderController.java:20  m:shop.OrderController#create(OrderForm)
+  2     service OrderService.create (shop) OrderService.java:21  m:shop.OrderService#create(OrderForm)
+  3       mapper OrderMapper.insertOrder (shop) OrderMapper.java:9  m:shop.OrderMapper#insertOrder(OrderForm)
+  4         sql <insert id="insertOrder"> [write] (OrderMapper.xml) OrderMapper.xml:11  sql:shop.OrderMapper#insertOrder
+  5       mapper AuditMapper.log (shop) AuditMapper.java:7  m:shop.AuditMapper#log(String)
+  6         sql @Insert [write] (AuditMapper.java) AuditMapper.java:6  sql:shop.AuditMapper#log(String)@
+  7       component StockClient.reserve (shop) StockClient.java:14  m:shop.StockClient#reserve(String)
+  8         sql JdbcTemplate.queryForObject [read jdbc] StockClient.java:15  jdbc:shop.StockClient#reserve(String):0
+  9         sql JdbcTemplate.update [write jdbc] StockClient.java:16  jdbc:shop.StockClient#reserve(String):1
+  10   dto OrderForm [request] (shop) OrderForm.java:3  dto:shop.OrderForm
+  0 -> 1
+  1 -> 2 line 21
+  2 -> 3 line 23
+  3 -> 4
+  2 -> 5 line 24
+  5 -> 6
+  2 -> 7 line 25
+  7 -> 8 line 15
+  7 -> 9 line 16
+  10 -> 1 [request]
+
+# GET /orders/{id}
+id ep:shop.OrderController#find(long)
+  0 endpoint GET /orders/{id} OrderController.java:15  ep:shop.OrderController#find(long)
+  1   controller OrderController.find (shop) OrderController.java:15  m:shop.OrderController#find(long)
+  2     service OrderService.find (shop) OrderService.java:17  m:shop.OrderService#find(long)
+  3       mapper OrderMapper.selectOrder (shop) OrderMapper.java:7  m:shop.OrderMapper#selectOrder(long)
+  4         sql <select id="selectOrder"> [read] (OrderMapper.xml) OrderMapper.xml:5  sql:shop.OrderMapper#selectOrder
+  5   dto OrderView [response] (shop) OrderView.java:3  dto:shop.OrderView
+  0 -> 1
+  1 -> 2 line 16
+  2 -> 3 line 18
+  3 -> 4
+  1 -> 5 [response]
+
+# GET /orders/health
+id ep:shop.OrderController#health()
+  0 endpoint GET /orders/health OrderController.java:25  ep:shop.OrderController#health()
+  1   controller OrderController.health (shop) OrderController.java:25  m:shop.OrderController#health()
+  0 -> 1
+
+# gaps
+candidate shop.OrderService#purge() @Service -> OrderMapper.deleteExpired
+unused OrderMapper.neverCalled OrderMapper.xml:17

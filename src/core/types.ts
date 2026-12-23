@@ -1,0 +1,186 @@
+// The map as it is sent to the webview, the MCP tools and the CLI. Plain data only: the webview
+// imports these types, so nothing here may depend on Node.
+
+export type NodeKind = 'endpoint' | 'controller' | 'service' | 'component' | 'class' | 'dao' | 'mapper' | 'repository' | 'sql' | 'dto' | 'entity' | 'unknown'
+export type Operation = 'read' | 'write' | 'unknown'
+export type RecordStatus = 'ok' | 'stale' | 'broken'
+
+/** Remarks on a node or an edge. The text shown for each lives in shared/messages.ts. */
+export type Note =
+  | 'pathConstant'
+  | 'multipleImpl'
+  | 'overload'
+  | 'ambiguousClass'
+  | 'noImpl'
+  | 'depthLimit'
+  | 'missingSource'
+  | 'unknownReceiver'
+  | 'sqlNotFound'
+  | 'entityNotFound'
+  | 'jdbc'
+  | 'query'
+  | 'derivedQuery'
+  | 'inheritedMethod'
+  | 'entity'
+
+export interface TypeRef {
+  id: string
+  kind: NodeKind
+  label: string
+  file: string
+  line: number
+}
+
+export interface FlowNode extends TypeRef {
+  depth: number
+  /** Package, file, table name or candidate names, depending on the kind. */
+  sub?: string
+  note?: Note
+  op?: Operation
+  io?: 'request' | 'response'
+  uncertain?: boolean
+  /** 'agent' marks what was added on top of the static analysis, by an agent or a person. */
+  source?: 'agent'
+  annId?: string
+  stale?: boolean
+  confirmed?: boolean
+  types?: TypeRef[]
+}
+
+export interface FlowEdge {
+  from: string
+  to: string
+  line?: number
+  uncertain?: boolean
+  note?: Note
+  io?: 'request' | 'response'
+  op?: Operation
+  source?: 'agent'
+  annId?: string
+  stale?: boolean
+  confirmed?: boolean
+  /** Name of the added entry point that brought this edge into the path. */
+  via?: string
+}
+
+export interface Flow {
+  nodes: FlowNode[]
+  edges: FlowEdge[]
+}
+
+export interface EndpointInfo {
+  id: string
+  /** HTTP method, 'ANY', or the type of an added entry point in capitals. */
+  http: string
+  path: string
+  pathLiteral: boolean
+  handler: string
+  file: string
+  line: number
+  source?: 'agent'
+  annId?: string
+  stale?: boolean
+  confirmed?: boolean
+  nodes: number
+  writes: boolean
+  uncertain: boolean
+  /** The path arrives at a SQL statement or an entity. */
+  data: boolean
+}
+
+export interface EntryCandidate {
+  id: string
+  class: string
+  method: string
+  file: string
+  line: number
+  annotations: string[]
+  supers: string[]
+  reaches: string[]
+  reachCount: number
+}
+export interface UncertainItem {
+  label: string
+  note: Note
+  file: string
+  line: number
+  detail?: string
+}
+export interface UnusedStatement {
+  statement: string
+  file: string
+  line: number
+}
+export interface FileProblem {
+  file: string
+  /** read: not analysed at all. syntax, encoding: analysed, but parts may be missing. */
+  reason: 'read' | 'syntax' | 'encoding'
+  line?: number
+  detail?: string
+}
+
+export interface Gaps {
+  entryCandidates: EntryCandidate[]
+  uncertain: UncertainItem[]
+  /** Record IDs. */
+  broken: string[]
+  stale: string[]
+  files: FileProblem[]
+  /** Not counted as a gap: SQL that nothing calls. */
+  unusedStatements: UnusedStatement[]
+}
+export const openGaps = (g: Gaps): number => g.entryCandidates.length + g.uncertain.length + g.broken.length + g.stale.length + g.files.length
+
+/** A record as shown to people: method IDs are kept, evidence points at the current line. */
+export interface RecordInfo {
+  id: string
+  type: 'entry' | 'link'
+  status: RecordStatus
+  file: string
+  line: number
+  snippet: string
+  note: string
+  addedBy: 'agent' | 'human'
+  addedAt: string
+  confirmed?: boolean
+  confirmedAt?: string
+  entryType?: string
+  name?: string
+  method?: string
+  appliesTo?: string[]
+  from?: string
+  to?: string
+}
+
+export interface ProjectStats {
+  javaClasses: number
+  mapperXml: number
+  xmlStatements: number
+  endpoints: number
+  roles: Record<string, number>
+  files: number
+}
+
+export interface ProjectSummary {
+  /** Name of the analysed folder, not its path. */
+  name: string
+  stats: ProjectStats
+  endpoints: EndpointInfo[]
+  gaps: Gaps
+  annotations: RecordInfo[]
+  /** The record file exists but could not be used, or only in part. */
+  storeProblem?: 'unreadable' | 'version' | 'invalidEntries'
+}
+
+export type EndpointRef = Pick<EndpointInfo, 'id' | 'http' | 'path'>
+
+/** The method around a cursor position and what passes through it. */
+export interface MethodHit {
+  /** Node ID. */
+  id: string
+  label: string
+  /** Endpoints this method handles. */
+  handles: EndpointRef[]
+  /** Endpoints whose path contains this method. */
+  reach: EndpointRef[]
+}
