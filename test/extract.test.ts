@@ -5,7 +5,7 @@ import type { Parser } from 'web-tree-sitter'
 import { extractJava } from '../src/core/extract-java'
 import { extractMapper } from '../src/core/extract-mapper'
 import { createJavaParser } from '../src/core/syntax'
-import { wasmDir } from './helpers/project'
+import { analyzeAt, tempProject, wasmDir } from './helpers/project'
 
 let parser: Parser
 beforeAll(async () => {
@@ -65,4 +65,17 @@ describe('mapper extraction', () => {
   it('ignores other XML', () => {
     expect(extractMapper('a.xml', '<beans><mapper-config/></beans>')).toBeNull()
   })
+})
+
+it('is not confused by Java names that JavaScript objects also have', async () => {
+  const { root } = tempProject({
+    'src/a/C.java': `package a;
+import org.springframework.web.bind.annotation.*;
+@RestController class C {
+  @GetMapping("/text") String get() { hasOwnProperty(); valueOf(); return toString(); }
+  constructor field;
+  @GetMapping("/type") constructor type() { return field.toString(); }
+}`,
+  })
+  expect((await analyzeAt(root)).summary.endpoints.map((e) => e.path)).toEqual(['/text', '/type'])
 })

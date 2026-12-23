@@ -11,6 +11,9 @@ import type {
   ParamData,
 } from './model'
 
+/** Without a prototype: looking up a Java name such as "toString" must not find a method of Object. */
+const nameTable = <T = string>(): Record<string, T> => Object.create(null) as Record<string, T>
+
 const CLASS_KIND: Record<string, ClassKind> = {
   class_declaration: 'class',
   interface_declaration: 'interface',
@@ -56,7 +59,7 @@ export function extractJava(parser: Parser, file: string, source: string): JavaF
 }
 
 function extractFile(root: Node, file: string): JavaFileData {
-  const data: JavaFileData = { file, pkg: '', imports: {}, stars: [], statics: {}, staticStars: [], classes: [] }
+  const data: JavaFileData = { file, pkg: '', imports: nameTable(), stars: [], statics: nameTable(), staticStars: [], classes: [] }
   const top = kids(root)
   for (const n of top) {
     if (n.type === 'package_declaration') data.pkg = kids(n).find((c) => c.type.endsWith('identifier'))?.text ?? ''
@@ -97,7 +100,7 @@ function annotationsOf(node: Node): AnnotationData[] {
   const out: AnnotationData[] = []
   for (const a of kids(mods)) {
     if (a.type !== 'annotation' && a.type !== 'marker_annotation') continue
-    const args: Record<string, string[]> = {}
+    const args = nameTable<string[]>()
     const list = a.childForFieldName('arguments')
     for (const v of list ? kids(list) : []) {
       if (isComment(v)) continue
