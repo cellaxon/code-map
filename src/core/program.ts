@@ -1,0 +1,380 @@
+import type { AnnotationData, ClassData, JavaFileData, MapperFileData, MethodData, StatementData } from './model'
+import { parseType, simpleTypeName, type TypeText } from './type-text'
+
+export interface MethodInfo extends MethodData {
+  /** `FQN#name(ParamType,...)`: stable across runs and unrelated edits. */
+  id: string
+  owner: ClassInfo
+}
+export interface ClassInfo extends Omit<ClassData, 'methods'> {
+  /** The FQN, or `FQN@source-root` for the second and later classes that share an FQN. */
+  id: string
+  file: string
+  unit: JavaFileData
+  methods: MethodInfo[]
+}
+
+/** A type after name resolution. `cls` is null for library types, type variables and missing sources. */
+export interface RType {
+  base: string
+  cls: ClassInfo | null
+  args: RType[]
+  dims: number
+  /** Known fully qualified name of a type that is not part of the analysed sources. */
+  fqn?: string
+  /** Several classes match and nothing in the file tells which one is meant. */
+  candidates?: ClassInfo[]
+  typeVar?: boolean
+}
+
+export interface Resolved {
+  cls: ClassInfo | null
+  fqn?: string
+  candidates?: ClassInfo[]
+}
+
+export interface Statement extends StatementData {
+  file: string
+  namespace: string
+}
+
+export type Role = 'controller' | 'mapper' | 'repository' | 'entity' | 'service' | 'dao' | 'component' | 'class'
+
+export const SQL_ANNOTATIONS: Record<string, 'read' | 'write'> = {
+  Select: 'read',
+  SelectProvider: 'read',
+  Insert: 'write',
+  InsertProvider: 'write',
+  Update: 'write',
+  UpdateProvider: 'write',
+  Delete: 'write',
+  DeleteProvider: 'write',
+}
+const REPOSITORY_BASES = new Set([
+  'Repository',
+  'CrudRepository',
+  'JpaRepository',
+  'PagingAndSortingRepository',
+  'ListCrudRepository',
+  'ListPagingAndSortingRepository',
+  'JpaSpecificationExecutor',
+  'ReactiveCrudRepository',
+])
+
+const LOGGER_ANNOTATIONS = new Set(['Slf4j', 'XSlf4j', 'Log', 'Log4j', 'Log4j2', 'CommonsLog', 'JBossLog', 'Flogger', 'CustomLog'])
+
+export const libraryType = (base: string, args: RType[] = [], dims = 0): RType => ({ base, cls: null, args, dims })
+
+const push = <K, V>(map: Map<K, V[]>, key: K, value: V): void => {
+  const list = map.get(key)
+  if (list) list.push(value)
+  else map.set(key, [value])
+}
+
+/** All classes and mapper statements of a project, with name resolution and the class hierarchy. */
+export class Program {
+  readonly classes: ClassInfo[] = []
+  readonly classById = new Map<string, ClassInfo>()
+  readonly methodById = new Map<string, MethodInfo>()
+  readonly methodsByName = new Map<string, MethodInfo[]>()
+  readonly statements = new Map<string, Statement>()
+  readonly namespaces = new Map<string, string>()
+  /** Classes that share a fully qualified name. */
+  readonly duplicates: ClassInfo[][] = []
+
+  private readonly byFqn = new Map<string, ClassInfo[]>()
+  private readonly bySimple = new Map<string, ClassInfo[]>()
+  private readonly implementers = new Map<ClassInfo, ClassInfo[]>()
+  private readonly resolveCache = new Map<ClassInfo, Map<string, Resolved>>()
+  private readonly superCache = new Map<ClassInfo, RType[]>()
+  private readonly roleCache = new Map<ClassInfo, Role>()
+  private readonly annotationTypes = new Map<string, ClassInfo[]>()
+  private readonly projectPrefixes: string[]
+
+  constructor(files: JavaFileData[], mappers: MapperFileData[]) {
+    for (const unit of files) for (const c of unit.classes) this.addClass(c, unit)
+    for (const same of this.byFqn.values()) if (same.length > 1) this.duplicates.push(same)
+    for (const m of mappers) {
+      if (!this.namespaces.has(m.namespace)) this.namespaces.set(m.namespace, m.file)
+      for (const s of m.statements) {
+        const key = `${m.namespace}#${s.id}`
+        if (!this.statements.has(key)) this.statements.set(key, { ...s, file: m.file, namespace: m.namespace })
+      }
+    }
+    this.projectPrefixes = projectPrefixes(this.classes)
+    for (const cls of this.classes) {
+      if (cls.kind === 'interface' || cls.kind === 'annotation') continue
+      for (const s of this.supertypes(cls)) if (s.cls) push(this.implementers, s.cls, cls)
+    }
+  }
+
+  private addClass(data: ClassData, unit: JavaFileData): void {
+    const same = this.byFqn.get(data.fqn)
+    const id = same ? `${data.fqn}@${sourceRoot(unit)}` : data.fqn
+    const cls: ClassInfo = { ...data, id, file: unit.file, unit, methods: [] }
+    cls.methods = data.methods.map((m) => ({ ...m, owner: cls, id: `${id}#${m.name}(${m.params.map((p) => simpleTypeName(p.type)).join(',')})` }))
+    this.classes.push(cls)
+    this.classById.set(id, cls)
+    push(this.byFqn, data.fqn, cls)
+    push(this.bySimple, data.name, cls)
+    if (cls.kind === 'annotation') push(this.annotationTypes, cls.name, cls)
+    for (const m of cls.methods) {
+      this.methodById.set(m.id, m)
+      push(this.methodsByName, m.name, m)
+    }
+  }
+
+  // --- names -------------------------------------------------------------------------------------
+
+  /** Resolves a class name as the Java compiler would, from the point of view of `from`. */
+  resolveName(name: string, from: ClassInfo): Resolved {
+    let cache = this.resolveCache.get(from)
+    if (!cache) this.resolveCache.set(from, (cache = new Map()))
+    const hit = cache.get(name)
+    if (hit) return hit
+    cache.set(name, { cls: null }) // breaks cycles through inherited nested types
+    const result = this.lookupName(name, from)
+    cache.set(name, result)
+    return result
+  }
+
+  private lookupName(name: string, from: ClassInfo): Resolved {
+    const dot = name.indexOf('.')
+    if (dot > 0) {
+      const head = this.resolveName(name.slice(0, dot), from)
+      const nested = head.cls && this.pick(`${head.cls.fqn}${name.slice(dot)}`, from)
+      if (nested?.cls) return nested
+      const full = this.pick(name, from)
+      return full.cls ? full : { cls: null, fqn: head.fqn ? head.fqn + name.slice(dot) : name }
+    }
+    for (let c: ClassInfo | undefined = from; c; c = this.outerOf(c)) {
+      if (c.name === name) return { cls: c }
+      const nested = this.pick(`${c.fqn}.${name}`, from)
+      if (nested.cls) return nested
+      for (const s of this.supertypes(c)) {
+        const inherited = s.cls && this.pick(`${s.cls.fqn}.${name}`, from)
+        if (inherited?.cls) return inherited
+      }
+    }
+    const { imports, stars, statics, staticStars, pkg } = from.unit
+    const imported = imports[name]
+    if (imported) {
+      const r = this.pick(imported, from)
+      return r.cls ? r : { cls: null, fqn: imported }
+    }
+    // A static import also brings in static nested types.
+    const nestedImport = statics[name] ? this.pick(`${statics[name]}.${name}`, from) : null
+    if (nestedImport?.cls) return nestedImport
+    const local = this.pick(pkg ? `${pkg}.${name}` : name, from)
+    if (local.cls) return local
+    const found = [...stars, ...staticStars].map((s) => this.pick(`${s}.${name}`, from)).filter((r) => r.cls)
+    const [first] = found
+    if (!first) return { cls: null }
+    if (found.length === 1) return first
+    return { cls: first.cls, candidates: found.flatMap((r) => r.cls ?? []) }
+  }
+
+  /** Several modules may hold a class with the same FQN: take the one closest to the referring file. */
+  private pick(fqn: string, from: ClassInfo): Resolved {
+    const all = this.byFqn.get(fqn)
+    if (!all?.[0]) return { cls: null }
+    if (all.length === 1) return { cls: all[0] }
+    const near = (c: ClassInfo): number => commonLength(c.file.split('/'), from.file.split('/'))
+    const best = Math.max(...all.map(near))
+    const closest = all.filter((c) => near(c) === best)
+    return closest.length === 1 ? { cls: closest[0] ?? null } : { cls: closest[0] ?? null, candidates: closest }
+  }
+
+  outerOf(cls: ClassInfo): ClassInfo | undefined {
+    return cls.outer ? this.byFqn.get(cls.outer)?.find((c) => c.unit === cls.unit) : undefined
+  }
+
+  resolveType(text: string | TypeText, from: ClassInfo, method?: MethodInfo, bindings?: Map<string, RType>): RType {
+    const t = typeof text === 'string' ? parseType(text) : text
+    const bound = bindings?.get(t.name)
+    if (bound) return t.dims ? { ...bound, dims: bound.dims + t.dims } : bound
+    const args = t.args.map((a) => this.resolveType(a, from, method, bindings))
+    if (from.typeParams.includes(t.name) || method?.typeParams.includes(t.name)) return { base: t.base, cls: null, args, dims: t.dims, typeVar: true }
+    return { base: t.base, args, dims: t.dims, ...this.resolveName(t.name, from) }
+  }
+
+  /** A type we expected to have the source of: imported from the project's own packages. */
+  isMissing(t: RType): boolean {
+    return !t.cls && !!t.fqn && this.projectPrefixes.some((p) => t.fqn?.startsWith(`${p}.`))
+  }
+
+  /** Classes for a simple or fully qualified name given by a person or an agent. */
+  classesNamed(name: string): ClassInfo[] {
+    const byId = this.classById.get(name)
+    if (byId) return [byId]
+    const simple = name.slice(name.lastIndexOf('.') + 1)
+    return this.byFqn.get(name) ?? (this.bySimple.get(simple) ?? []).filter((c) => simple === name || c.fqn.endsWith(`.${name}`))
+  }
+
+  // --- hierarchy ---------------------------------------------------------------------------------
+
+  /** Every supertype, nearest first, with type arguments expressed in terms of the class itself. */
+  supertypes(cls: ClassInfo): RType[] {
+    const hit = this.superCache.get(cls)
+    if (hit) return hit
+    this.superCache.set(cls, [])
+    const out: RType[] = []
+    const seen = new Set<ClassInfo>([cls])
+    const add = (c: ClassInfo, bindings?: Map<string, RType>): void => {
+      for (const text of [...(c.superclass ? [c.superclass] : []), ...c.interfaces]) {
+        const t = this.resolveType(text, c, undefined, bindings)
+        out.push(t)
+        if (!t.cls || seen.has(t.cls)) continue
+        seen.add(t.cls)
+        add(t.cls, bindingsOf(t))
+      }
+    }
+    add(cls)
+    this.superCache.set(cls, out)
+    return out
+  }
+
+  /** The type itself and its supertypes that have source, with the type arguments of `t` filled in. */
+  lineage(t: RType): RType[] {
+    if (!t.cls) return []
+    const bindings = bindingsOf(t)
+    const out = [t]
+    for (const s of this.supertypes(t.cls)) if (s.cls && !out.some((o) => o.cls === s.cls)) out.push(substitute(s, bindings))
+    return out
+  }
+
+  implementersOf(cls: ClassInfo): ClassInfo[] {
+    return this.implementers.get(cls) ?? []
+  }
+
+  isSubclass(cls: ClassInfo, of: ClassInfo): boolean {
+    return cls === of || this.supertypes(cls).some((s) => s.cls === of)
+  }
+
+  fieldType(cls: ClassInfo, name: string): RType | null {
+    for (let c: ClassInfo | undefined = cls; c; c = this.outerOf(c)) {
+      for (const t of this.lineage(selfType(c))) {
+        const text = t.cls && Object.hasOwn(t.cls.fields, name) ? t.cls.fields[name] : undefined
+        if (t.cls && text !== undefined) return this.resolveType(text, t.cls, undefined, bindingsOf(t))
+      }
+    }
+    return null
+  }
+
+  // --- annotations and roles -----------------------------------------------------------------------
+
+  /** The annotations themselves plus the ones they are composed of (meta-annotations defined in the project). */
+  effectiveAnnotations(annotations: AnnotationData[], from: ClassInfo): AnnotationData[] {
+    const out: AnnotationData[] = []
+    const seen = new Set<string>()
+    const add = (list: AnnotationData[], context: ClassInfo): void => {
+      for (const a of list) {
+        const definition = this.annotationTypes.has(a.name) ? this.resolveName(a.name, context).cls : null
+        const key = definition?.id ?? a.name
+        if (definition && seen.has(key)) continue
+        seen.add(key)
+        out.push(a)
+        if (definition) add(definition.annotations.map((meta) => applyAliases(meta, a, definition)), definition)
+      }
+    }
+    add(annotations, from)
+    return out
+  }
+
+  hasAnnotation(cls: ClassInfo, ...names: string[]): boolean {
+    return this.effectiveAnnotations(cls.annotations, cls).some((a) => names.includes(a.name))
+  }
+
+  /** Lombok adds a `log` field that has no declaration in the source. */
+  hasGeneratedLogger(cls: ClassInfo): boolean {
+    for (let c: ClassInfo | undefined = cls; c; c = this.outerOf(c)) if (c.annotations.some((a) => LOGGER_ANNOTATIONS.has(a.name))) return true
+    return false
+  }
+
+  /** The entity a Spring Data repository manages, or null when the class is not a repository. */
+  repositoryEntity(cls: ClassInfo): RType | null {
+    if (cls.kind !== 'interface') return null
+    const base = this.supertypes(cls).find((s) => !s.cls && REPOSITORY_BASES.has(s.base))
+    return base ? (base.args[0] ?? libraryType('?')) : null
+  }
+
+  role(cls: ClassInfo): Role {
+    let r = this.roleCache.get(cls)
+    if (!r) this.roleCache.set(cls, (r = this.computeRole(cls)))
+    return r
+  }
+
+  private computeRole(cls: ClassInfo): Role {
+    const has = (...names: string[]): boolean => this.hasAnnotation(cls, ...names)
+    if (has('RestController', 'Controller')) return 'controller'
+    // MapStruct has an annotation of the same name.
+    const mapStruct = cls.unit.imports.Mapper === 'org.mapstruct.Mapper' || cls.unit.stars.includes('org.mapstruct')
+    if (cls.kind === 'interface' && ((has('Mapper') && !mapStruct) || this.namespaces.has(cls.fqn) || cls.methods.some((m) => m.annotations.some((a) => SQL_ANNOTATIONS[a.name])))) return 'mapper'
+    if (this.repositoryEntity(cls)) return 'repository'
+    if (has('Entity', 'Table', 'Document', 'MappedSuperclass')) return 'entity'
+    if (has('Service')) return 'service'
+    if (has('Repository')) return 'dao'
+    if (has('Component', 'Configuration')) return 'component'
+    return 'class'
+  }
+}
+
+export const selfType = (cls: ClassInfo): RType => ({
+  base: cls.name,
+  cls,
+  args: cls.typeParams.map((p) => ({ base: p, cls: null, args: [], dims: 0, typeVar: true })),
+  dims: 0,
+})
+
+/** Type parameter name to type argument for the class of `t`. */
+export function bindingsOf(t: RType): Map<string, RType> | undefined {
+  if (!t.cls || !t.cls.typeParams.length || !t.args.length) return undefined
+  const map = new Map<string, RType>()
+  t.cls.typeParams.forEach((p, i) => {
+    const a = t.args[i]
+    if (a) map.set(p, a)
+  })
+  return map
+}
+
+function substitute(t: RType, bindings: Map<string, RType> | undefined): RType {
+  if (!bindings) return t
+  if (t.typeVar) return bindings.get(t.base) ?? t
+  return t.args.length ? { ...t, args: t.args.map((a) => substitute(a, bindings)) } : t
+}
+
+/** Carries attributes given to a composed annotation over to its meta-annotation (Spring's @AliasFor). */
+function applyAliases(meta: AnnotationData, used: AnnotationData, definition: ClassInfo): AnnotationData {
+  const args = { ...meta.args }
+  for (const [key, value] of Object.entries(used.args)) {
+    const alias = definition.methods.find((m) => m.name === key)?.annotations.find((a) => a.name === 'AliasFor')
+    if (!alias) continue
+    const target = alias.args.annotation?.[0]?.replace(/\.class$/, '').split('.').pop()
+    if (!target || target !== meta.name) continue
+    const attribute = (alias.args.attribute ?? alias.args.value)?.[0]?.replace(/"/g, '') ?? key
+    args[attribute] = value
+  }
+  return { name: meta.name, args, line: used.line }
+}
+
+function sourceRoot(unit: JavaFileData): string {
+  const dir = unit.file.split('/').slice(0, -1).join('/')
+  const pkg = unit.pkg.replace(/\./g, '/')
+  return pkg && dir.endsWith(pkg) ? dir.slice(0, -pkg.length).replace(/\/$/, '') : dir
+}
+
+function commonLength(a: string[], b: string[]): number {
+  let i = 0
+  while (i < a.length && a[i] === b[i]) i++
+  return i
+}
+
+/** The project's own package roots, to tell "ours but not parsed" from library types. */
+function projectPrefixes(classes: ClassInfo[]): string[] {
+  const packages = [...new Set(classes.map((c) => c.unit.pkg).filter(Boolean))].map((p) => p.split('.'))
+  const [first] = packages
+  if (!first) return []
+  const common = packages.reduce((prefix, p) => prefix.slice(0, commonLength(prefix, p)), first)
+  if (common.length >= 2) return [common.join('.')]
+  return [...new Set(packages.filter((p) => p.length >= 3).map((p) => p.slice(0, 3).join('.')))]
+}
