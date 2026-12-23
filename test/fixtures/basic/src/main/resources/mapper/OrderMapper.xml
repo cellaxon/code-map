@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="shop.OrderMapper">
+    <!-- <select id="commentedOut" resultType="shop.OrderView">select 1</select> -->
+    <select
+        resultType="shop.OrderView"
+        id="selectOrder">
+        select id, sku from orders where id = #{id}
+    </select>
+
+    <insert id='insertOrder' parameterType="shop.OrderForm">
+        <![CDATA[ insert into orders(sku, cnt) values (#{sku}, #{count}) ]]>
+    </insert>
+
+    <delete id="deleteExpired">delete from orders where created &lt; now()</delete>
+
+    <update id="neverCalled">update orders set sku = sku</update>
+</mapper>
