@@ -1,0 +1,117 @@
+// Plain data extracted from one source file. Nothing here refers to a syntax tree, so it can be
+// serialised, cached, or sent between threads.
+
+/** An expression, reduced to what type inference needs. */
+export type Expr =
+  | { k: 'this' }
+  | { k: 'super'; of?: string }
+  /** Parameter, local variable, lambda parameter...: index into MethodData.locals. */
+  | { k: 'local'; i: number }
+  /** An identifier that is not a local: a field or a class name. */
+  | { k: 'name'; name: string }
+  | { k: 'field'; obj: Expr; name: string }
+  /** Index into MethodData.calls. */
+  | { k: 'call'; i: number }
+  /** The type is written in the source: new T(), (T) x, a literal. */
+  | { k: 'type'; type: string }
+  | { k: 'elem'; of: Expr }
+  | { k: 'lambda'; body?: Expr }
+  /** Method reference; index into MethodData.calls. */
+  | { k: 'ref'; i: number }
+  | { k: 'unknown' }
+
+export interface LocalData {
+  name: string
+  /** Declared type; empty when it has to be inferred. */
+  type: string
+  init?: Expr
+  /** Loop variable declared with var: the iterated expression. */
+  each?: Expr
+  /** Untyped lambda parameter: the call the lambda is passed to and the parameter position. */
+  lambda?: { call: number; pos: number }
+}
+
+export interface CallData {
+  name: string
+  /** Number of arguments, or -1 for a method reference. */
+  argc: number
+  obj?: Expr
+  args: Expr[]
+  line: number
+}
+
+export interface AnnotationData {
+  name: string
+  /** Attribute name to the source text of its values; an array initialiser gives several. */
+  args: Record<string, string[]>
+  line: number
+}
+
+export interface ParamData {
+  name: string
+  type: string
+  varargs?: boolean
+  annotations: string[]
+}
+
+export interface MethodData {
+  name: string
+  params: ParamData[]
+  typeParams: string[]
+  ret: string
+  annotations: AnnotationData[]
+  /** Line of the method name. */
+  line: number
+  /** First and last line of the declaration, annotations included. */
+  start: number
+  endLine: number
+  hasBody: boolean
+  calls: CallData[]
+  /** The first params.length entries are the parameters. */
+  locals: LocalData[]
+}
+
+export type ClassKind = 'class' | 'interface' | 'record' | 'enum' | 'annotation'
+
+export interface ClassData {
+  fqn: string
+  name: string
+  kind: ClassKind
+  /** FQN of the enclosing class. */
+  outer?: string
+  abstract: boolean
+  line: number
+  typeParams: string[]
+  annotations: AnnotationData[]
+  superclass?: string
+  interfaces: string[]
+  fields: Record<string, string>
+  methods: MethodData[]
+}
+
+export interface JavaFileData {
+  file: string
+  pkg: string
+  /** Simple name to fully qualified name. */
+  imports: Record<string, string>
+  /** Packages (or classes) imported with a wildcard. */
+  stars: string[]
+  /** Statically imported member name to its class; '*' entries are listed in staticStars. */
+  statics: Record<string, string>
+  staticStars: string[]
+  classes: ClassData[]
+  /** First line the grammar could not parse. */
+  syntaxErrorLine?: number
+}
+
+export interface StatementData {
+  id: string
+  tag: 'select' | 'insert' | 'update' | 'delete'
+  line: number
+}
+
+export interface MapperFileData {
+  file: string
+  namespace: string
+  statements: StatementData[]
+}
