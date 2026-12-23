@@ -1,9 +1,15 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "lib": [
+      "ES2024",
+      "DOM",
+      "DOM.Iterable"
+    ],
     "types": []
   },
-  "include": ["src/webview/**/*.ts", "src/shared/**/*.ts"],
+  "include": [
+    "src/webview/**/*.ts"
+  ],
   "exclude": []
 }

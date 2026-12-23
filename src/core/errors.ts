@@ -17,6 +17,7 @@ export type ErrorCode =
   | 'storeVersion'
   | 'storeBusy'
   | 'unknownEndpoint'
+  | 'unknownFile'
 
 /** An error meant for the user or the agent; the text for each code lives in shared/messages.ts. */
 export class CodeMapError extends Error {

@@ -10,10 +10,19 @@ Status: early development. Not yet published.
 ## Development
 
 ```
-node scripts/check-clean.mjs          # run before every commit
+npm ci --ignore-scripts
+npm run build                         # bundles to dist/
+npm run typecheck && npm run lint && npm test
+npm run check:clean                   # run before every commit
 ```
 
-Build and test commands will be added with the project scaffold.
+The analysis also runs without VS Code:
+
+```
+node dist/cli.cjs serve <folder>      # the map in a browser, on 127.0.0.1
+node dist/cli.cjs analyze <folder>    # a summary; --json for everything
+node dist/mcp.cjs <folder>            # MCP server over stdio
+```
 
 ## Privacy
 

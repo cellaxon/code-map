@@ -3,8 +3,9 @@
     "target": "ES2023",
     "module": "ESNext",
     "moduleResolution": "Bundler",
+    "resolveJsonModule": true,
     "lib": [
-      "ES2023"
+      "ES2024"
     ],
     "strict": true,
     "noUncheckedIndexedAccess": true,

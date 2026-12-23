@@ -1,0 +1,40 @@
+// Answers the map view's requests from an analysis. Used by the extension's worker and by the CLI.
+import type { Analysis } from './analyze'
+import { CodeMapError } from './errors'
+import { confirmRecord } from './record-edits'
+import { readSource, splitLines } from './source-files'
+import type { Method, Requests } from '../shared/protocol'
+
+type Params = Partial<{ id: unknown; node: unknown; file: unknown; line: unknown }>
+/** Opening files is up to the host, so it is not answered here. */
+export type AnalysisMethod = Exclude<Method, 'open'>
+
+const LINES_BEFORE = 6
+const LINES_AFTER = 34
+
+/** Request parameters come from a web page and are not trusted: only analysed files may be named. */
+export function knownFile(a: Analysis, params: Params): { file: string; line: number } {
+  const file = String(params.file)
+  if (!a.hasFile(file) && !a.summary.gaps.files.some((f) => f.file === file)) throw new CodeMapError('unknownFile', { file })
+  return { file, line: Math.max(1, Math.trunc(Number(params.line)) || 1) }
+}
+
+export function answer(a: Analysis, method: AnalysisMethod, params: Params): Requests[AnalysisMethod]['result'] {
+  switch (method) {
+    case 'project':
+      return a.summary
+    case 'flow':
+      return a.flow(String(params.id))
+    case 'reach':
+      return a.reach(String(params.node))
+    case 'confirm':
+      confirmRecord(a, String(params.id))
+      return null
+    case 'source': {
+      const { file, line } = knownFile(a, params)
+      const lines = splitLines(readSource(a.root, file).text)
+      const from = Math.max(1, line - LINES_BEFORE)
+      return { from, lines: lines.slice(from - 1, line + LINES_AFTER) }
+    }
+  }
+}
