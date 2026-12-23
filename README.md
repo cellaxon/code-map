@@ -28,6 +28,9 @@ XML and annotations, Spring Data repositories, `JdbcTemplate`. What it does not 
 routes, schedulers, filters, message listeners, aspects. An agent or you can add those through the MCP server;
 they are stored in `.codemap/links.json` in your project with the line they are based on.
 
+Commit `.codemap/links.json`. The whole team then sees the same map, and additions made by an agent are reviewed
+in a pull request like any other change. The file holds class and method names, notes, and the line of code each link is based on.
+
 | Setting | |
 |---|---|
 | `codemap.openWith` | `vscode` (default) or `idea` |
