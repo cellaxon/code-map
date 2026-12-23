@@ -6,3 +6,35 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<
   el.append(...children.filter((c): c is Node | string => !!c || c === ''))
   return el
 }
+
+/** Outlines on a 16 by 16 grid. */
+const ICONS = {
+  search: 'M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10M10.6 10.6 14 14',
+  back: 'M10 3 5 8l5 5',
+  forward: 'm6 3 5 5-5 5',
+  chevron: 'm6 4 4 4-4 4',
+  plus: 'M8 3v10M3 8h10',
+  minus: 'M3 8h10',
+  fit: 'M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4',
+  turn: 'M3 5h8a2 2 0 0 1 2 2v6M10.5 10.5 13 13l2.5-2.5M5.5 2.5 3 5l2.5 2.5',
+  open: 'M9 2h5v5M14 2 7.5 8.5M12 9.5V14H2V4h4.5',
+} as const
+
+export function icon(name: keyof typeof ICONS): SVGSVGElement {
+  const ns = 'http://www.w3.org/2000/svg'
+  const svg = document.createElementNS(ns, 'svg')
+  svg.setAttribute('viewBox', '0 0 16 16')
+  svg.setAttribute('class', 'icon')
+  svg.setAttribute('aria-hidden', 'true')
+  const path = document.createElementNS(ns, 'path')
+  path.setAttribute('d', ICONS[name])
+  svg.append(path)
+  return svg
+}
+
+/** A button that shows only an icon; the label is its tooltip and accessible name. */
+export function iconButton(name: keyof typeof ICONS, label: string, onclick: () => void): HTMLButtonElement {
+  const button = h('button', { className: 'icon-button', title: label, onclick }, icon(name))
+  button.setAttribute('aria-label', label)
+  return button
+}

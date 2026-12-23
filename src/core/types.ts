@@ -175,6 +175,13 @@ export interface ProjectSummary {
 export type EndpointRef = Pick<EndpointInfo, 'id' | 'http' | 'path'>
 
 /** The method around a cursor position and what passes through it. */
+/** Code that is part of some path, found by name. */
+export interface FoundCode {
+  /** At most as many as asked for, best matches first. */
+  items: (TypeRef & { sub?: string })[]
+  total: number
+}
+
 export interface MethodHit {
   /** Node ID. */
   id: string

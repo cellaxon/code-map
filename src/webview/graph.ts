@@ -21,7 +21,29 @@ const COLOR: Record<NodeKind, string> = {
   unknown: '--unknown',
 }
 const READABLE_ZOOM = 0.7
-const cut = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 1)}…` : s)
+const WIDTH = 204
+const HEIGHT = 44
+const FONT_SIZE = 12
+/** Room for text beside the coloured strip. */
+const TEXT_X = 14
+const TEXT_WIDTH = WIDTH - TEXT_X - 8
+
+/** Shortens text to the width of a node. Of "Class.method" the class is shortened first: the method tells more. */
+function fitter(font: string): (text: string) => string {
+  const pen = document.createElement('canvas').getContext('2d')
+  if (!pen) return (s) => s
+  pen.font = `${FONT_SIZE}px ${font}`
+  const fits = (s: string): boolean => pen.measureText(s).width <= TEXT_WIDTH
+  const shorten = (s: string, rest: string): string | undefined => {
+    for (let n = s.length - 1; n >= 4; n--) if (fits(`${s.slice(0, n)}…${rest}`)) return `${s.slice(0, n)}…${rest}`
+    return undefined
+  }
+  return (text) => {
+    if (fits(text)) return text
+    const dot = /^[\w$]+\.[\w$]+$/.test(text) ? text.indexOf('.') : -1
+    return (dot > 0 && shorten(text.slice(0, dot), text.slice(dot))) || (shorten(text, '') ?? text)
+  }
+}
 
 type Point = { x: number; y: number }
 export type Direction = 'LR' | 'TB'
@@ -34,6 +56,8 @@ export interface GraphOptions {
   container: HTMLElement
   t: Translate
   onNode: (n: FlowNode) => void
+  /** The keyboard moved to this node. */
+  onFocus: (n: FlowNode) => void
   onEdge: (e: FlowEdge) => void
   onViewChange: () => void
 }
@@ -56,10 +80,18 @@ export class GraphView {
       style: this.style(),
       layout: { name: 'preset' },
     })
-    this.cy.on('tap', 'node', (e: EventObject) => o.onNode((e.target as NodeSingular).data('node') as FlowNode))
+    this.cy.on('tap', 'node', (e: EventObject) => {
+      const node = e.target as NodeSingular
+      this.select(node.id())
+      o.onNode(node.data('node') as FlowNode)
+    })
     this.cy.on('tap', 'edge', (e: EventObject) => o.onEdge((e.target as NodeSingular).data('edge') as FlowEdge))
     this.cy.on('viewport dragfree', () => o.onViewChange())
     this.cy.on('dragfree', 'node', () => this.remember())
+    this.cy.on('tap', (e: EventObject) => {
+      if (e.target === this.cy) this.cy.elements().removeClass('dim')
+    })
+    o.container.addEventListener('keydown', (e) => this.onKey(e))
     this.panWithMiddleButton(o.container)
   }
 
@@ -75,13 +107,42 @@ export class GraphView {
     else this.fit()
   }
 
-  clear(): void {
-    this.cy.elements().remove()
+  /** Selects a node, brings it into view and fades what is neither before nor after it. */
+  select(id: string): void {
+    const node = this.cy.getElementById(id)
+    this.cy.batch(() => {
+      this.cy.$(':selected').unselect()
+      node.select()
+      this.cy.elements().removeClass('dim')
+      if (node.nonempty()) this.cy.elements().not(node.union(node.predecessors()).union(node.successors())).addClass('dim')
+    })
+    this.reveal()
   }
 
-  select(node: string): void {
-    this.cy.$(':selected').unselect()
-    this.cy.getElementById(node).select()
+  zoomBy(factor: number): void {
+    this.cy.zoom({ level: this.cy.zoom() * factor, renderedPosition: { x: this.cy.width() / 2, y: this.cy.height() / 2 } })
+  }
+
+  /** Arrows along the path go to the next or previous step, the others to neighbours in the same step. */
+  private onKey(e: KeyboardEvent): void {
+    const node = this.cy.nodes(':selected').first() as NodeSingular
+    if (node.empty()) return
+    if (e.key === 'Enter') return this.o.onNode(node.data('node') as FlowNode)
+    const [main, side] = this.direction === 'LR' ? (['x', 'y'] as const) : (['y', 'x'] as const)
+    const [ahead, behind, after, before] = this.direction === 'LR' ? ['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp'] : ['ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft']
+    const from = node.position()
+    const nearest = (nodes: NodeSingular[]): NodeSingular | undefined => nodes.toSorted((a, b) => Math.abs(a.position(side) - from[side]) - Math.abs(b.position(side) - from[side]))[0]
+    const beside = (sign: number): NodeSingular[] => this.cy.nodes().toArray().filter((n) => Math.abs(n.position(main) - from[main]) < 5 && (n.position(side) - from[side]) * sign > 0) as NodeSingular[]
+    let target: NodeSingular | undefined
+    if (e.key === ahead) target = nearest(node.outgoers('node').toArray() as NodeSingular[])
+    else if (e.key === behind) target = nearest(node.incomers('node').toArray() as NodeSingular[])
+    else if (e.key === after) target = nearest(beside(1))
+    else if (e.key === before) target = nearest(beside(-1))
+    else return
+    e.preventDefault()
+    if (!target) return
+    this.select(target.id())
+    this.o.onFocus(target.data('node') as FlowNode)
   }
 
   turn(): void {
@@ -98,6 +159,10 @@ export class GraphView {
   /** Opening a file beside the map takes away half of its width: keep the selected node in sight. */
   resize(): void {
     this.cy.resize()
+    this.reveal()
+  }
+
+  private reveal(): void {
     const selected = this.cy.nodes(':selected')
     if (!selected.nonempty()) return
     const b = selected.renderedBoundingBox()
@@ -108,14 +173,15 @@ export class GraphView {
     return { zoom: this.cy.zoom(), pan: { ...this.cy.pan() } }
   }
 
-  fit(): void {
+  /** Shows the whole path if it stays readable, or, with `whole`, in any case. */
+  fit(whole = false): void {
     this.cy.fit(undefined, 24)
     if (this.cy.zoom() > 1) {
       this.cy.zoom(1)
       this.cy.center()
     }
     // A long path would shrink until its text is unreadable: keep it readable and start at the endpoint.
-    if (this.cy.zoom() < READABLE_ZOOM) {
+    if (!whole && this.cy.zoom() < READABLE_ZOOM) {
       this.cy.zoom(1)
       const b = this.cy.nodes('[kind="endpoint"]').boundingBox()
       this.cy.pan(this.direction === 'LR' ? { x: 24 - b.x1, y: this.cy.height() / 2 - (b.y1 + b.y2) / 2 } : { x: this.cy.width() / 2 - (b.x1 + b.x2) / 2, y: 24 - b.y1 })
@@ -129,7 +195,7 @@ export class GraphView {
       this.cy.nodes().positions((n) => saved[n.id()] ?? { x: 0, y: 0 })
       return
     }
-    const options = { name: 'dagre', rankDir: this.direction, nodeSep: 14, rankSep: 46, edgeSep: 8, animate: false, fit: false }
+    const options = { name: 'dagre', rankDir: this.direction, nodeSep: 12, rankSep: 40, edgeSep: 6, animate: false, fit: false }
     this.cy.layout(options).run()
     this.remember()
   }
@@ -140,15 +206,17 @@ export class GraphView {
 
   private elements(flow: Flow): ElementDefinition[] {
     const { t } = this.o
+    const fit = fitter(getComputedStyle(document.body).fontFamily)
     const called = new Set(flow.edges.filter((e) => !e.io).map((e) => e.to))
     // A type that is both the request body and a stored entity keeps one position: drop its request edge.
     const edges = flow.edges.filter((e) => !(e.io === 'request' && called.has(e.from)))
     return [
       ...flow.nodes.map((n): ElementDefinition => {
-        const second = [n.op && n.op !== 'unknown' && t(`op.${n.op}`), n.io && t(`io.${n.io}`), describe(t, n)].filter(Boolean).join(' · ')
+        const remark = n.note || n.kind === 'sql' ? describe(t, n) : ''
+        const second = [n.io ? t(`io.${n.io}`) : t(`kind.${n.kind}`), n.op && n.op !== 'unknown' && t(`op.${n.op}`), remark].filter(Boolean).join(' · ')
         return {
           group: 'nodes',
-          data: { id: n.id, kind: n.kind, op: n.op, uncertain: !!n.uncertain, stale: !!n.stale, added: !!n.source, text: cut(n.label, 30) + (second ? `\n${cut(second, 31)}` : ''), node: n },
+          data: { id: n.id, kind: n.kind, op: n.op, uncertain: !!n.uncertain, stale: !!n.stale, added: !!n.source, text: `${fit(n.label)}\n${fit(second)}`, node: n },
         }
       }),
       ...edges.map(
@@ -169,46 +237,53 @@ export class GraphView {
         selector: 'node',
         style: {
           shape: 'round-rectangle',
-          width: 210,
-          height: 46,
-          'background-color': css('--node'),
-          'border-width': 2,
-          'border-color': css('--line'),
+          width: WIDTH,
+          height: HEIGHT,
+          'corner-radius': 7,
+          'border-width': 1,
+          'border-color': css('--node-line'),
           label: 'data(text)',
           color: css('--text'),
-          'font-size': 12.5,
+          'font-size': FONT_SIZE,
           'font-family': computed.fontFamily || 'sans-serif',
           'text-wrap': 'wrap',
           'text-valign': 'center',
-          'text-halign': 'center',
+          // Labels to the right of a node start at its edge; moved back by its width they are aligned left inside it.
+          'text-halign': 'right',
+          'text-margin-x': TEXT_X - WIDTH,
+          'text-justification': 'left',
           'line-height': 1.35,
           'min-zoomed-font-size': 6,
+          'background-fill': 'linear-gradient',
+          'background-gradient-direction': 'to-right',
+          'background-gradient-stop-positions': '0 2.5 2.5 100',
         },
       },
-      ...Object.entries(COLOR).map(([kind, color]) => ({ selector: `node[kind="${kind}"]`, style: { 'border-color': css(color) } })),
-      { selector: 'node[?uncertain]', style: { 'border-style': 'dashed' } },
-      { selector: 'node[op="write"]', style: { 'background-color': css('--write') } },
-      { selector: 'node[?added]', style: { 'border-style': 'double', 'border-width': 5, 'border-color': css('--accent') } },
-      { selector: 'node[?stale]', style: { 'border-color': css('--data') } },
-      { selector: 'node:selected', style: { 'border-width': 4, 'overlay-opacity': 0 } },
+      // The coloured strip at the left tells the kind.
+      ...Object.entries(COLOR).map(([kind, color]) => ({ selector: `node[kind="${kind}"]`, style: { 'background-gradient-stop-colors': `${css(color)} ${css(color)} ${css('--node')} ${css('--node')}` } })),
+      { selector: 'node[?uncertain]', style: { 'border-style': 'dashed', 'border-width': 1.5, 'border-color': css('--doubt') } },
+      { selector: 'node[?added]', style: { 'border-width': 2, 'border-color': css('--accent') } },
+      { selector: 'node[?stale]', style: { 'border-color': css('--doubt') } },
+      { selector: 'node:selected', style: { 'border-width': 2.5, 'border-style': 'solid', 'border-color': css('--accent') } },
+      { selector: 'node:active, edge:active', style: { 'overlay-opacity': 0 } },
       {
         selector: 'edge',
         style: {
-          width: 1.4,
-          ...line('--muted'),
+          width: 1.3,
+          ...line('--edge'),
           'target-arrow-shape': 'triangle',
           'arrow-scale': 0.8,
           'curve-style': 'taxi',
           'taxi-direction': this.direction === 'LR' ? 'horizontal' : 'vertical',
           'taxi-turn': '50%',
-          opacity: 0.8,
         },
       },
-      { selector: 'edge[?uncertain]', style: { 'line-style': 'dashed', ...line('--sql') } },
+      { selector: 'edge[?uncertain]', style: { 'line-style': 'dashed', ...line('--doubt') } },
       { selector: 'edge[?io]', style: { 'line-style': 'dotted' } },
-      { selector: 'edge[?added]', style: { width: 2.8, ...line('--accent'), opacity: 1 } },
+      { selector: 'edge[?added]', style: { width: 2.6, ...line('--accent') } },
       { selector: 'edge[?confirmed]', style: { width: 1.6 } },
-      { selector: 'edge[?stale]', style: { 'line-style': 'dashed', ...line('--data') } },
+      { selector: 'edge[?stale]', style: { 'line-style': 'dashed', ...line('--doubt') } },
+      { selector: '.dim', style: { opacity: 0.22 } },
     ] as StylesheetJson
   }
 

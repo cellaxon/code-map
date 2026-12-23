@@ -10,7 +10,7 @@ import { findSnippet, loadRecords, rangeHash, type CodeRecord, type StoreProblem
 import { Resolver } from './resolver'
 import { listSources, loadSource, readAhead, readSource, splitLines, type SourceFile, type SourceText } from './source-files'
 import { createJavaParser } from './syntax'
-import type { EndpointRef, FileProblem, Flow, MethodHit, ProjectSummary } from './types'
+import type { EndpointRef, FileProblem, Flow, FoundCode, MethodHit, ProjectSummary, TypeRef } from './types'
 
 export interface AnalyzeOptions {
   /** Folder that holds web-tree-sitter.wasm and tree-sitter-java.wasm. */
@@ -185,6 +185,25 @@ export class Analysis {
 
   reach(node: string): EndpointRef[] {
     return this.graph.reach(node).map(reference)
+  }
+
+  /** Finds services, mappers, SQL and types by name or file. */
+  find(text: string, limit = 40): FoundCode {
+    const wanted = text.trim().toLowerCase()
+    if (!wanted) return { items: [], total: 0 }
+    /** Names that begin with the text come first, then names that contain it, then matches in the file or package. */
+    const rank = (x: TypeRef & { sub?: string }): number => {
+      const at = x.label.toLowerCase().indexOf(wanted)
+      if (at >= 0) return at === 0 ? 0 : 1
+      return `${x.sub ?? ''} ${x.file}`.toLowerCase().includes(wanted) ? 2 : -1
+    }
+    const found = this.graph
+      .items()
+      .map((x) => ({ x, rank: rank(x) }))
+      .filter((f) => f.rank >= 0)
+      .sort((a, b) => a.rank - b.rank || a.x.label.localeCompare(b.x.label))
+    const items = found.slice(0, limit).map(({ x: { id, kind, label, file, line, sub } }) => ({ id, kind, label, file, line, ...(sub ? { sub } : {}) }))
+    return { items, total: found.length }
   }
 
   /** Only files that took part in the analysis may be read or opened for the user. */

@@ -5,7 +5,7 @@ import { confirmRecord } from './record-edits'
 import { readSource, splitLines } from './source-files'
 import type { Method, Requests } from '../shared/protocol'
 
-type Params = Partial<{ id: unknown; node: unknown; file: unknown; line: unknown }>
+type Params = Partial<{ id: unknown; node: unknown; file: unknown; line: unknown; text: unknown }>
 /** Opening files is up to the host, so it is not answered here. */
 export type AnalysisMethod = Exclude<Method, 'open'>
 
@@ -27,6 +27,8 @@ export function answer(a: Analysis, method: AnalysisMethod, params: Params): Req
       return a.flow(String(params.id))
     case 'reach':
       return a.reach(String(params.node))
+    case 'find':
+      return a.find(String(params.text))
     case 'confirm':
       confirmRecord(a, String(params.id))
       return null
