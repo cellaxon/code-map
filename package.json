@@ -29,6 +29,25 @@
   "extensionKind": [
     "workspace"
   ],
+  "icon": "resources/icon.png",
+  "galleryBanner": {
+    "color": "#172554",
+    "theme": "dark"
+  },
+  "files": [
+    "dist/extension.cjs",
+    "dist/worker.cjs",
+    "dist/mcp.cjs",
+    "dist/*.wasm",
+    "dist/webview/main.js",
+    "dist/webview/main.css",
+    "resources/icon.png",
+    "package.nls.json",
+    "package.nls.ko.json",
+    "LICENSE",
+    "CHANGELOG.md",
+    "THIRD-PARTY-NOTICES.md"
+  ],
   "main": "./dist/extension.cjs",
   "activationEvents": [
     "workspaceContains:**/pom.xml",
@@ -117,7 +136,8 @@
     "lint": "oxlint src scripts test",
     "test": "vitest run --passWithNoTests",
     "check:clean": "node scripts/check-clean.mjs",
-    "test:integration": "node test/integration/run.mjs"
+    "test:integration": "node test/integration/run.mjs",
+    "package": "node scripts/package.mjs"
   },
   "devDependencies": {
     "@types/node": "22.20.8",

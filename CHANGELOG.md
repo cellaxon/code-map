@@ -1,0 +1,9 @@
+# Changelog
+
+## 0.1.0 - Unreleased
+
+- Map each Spring endpoint to the services, MyBatis mappers or Spring Data repositories, and SQL statements, entities and DTOs behind it.
+- Open a file by clicking its node, in VS Code or IntelliJ IDEA.
+- Find the APIs that pass through the method at the cursor.
+- List what the map does not know: uncertain calls, unreached code that leads to data, unreadable files.
+- Offer the same map to coding agents through an MCP server. Agents can add missing entry points and calls, with evidence, for a person to confirm.

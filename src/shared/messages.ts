@@ -70,7 +70,7 @@ const en = {
   'ui.endpoints': 'Endpoints',
   'ui.open': 'Open in editor',
   'ui.types': 'Types passed',
-  'ui.reach': '{count} APIs pass through this',
+  'ui.reach': 'APIs that pass through this: {count}',
   'ui.reachNone': 'No API passes through this.',
   'ui.hint': 'Click a node to open its code.',
   'ui.legend.service': 'Service, component',

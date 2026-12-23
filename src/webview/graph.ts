@@ -95,8 +95,13 @@ export class GraphView {
     this.cy.style(this.style())
   }
 
+  /** Opening a file beside the map takes away half of its width: keep the selected node in sight. */
   resize(): void {
     this.cy.resize()
+    const selected = this.cy.nodes(':selected')
+    if (!selected.nonempty()) return
+    const b = selected.renderedBoundingBox()
+    if (b.x1 < 0 || b.y1 < 0 || b.x2 > this.cy.width() || b.y2 > this.cy.height()) this.cy.center(selected)
   }
 
   view(): View {
