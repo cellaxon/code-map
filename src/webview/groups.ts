@@ -1,7 +1,7 @@
 import type { EndpointInfo } from '../core/types'
 
 export interface EndpointGroup {
-  /** What the paths have in common, or the type of added entry points. */
+  /** What the paths have in common, or the type of other entry points. */
   name: string
   items: { endpoint: EndpointInfo; rest: string }[]
 }

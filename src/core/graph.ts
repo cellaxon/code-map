@@ -94,7 +94,8 @@ export class Graph {
       const p = provenance(r)
       const http = r.entryType.toUpperCase()
       for (const h of handlers) {
-        if (!r.appliesTo.some((id) => id === '*' || id === h.id)) continue
+        // "*" stands for every request, which schedulers and listeners are not.
+        if (!r.appliesTo.some((id) => id === h.id || (id === '*' && !h.entryType))) continue
         this.entries.get(h.id)?.starts.push({ vertex: this.vertices.method(method), edge: { via: `${http}: ${r.name}`, ...p } })
       }
       entry({ id: `ep:${r.id}`, http, path: r.name, pathLiteral: true, handler: `${method.owner.name}.${method.name}`, file: method.owner.file, line: method.line, ...p }, method, p)

@@ -10,6 +10,7 @@ import { findSnippet, loadRecords, rangeHash, type CodeRecord, type StoreProblem
 import { Resolver } from './resolver'
 import { listSources, loadSource, readAhead, readSource, splitLines, type SourceFile, type SourceText } from './source-files'
 import { createJavaParser } from './syntax'
+import { findTriggers } from './triggers'
 import type { EndpointRef, FileProblem, Flow, FoundCode, MethodHit, Progress, ProjectSummary, TypeRef } from './types'
 
 export interface AnalyzeOptions {
@@ -135,9 +136,12 @@ export async function analyze(root: string, options: AnalyzeOptions): Promise<An
   const extracted = performance.now()
   report({ phase: 'build', files: files.size })
   const program = new Program(java, mappers)
-  const handlers = findEndpoints(program)
+  const found = [...findEndpoints(program), ...findTriggers(program)]
   const { entries, problem } = loadRecords(root)
-  const records = applyRecords(root, program, handlers, entries)
+  const records = applyRecords(root, program, found, entries)
+  // Someone may have recorded a job or listener already: that record, with its name and evidence, is shown instead.
+  const recorded = new Set(records.map((r) => (r.type === 'entry' && r.status !== 'broken' ? `${r.entryType}:${r.method}` : '')))
+  const handlers = found.filter((h) => !h.entryType || !recorded.has(`${h.entryType}:${h.method.id}`))
   const graph = new Graph({ program, resolver: new Resolver(program), handlers, records, files: problems, ...(options.maxDepth === undefined ? {} : { maxDepth: options.maxDepth }) })
   const timings = { filesRead, extractMs: extracted - started, graphMs: performance.now() - extracted }
   return new Analysis(root, sources, files, program, records, graph, timings, problem)

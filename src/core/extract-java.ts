@@ -94,12 +94,24 @@ function annotationValues(v: Node): string[] {
   return v.type === 'element_value_array_initializer' ? kids(v).filter((c) => !isComment(c)).map((c) => c.text) : [v.text]
 }
 
+const isAnnotation = (n: Node): boolean => n.type === 'annotation' || n.type === 'marker_annotation'
+const annotationName = (a: Node): string => a.childForFieldName('name')?.text.split('.').pop() ?? ''
+
+/** The annotations inside a container such as @Schedules({@Scheduled(...), @Scheduled(...)}). */
+function repeated(a: Node): Node[] {
+  const list = a.childForFieldName('arguments')
+  const first = list ? kids(list).find((v) => !isComment(v)) : undefined
+  const value = first?.type === 'element_value_pair' ? first.childForFieldName('value') : first
+  const inner = value?.type === 'element_value_array_initializer' ? kids(value) : value ? [value] : []
+  const name = annotationName(a)
+  return inner.filter((n) => isAnnotation(n) && (name === `${annotationName(n)}s` || (name === 'Schedules' && annotationName(n) === 'Scheduled')))
+}
+
 function annotationsOf(node: Node): AnnotationData[] {
   const mods = kids(node).find((c) => c.type === 'modifiers')
   if (!mods) return []
   const out: AnnotationData[] = []
-  for (const a of kids(mods)) {
-    if (a.type !== 'annotation' && a.type !== 'marker_annotation') continue
+  for (const a of kids(mods).filter(isAnnotation).flatMap((w) => [w, ...repeated(w)])) {
     const args = nameTable<string[]>()
     const list = a.childForFieldName('arguments')
     for (const v of list ? kids(list) : []) {
@@ -110,7 +122,7 @@ function annotationsOf(node: Node): AnnotationData[] {
         if (key && value) args[key.text] = annotationValues(value)
       } else args.value = annotationValues(v)
     }
-    out.push({ name: a.childForFieldName('name')?.text.split('.').pop() ?? '', args, line: lineOf(a) })
+    out.push({ name: annotationName(a), args, line: lineOf(a) })
   }
   return out
 }

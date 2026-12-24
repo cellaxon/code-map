@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- List scheduled methods (`@Scheduled`) and message listeners (Kafka, RabbitMQ, JMS, SQS, Pulsar) next to the APIs, with the path to their data. They no longer have to be added by an agent; what was added before is kept.
+
 ## 0.1.2
 
 - Resize the details of the map by dragging their edge, on the right and at the bottom. Double-click the edge to reset it.

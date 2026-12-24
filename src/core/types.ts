@@ -70,7 +70,7 @@ export interface Flow {
 
 export interface EndpointInfo {
   id: string
-  /** HTTP method, 'ANY', or the type of an added entry point in capitals. */
+  /** HTTP method, 'ANY', or the type of another entry point in capitals, such as 'SCHEDULER'. */
   http: string
   path: string
   pathLiteral: boolean
