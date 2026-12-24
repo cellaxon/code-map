@@ -52,7 +52,7 @@ const en = {
   // gaps
   'gaps.none': 'No known gaps',
   'fill.none': 'Not filled in yet',
-  'fill.why': 'The analysis cannot follow everything in the code, such as filters, events or uncertain calls. An agent can read the code and add these connections with evidence. Only .codemap/links.json is changed.',
+  'fill.why': 'The analysis cannot follow everything in the code, such as filters, aspects or uncertain calls. An agent can read the code and add these connections with evidence. Only .codemap/links.json is changed.',
   'fill.start': 'Fill in with an agent',
   'fill.more': 'Continue filling in',
   'fill.count': '{count} filled in',
@@ -267,7 +267,7 @@ const ko: Record<MessageKey, string> = {
   'stale': '재확인 필요',
   'broken': '깨짐',
   'fill.none': '아직 채우지 않았습니다',
-  'fill.why': '필터, 이벤트, 불확실한 호출처럼 코드 분석만으로는 이을 수 없는 곳이 있습니다. 에이전트가 코드를 읽고 근거와 함께 연결을 추가합니다. 바뀌는 파일은 .codemap/links.json뿐입니다.',
+  'fill.why': '필터, AOP, 불확실한 호출처럼 코드 분석만으로는 이을 수 없는 곳이 있습니다. 에이전트가 코드를 읽고 근거와 함께 연결을 추가합니다. 바뀌는 파일은 .codemap/links.json뿐입니다.',
   'fill.start': '에이전트로 채우기',
   'fill.more': '이어서 채우기',
   'fill.count': '{count}개를 채웠습니다',

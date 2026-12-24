@@ -13,7 +13,7 @@ const en = {
   addEntryPoint:
     'Records an entry point the static analysis missed. The path below the method is then traced automatically. The class and method must exist, or the record is refused. For something that runs as part of other endpoints (a filter on every request, a validator of one request) list them in applies_to as "METHOD /path", or "*" for all. Record only what you confirmed by reading the code.',
   addLink:
-    'Records a call the static analysis missed (published event to listener, AOP, reflection). line is the line inside the calling method that shows the connection; a line outside the method is refused.',
+    'Records a call the static analysis missed (AOP, reflection, an event whose type is only known at run time). line is the line inside the calling method that shows the connection; a line outside the method is refused.',
   removeAnnotation: 'Deletes a record. The id is given when it is recorded and by list_gaps.',
   argType: 'Kind of entry point',
   argName: 'Text to display, for example "mutation updateArticle" or "JWT check on every request"',
@@ -63,7 +63,7 @@ const ko: McpText = {
     '지도의 빈 곳 목록. 정적 분석이 스스로 찾은 것: 데이터 접근 코드에 닿지만 알려진 진입점에서 닿지 않는 메서드(필터·검증기·GraphQL·이벤트 리스너일 가능성), 불확실한 연결, 깨지거나 재확인이 필요한 기록. 코드를 읽어 확인한 뒤 add_entry_point나 add_link로 채운다.',
   addEntryPoint:
     '정적 분석이 못 잡은 진입점을 기록한다. 그 메서드 아래의 경로는 도구가 정적 분석으로 이어 준다. class와 method는 프로젝트에 실제로 있어야 하며 없으면 거절된다. 다른 엔드포인트의 일부로 실행되는 것(모든 요청에 도는 필터, 특정 요청의 검증기)은 applies_to에 "METHOD /path" 또는 "*"를 적어 그 엔드포인트의 경로에 합친다. 코드를 읽어 확인한 것만 기록할 것.',
-  addLink: '정적 분석이 못 잡은 호출 연결을 기록한다(이벤트 발행→리스너, AOP, 리플렉션 등). line은 from 메서드 안에서 그 연결의 근거가 되는 줄이며, 메서드 범위 밖이면 거절된다.',
+  addLink: '정적 분석이 못 잡은 호출 연결을 기록한다(AOP, 리플렉션, 실행할 때 타입이 정해지는 이벤트 등). line은 from 메서드 안에서 그 연결의 근거가 되는 줄이며, 메서드 범위 밖이면 거절된다.',
   removeAnnotation: '기록 하나를 지운다. id는 기록할 때와 list_gaps에서 알려 준다.',
   argType: '진입점의 종류',
   argName: '표시 이름. 예: "mutation updateArticle", "모든 요청의 JWT 인증"',

@@ -13,7 +13,8 @@ Pick an API of your Java Spring project and see the code it runs through, from t
 - **Follow an API to its data.** See the controller, services, MyBatis mappers or Spring Data repositories, and the SQL, entities and DTOs behind each endpoint. Click any step to open its code.
 - **See what runs without a request.** Scheduled jobs and message listeners are in the same list, with the code and SQL behind them.
 - **Check what a change affects.** Pick a mapper, a query or the method at the cursor to see which APIs, jobs and listeners use it.
-- **Fill in what analysis cannot see.** Have a coding agent add filters, event listeners and uncertain calls. You check the evidence and confirm.
+- **Find the APIs of a table.** Search for a table to see which APIs write it, which only read it, and the SQL they use.
+- **Fill in what analysis cannot see.** Have a coding agent add filters, aspects and uncertain calls. You check the evidence and confirm.
 - **Share it with your team.** Additions are kept in one file that you commit with your code.
 - **Let agents ask the map.** Coding agents can look up the same paths through the included MCP server.
 
@@ -36,9 +37,11 @@ To start from code instead, right-click a method in a Java file and choose **Sho
 | Endpoints | Spring MVC and WebFlux annotations in Java controllers |
 | Scheduled jobs | `@Scheduled` |
 | Message listeners | `@KafkaListener`, `@RabbitListener`, `@JmsListener`, `@SqsListener`, `@PulsarListener` |
+| Events | `publishEvent` to `@EventListener`, `@TransactionalEventListener` and `ApplicationListener` |
 | Calls | Injected beans and their implementations |
-| Data access | MyBatis XML and annotations, Spring Data repositories, `JdbcTemplate` |
-| Not on its own | Filters, aspects, events inside the application, functional routes, Quartz jobs |
+| Data access | MyBatis XML and annotations, Spring Data repositories, `JdbcTemplate`, `EntityManager` |
+| Tables | Names in the SQL and JPQL of the above, and of entities; no columns |
+| Not on its own | Filters, aspects, functional routes, Quartz jobs, events published by a library |
 | Not supported | Kotlin and Groovy sources, frameworks other than Spring |
 
 Code Map reads the source without running it, so the map can be incomplete. It shows where: uncertain connections are

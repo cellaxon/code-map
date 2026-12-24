@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0
+
+- Find the APIs of a table. Search for a table to see the APIs that write it, those that only read it, and the SQL they use. SQL steps on the map show their tables. Names come from MyBatis XML and annotations, `@Query`, `JdbcTemplate`, `EntityManager` and entities; a name that is put together while the program runs is marked as uncertain.
+- Follow events inside the application: `publishEvent` leads to the methods with `@EventListener` or `@TransactionalEventListener` and to the `ApplicationListener` classes that hear the event. When the type of an event is not known, the Gaps tab says so. What an agent added before is kept.
+- An entity without `@Table` shows the table name Spring Boot gives it by default.
+- Agents see the tables in `trace_endpoint`, and `find_usages` accepts the name of a table.
+- Follow calls on objects made with a Lombok builder.
+
 ## 0.1.4
 
 - Show the text of constants in paths, schedules and topics: `@GetMapping(Api.ORDERS + "/{id}")` is listed as its path.

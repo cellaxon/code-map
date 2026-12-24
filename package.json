@@ -2,7 +2,7 @@
   "name": "cellaxon-code-map",
   "displayName": "CELLAXON Code Map",
   "description": "%extension.description%",
-  "version": "0.1.4",
+  "version": "0.2.0",
   "private": true,
   "publisher": "cellaxon",
   "license": "MIT",
