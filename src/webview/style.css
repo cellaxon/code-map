@@ -146,7 +146,7 @@ h1 { font-size: 1.25em; }
 .node-head h2 { font-size: 1.15em; }
 .kind { font-size: .85em; font-weight: 600; color: var(--service); }
 .kind.endpoint { color: var(--endpoint); } .kind.controller { color: var(--controller); } .kind.sql { color: var(--sql); }
-.kind:is(.dao, .mapper, .repository) { color: var(--data); } .kind:is(.dto, .entity) { color: var(--dto); } .kind.unknown { color: var(--unknown); }
+.kind:is(.dao, .mapper, .repository) { color: var(--data); } .kind:is(.dto, .entity, .table) { color: var(--dto); } .kind.unknown { color: var(--unknown); }
 .file { display: flex; gap: 8px; align-items: center; margin: -8px -6px; padding: 5px 6px; border-radius: var(--radius); color: var(--link); font-size: .92em; }
 .block { display: grid; gap: 2px; }
 .block h3 { margin-bottom: 3px; }

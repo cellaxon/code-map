@@ -27,6 +27,8 @@ export function answer(a: Analysis, method: AnalysisMethod, params: Params): Req
       return a.flow(String(params.id))
     case 'reach':
       return a.reach(String(params.node))
+    case 'table':
+      return a.table(String(params.id))
     case 'find':
       return a.find(String(params.text))
     case 'confirm':

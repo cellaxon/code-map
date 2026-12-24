@@ -1,0 +1,152 @@
+// Which tables a statement, a query or an entity means.
+import { stringValue } from './endpoints'
+import { includedSql, scriptSql } from './extract-mapper'
+import type { AnnotationData } from './model'
+import type { ClassInfo, MethodInfo, Program, RType, Statement } from './program'
+import { distinctTables, isDynamic, tableUses, type SqlTable } from './sql-tables'
+
+export interface EntityTable {
+  name: string
+  /** Not written in the source: the name Spring Boot gives by default. */
+  assumed?: boolean
+  at: { file: string; line: number }
+}
+
+const snakeCase = (name: string): string => name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase()
+const lastPart = (key: string): string => key.slice(key.lastIndexOf('.') + 1)
+
+export class Tables {
+  private readonly entityTables = new Map<ClassInfo, EntityTable | null>()
+  private entities?: Map<string, ClassInfo>
+
+  constructor(private readonly program: Program) {}
+
+  // --- entities --------------------------------------------------------------------------------------------
+
+  ofEntity(cls: ClassInfo): EntityTable | null {
+    let known = this.entityTables.get(cls)
+    if (known === undefined) {
+      this.entityTables.set(cls, null) // breaks cycles
+      this.entityTables.set(cls, (known = this.findEntityTable(cls)))
+    }
+    return known
+  }
+
+  private annotation(cls: ClassInfo, name: string): AnnotationData | undefined {
+    return this.program.effectiveAnnotations(cls.annotations, cls).find((a) => a.name === name)
+  }
+
+  private findEntityTable(cls: ClassInfo): EntityTable | null {
+    const at = { file: cls.file, line: cls.line }
+    const table = this.annotation(cls, 'Table')
+    const written = (table?.args.name ?? table?.args.value)?.[0]
+    if (written) return { name: stringValue(written).text, at }
+    const entity = this.annotation(cls, 'Entity')
+    if (!table && !entity) return null
+    // Without a table of its own, a subclass shares that of the class it extends, unless told otherwise.
+    const parent = this.program.supertypes(cls).find((s) => s.cls && this.annotation(s.cls, 'Entity'))?.cls
+    if (!table && parent) {
+      const strategy = this.annotation(parent, 'Inheritance')?.args.strategy?.[0] ?? ''
+      if (!/JOINED|TABLE_PER_CLASS/.test(strategy)) return this.ofEntity(parent)
+    }
+    const named = entity?.args.name?.[0]
+    return { name: snakeCase(named ? stringValue(named).text : cls.name), assumed: true, at }
+  }
+
+  /** The entity a JPQL query means by a name. */
+  private entityNamed(name: string): ClassInfo | undefined {
+    if (!this.entities) {
+      this.entities = new Map()
+      for (const cls of this.program.classes) {
+        const entity = this.annotation(cls, 'Entity')
+        if (!entity) continue
+        const named = entity.args.name?.[0]
+        this.entities.set(named ? stringValue(named).text : cls.name, cls)
+      }
+    }
+    return this.entities.get(lastPart(name))
+  }
+
+  // --- queries ---------------------------------------------------------------------------------------------
+
+  /** Undefined when the SQL is, at least in part, put in while the program runs and names no table before that. */
+  private read(sql: string): SqlTable[] | undefined {
+    const found = distinctTables(tableUses(sql))
+    return found.length || !sql.includes('${') ? found : undefined
+  }
+
+  ofStatement(s: Statement): SqlTable[] | undefined {
+    return this.read(includedSql(s.sql, this.program.fragments))
+  }
+
+  /** The SQL in an annotation; undefined for a provider, which puts it together while the program runs. */
+  ofAnnotation(a: AnnotationData, from: ClassInfo): SqlTable[] | undefined {
+    const parts = a.args.value
+    if (a.name.endsWith('Provider') || !parts) return undefined
+    return this.read(scriptSql(parts.map((p) => this.program.sqlText(p, from)).join(' ')))
+  }
+
+  /** The query of a repository method; undefined when it has none that says which tables it uses. */
+  ofQuery(decl: MethodInfo | undefined, entity: ClassInfo | null | undefined): SqlTable[] | undefined {
+    const query = decl && this.program.effectiveAnnotations(decl.annotations, decl.owner).find((a) => a.name === 'Query' || a.name === 'NativeQuery')
+    const parts = query && (query.args.value ?? query.args.query)
+    if (!parts) return undefined
+    const text = parts
+      .map((p) => this.program.sqlText(p, decl.owner))
+      .join(' ')
+      .replace(/#\{\s*#entityName\s*\}/g, entity?.name ?? '?')
+      .replace(/[:?]?#\{[^}]*\}/g, ' ? ')
+    const native = query.name === 'NativeQuery' || query.args.nativeQuery?.[0] === 'true'
+    const found = native ? distinctTables(tableUses(text)) : this.ofJpql(text)
+    return found.length ? found : undefined
+  }
+
+  /** The SQL or JPQL given to JdbcTemplate or EntityManager; undefined when no table can be told. */
+  ofCall(name: string, sql: string, from: ClassInfo): SqlTable[] | undefined {
+    const text = this.program.sqlText(sql, from)
+    const found = name === 'createQuery' ? this.ofJpql(text) : distinctTables(tableUses(text))
+    return found.length ? found : undefined
+  }
+
+  /** JPQL names entities, and what belongs to them: "from Order o join o.lines l". */
+  private ofJpql(text: string): SqlTable[] {
+    const aliases = new Map<string, ClassInfo>()
+    const out: SqlTable[] = []
+    for (const { name, op, alias } of tableUses(text)) {
+      const [head = '', ...path] = name.split('.')
+      const start = aliases.get(head.toLowerCase())
+      const cls = start && path.length ? path.reduce<ClassInfo | undefined>((c, part) => c && entityIn(this.program.fieldType(c, part)), start) : this.entityNamed(name)
+      if (alias && cls) aliases.set(alias, cls)
+      const table = cls && this.ofEntity(cls)
+      if (table) out.push({ name: table.name, op })
+      else if (!cls && isDynamic(name)) out.push({ name, op })
+    }
+    return distinctTables(out)
+  }
+}
+
+/** The class of a field, or of what a collection holds. */
+function entityIn(t: RType | null): ClassInfo | undefined {
+  return t?.cls ?? t?.args.at(-1)?.cls ?? undefined
+}
+
+/**
+ * One key for all spellings of a table. A name without a schema and the same name with one are taken as the
+ * same table, unless the project has it in several schemas.
+ */
+export function tableKeys(names: Iterable<string>): (name: string) => string {
+  const schemas = new Map<string, Set<string>>()
+  for (const name of names) {
+    const key = name.toLowerCase()
+    const last = lastPart(key)
+    if (last === key) continue
+    const known = schemas.get(last)
+    if (known) known.add(key)
+    else schemas.set(last, new Set([key]))
+  }
+  return (name) => {
+    const key = name.toLowerCase()
+    const last = lastPart(key)
+    return (schemas.get(last)?.size ?? 0) > 1 ? key : last
+  }
+}

@@ -41,7 +41,8 @@ export function createTools(locale: Locale): Tool[] {
       .filter(Boolean)
       .join(',')
   const remark = (n: Partial<FlowNode>): string => {
-    const parts = [n.sub, n.note && n.note !== 'entity' ? t(`note.${n.note}`) : ''].filter(Boolean)
+    const tables = n.kind === 'entity' ? undefined : n.tables?.map((x) => `${x.name}${x.op && x.op !== n.op ? ` ${t(`op.${x.op}`)}` : ''}${x.uncertain ? ` ${t('uncertain')}` : ''}`)
+    const parts = [n.sub, n.note && n.note !== 'entity' ? t(`note.${n.note}`) : '', tables?.length ? `${m.tables} ${tables.join(', ')}` : ''].filter(Boolean)
     return parts.length ? `  (${parts.join('; ')})` : ''
   }
 
@@ -126,7 +127,10 @@ export function createTools(locale: Locale): Tool[] {
         if (!found.length) return m.noItem
         const out = found
           .slice(0, MAX_USAGES)
-          .map((n) => [`[${tag(n)}] ${n.label}  ${n.file}:${n.line}`, ...a.reach(n.id).map((e) => `    ${e.http} ${e.path}`)].join('\n'))
+          .map((n) => {
+            const apis = a.table(n.id)?.reach.map((e) => `    ${e.http} ${e.path}  [${t(`op.${e.op}`)}]`) ?? a.reach(n.id).map((e) => `    ${e.http} ${e.path}`)
+            return [`[${tag(n)}] ${n.label}  ${n.file}:${n.line}`, ...apis].join('\n')
+          })
         if (found.length > MAX_USAGES) out.push(fill(m.more, { count: found.length - MAX_USAGES }))
         return `${out.join('\n')}\n\n${coverage(a)}`
       },

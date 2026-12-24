@@ -10,6 +10,7 @@ import type {
   MethodData,
   ParamData,
 } from './model'
+import { ALTERNATIVE } from './sql-tables'
 
 /** Without a prototype: looking up a Java name such as "toString" must not find a method of Object. */
 const nameTable = <T = string>(): Record<string, T> => Object.create(null) as Record<string, T>
@@ -28,7 +29,6 @@ const LITERAL_TYPE: Record<string, string> = {
   false: 'boolean',
   decimal_floating_point_literal: 'double',
   hex_floating_point_literal: 'double',
-  class_literal: 'Class',
 }
 const SCOPES = new Set([
   'block',
@@ -45,6 +45,13 @@ const SCOPES = new Set([
 /** What the value of a constant can be written as, as far as it is followed. */
 const CONSTANT_VALUE = new Set(['string_literal', 'binary_expression', 'identifier', 'field_access'])
 const UNKNOWN: Expr = { k: 'unknown' }
+/** Methods of JdbcTemplate, JdbcClient and EntityManager whose first argument is SQL. */
+const SQL_CALLS = new Set([
+  'query', 'queryForObject', 'queryForList', 'queryForMap', 'queryForRowSet', 'queryForStream', 'update', 'batchUpdate', 'execute', 'sql', 'createQuery', 'createNativeQuery',
+])
+const STRING_TYPES = new Set(['String', 'var', 'StringBuilder', 'StringBuffer'])
+/** Text put together from more than this is not SQL that could be told apart. */
+const MAX_TEXT = 50_000
 
 const kids = (n: Node): Node[] => n.namedChildren.filter((c): c is Node => c !== null)
 const lineOf = (n: Node): number => n.startPosition.row + 1
@@ -232,6 +239,8 @@ class BodyExtractor {
   private readonly calls: CallData[] = []
   private readonly locals: LocalData[]
   private readonly scopes: Map<string, number>[]
+  /** What a variable holds, as the source of an expression: by its index. */
+  private readonly texts = new Map<number, string>()
 
   constructor(params: ParamData[]) {
     this.locals = params.map(({ name, type }) => ({ name, type }))
@@ -253,6 +262,41 @@ class BodyExtractor {
       if (at !== undefined) return { k: 'local', i: at }
     }
     return { k: 'name', name }
+  }
+
+  /** Source of a text with local variables replaced; what is not known becomes "${...}" in the text. */
+  private textOf(n: Node | null | undefined): string {
+    switch (n?.type) {
+      case 'string_literal':
+        return n.text
+      case 'field_access':
+        return n.text.replace(/\s+/g, '')
+      case 'identifier': {
+        const at = this.lookup(n.text)
+        return at.k === 'local' ? (this.texts.get(at.i) ?? `"\${${n.text}}"`) : n.text
+      }
+      case 'parenthesized_expression':
+        return this.textOf(kids(n).find((c) => !isComment(c)))
+      case 'binary_expression':
+        return `${this.textOf(n.childForFieldName('left'))} + ${this.textOf(n.childForFieldName('right'))}`
+      case 'ternary_expression':
+        return `${this.textOf(n.childForFieldName('consequence'))} + "${ALTERNATIVE}" + ${this.textOf(n.childForFieldName('alternative'))}`
+      case 'object_creation_expression':
+      case 'method_invocation': {
+        const first = kids(n.childForFieldName('arguments') ?? n).find((a) => !isComment(a))
+        const name = n.childForFieldName('name')?.text
+        if (n.type === 'object_creation_expression') return first && n.childForFieldName('type')?.text.startsWith('String') ? this.textOf(first) : '""'
+        if (name === 'format' && n.childForFieldName('object')?.text === 'String') return this.textOf(first)
+        if (name === 'append') return `${this.textOf(n.childForFieldName('object'))} + ${this.textOf(first)}`
+        if (['toString', 'formatted', 'trim', 'strip', 'stripIndent'].includes(name ?? '')) return this.textOf(n.childForFieldName('object'))
+      }
+    }
+    return '"${...}"'
+  }
+
+  private setText(i: number, text: string): void {
+    if (text.length > MAX_TEXT) this.texts.delete(i)
+    else this.texts.set(i, text)
   }
 
   private visit(n: Node): Expr {
@@ -292,14 +336,23 @@ class BodyExtractor {
         const inner = kids(n).find((c) => !isComment(c))
         return inner ? this.visit(inner) : UNKNOWN
       }
+      case 'class_literal':
+        return { k: 'type', type: `Class<${kids(n)[0]?.text ?? '?'}>` }
       case 'field_access':
         return { k: 'field', obj: this.visitField(n, 'object'), name: n.childForFieldName('field')?.text ?? '' }
       case 'array_access':
         this.visitField(n, 'index')
         return { k: 'elem', of: this.visitField(n, 'array') }
-      case 'assignment_expression':
+      case 'assignment_expression': {
         this.visitField(n, 'right')
-        return this.visitField(n, 'left')
+        const left = this.visitField(n, 'left')
+        if (left.k === 'local' && STRING_TYPES.has(this.locals[left.i]?.type || 'var')) {
+          const [before, right] = [this.texts.get(left.i), this.textOf(n.childForFieldName('right'))]
+          // Another value may be set in another branch: both count, one after the other.
+          this.setText(left.i, before === undefined ? right : `${before} + ${n.childForFieldName('operator')?.type === '+=' ? '' : '";" + '}${right}`)
+        }
+        return left
+      }
       case 'cast_expression':
         this.visitField(n, 'value')
         return { k: 'type', type: n.childForFieldName('type')?.text ?? '' }
@@ -324,7 +377,10 @@ class BodyExtractor {
           if (!name) continue
           const type = declaredType(n.childForFieldName('type'), d)
           const init = this.visitField(d, 'value')
+          const value = STRING_TYPES.has(type) ? d.childForFieldName('value') : null
+          const text = value && this.textOf(value)
           this.declare(type === 'var' ? { name, type: '', init } : { name, type })
+          if (text) this.setText(this.locals.length - 1, text)
         }
         return UNKNOWN
       case 'enhanced_for_statement': {
@@ -379,7 +435,18 @@ class BodyExtractor {
     const args = (list ? kids(list) : []).filter((a) => !isComment(a))
     call.argc = args.length
     call.args = args.map((a) => (a.type === 'lambda_expression' ? this.visitLambdaOf(a, i) : this.visit(a)))
+    if (SQL_CALLS.has(call.name) && args[0] && obj) call.sql = this.textOf(args[0])
+    else if (call.name === 'append') this.append(obj, args[0])
     return { k: 'call', i }
+  }
+
+  /** builder.append("a").append("b"): the inner calls come first. */
+  private append(on: Node | null, text: Node | undefined): void {
+    let n = on
+    while (n?.type === 'method_invocation' && n.childForFieldName('name')?.text === 'append') n = n.childForFieldName('object')
+    const at = n?.type === 'identifier' ? this.lookup(n.text) : UNKNOWN
+    const before = at.k === 'local' ? this.texts.get(at.i) : undefined
+    if (at.k === 'local' && before !== undefined) this.setText(at.i, `${before} + ${this.textOf(text)}`)
   }
 
   private visitReference(n: Node): Expr {

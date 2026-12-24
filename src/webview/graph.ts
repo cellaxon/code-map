@@ -18,6 +18,7 @@ const COLOR: Record<NodeKind, string> = {
   sql: '--sql',
   dto: '--dto',
   entity: '--dto',
+  table: '--dto',
   unknown: '--unknown',
 }
 const READABLE_ZOOM = 0.7
@@ -368,5 +369,7 @@ export class GraphView {
 /** The remark on a node, or what it belongs to when there is none. */
 export function describe(t: Translate, n: FlowNode): string {
   if (n.note === 'entity') return n.sub ? t('table', { name: n.sub }) : t('note.entity')
+  if (n.note === 'assumedTable') return `${t('table', { name: n.sub ?? '' })} (${t('note.assumedTable')})`
+  if (n.kind === 'sql' && n.tables?.length) return n.tables.map((x) => x.name).join(', ')
   return n.note ? t(`note.${n.note}`) : (n.sub ?? '')
 }

@@ -263,7 +263,43 @@ function dataList(id: string): HTMLElement | false {
   return block
 }
 
+/** A chip for each table; one that is written is marked. */
+function tableChips(n: Partial<FlowNode>): HTMLElement | false {
+  if (n.kind === 'sql' && !n.tables && n.note !== 'sqlNotFound' && shownFlow?.nodes.some((x) => x.id === n.id)) return section(t('ui.tables'), h('div', { className: 'muted small' }, t('ui.tablesUnknown')))
+  if (!n.tables?.length) return false
+  const chips = n.tables.map((x) => {
+    const state = [x.op && t(`op.${x.op}`), x.uncertain && t('uncertain')].filter(Boolean).join(', ')
+    return h('button', { className: 'chip', onclick: () => run(showTable(x.id)) }, x.name, state && h('span', { className: 'muted' }, ` ${state}`))
+  })
+  return section(t('ui.tables'), h('div', { className: 'chips' }, ...chips))
+}
+
+/** Who writes and who reads a table. */
+async function showTable(id: string): Promise<void> {
+  selected = id
+  const table = await host.request('table', { id })
+  if (selected !== id) return
+  if (!table) return detail.replaceChildren(h('div', { className: 'muted' }, t('ui.tableNoReach')))
+  const apis = (op: 'read' | 'write', title: 'ui.tableWrites' | 'ui.tableReads'): HTMLElement | false => {
+    const list = table.reach.filter((e) => e.op === op)
+    return list.length > 0 && section(t(title, { count: list.length }), ...list.map((e) => apiRow(e, e.node)))
+  }
+  const uses = table.uses.map((u) =>
+    h('button', { className: 'datum', title: `${u.file}:${u.line}`, onclick: () => run(pick(u)) }, h('span', { className: `op ${u.op}` }, t(`op.${u.op}`)), h('span', { className: 'cut' }, u.label), h('span', { className: 'muted cut' }, `${u.file.slice(u.file.lastIndexOf('/') + 1)}:${u.line}`)),
+  )
+  detail.replaceChildren(
+    ...[
+      h('div', { className: 'node-head' }, h('span', { className: 'kind table' }, t('kind.table')), h('h2', { className: 'break' }, table.name), table.uncertain && h('div', { className: 'muted' }, `${t('uncertain')} · ${t('ui.tableDynamic')}`)),
+      apis('write', 'ui.tableWrites'),
+      apis('read', 'ui.tableReads'),
+      !table.reach.length && h('div', { className: 'muted' }, t('ui.tableNoReach')),
+      section(t('ui.tableUses', { count: uses.length }), ...uses),
+    ].filter((x): x is HTMLElement => !!x),
+  )
+}
+
 async function showNode(n: TypeRef & Partial<FlowNode>): Promise<void> {
+  if (n.kind === 'table') return showTable(n.id)
   selected = n.id
   const full: FlowNode = { depth: 0, ...n }
   const record = recordOf(full)
@@ -276,6 +312,7 @@ async function showNode(n: TypeRef & Partial<FlowNode>): Promise<void> {
       h('div', { className: 'node-head' }, h('span', { className: `kind ${n.kind}` }, t(`kind.${n.kind}`)), h('h2', { className: 'break' }, n.label), states && h('div', { className: 'muted break' }, states)),
       h('button', { className: 'file', title: t('ui.open'), onclick: () => run(host.request('open', { file: n.file, line: n.line })) }, icon('open'), h('span', { className: 'break' }, `${n.file}:${n.line}`)),
       record && recordBox(record),
+      tableChips(full),
       dataList(n.id),
       types.length > 0 && section(t('ui.types'), h('div', { className: 'chips' }, ...types)),
       reachBox,
@@ -290,9 +327,12 @@ async function showNode(n: TypeRef & Partial<FlowNode>): Promise<void> {
 
 function reachList(reach: EndpointRef[]): HTMLElement[] {
   if (!reach.length) return [h('div', { className: 'muted' }, t('ui.reachNone'))]
-  const rows = reach.map((e) => h('button', { className: 'row', title: `${e.http} ${e.path}`, onclick: () => run(showEndpoint(e.id, selected ? { node: selected } : {})) }, rowTag(e.http), h('span', { className: 'cut' }, e.path)))
-  return [h('h3', {}, t('ui.reach', { count: reach.length })), ...rows]
+  return [h('h3', {}, t('ui.reach', { count: reach.length })), ...reach.map((e) => apiRow(e, selected))]
 }
+
+/** Leads to the path of an API, with one of its nodes selected. */
+const apiRow = (e: EndpointRef, node?: string): HTMLElement =>
+  h('button', { className: 'row', title: `${e.http} ${e.path}`, onclick: () => run(showEndpoint(e.id, node ? { node } : {})) }, rowTag(e.http), h('span', { className: 'cut' }, e.path))
 
 /** A click: show the details and, in VS Code, open the file beside the map. */
 async function pick(n: TypeRef & Partial<FlowNode>): Promise<void> {

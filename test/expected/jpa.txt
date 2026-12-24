@@ -3,7 +3,7 @@ id ep:library.BookController#removeAuthor(Long)
   0 endpoint DELETE /authors/{id} BookController.java:34  ep:library.BookController#removeAuthor(Long)
   1   controller BookController.removeAuthor (library) BookController.java:34  m:library.BookController#removeAuthor(Long)
   2     repository AuthorRepository.deleteById [write inheritedMethod] AuthorRepository.java:3  m:library.AuthorRepository#deleteById(?)
-  3       entity Author [entity] Author.java:6  entity:library.Author
+  3       entity Author [assumedTable] (author) Author.java:6  entity:library.Author
   0 -> 1
   1 -> 2 line 35
   2 -> 3 [write]

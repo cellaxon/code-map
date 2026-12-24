@@ -1,5 +1,5 @@
 // Messages between the map view and whatever hosts it: the extension, or the CLI's local server.
-import type { EndpointRef, Flow, FoundCode, Progress, ProjectSummary } from '../core/types'
+import type { EndpointRef, Flow, FoundCode, Progress, ProjectSummary, TableInfo } from '../core/types'
 import type { Layout } from './layout'
 
 export interface SourceExcerpt {
@@ -34,6 +34,8 @@ export interface Requests {
   project: { params: Record<string, never>; result: ProjectSummary }
   flow: { params: { id: string }; result: Flow }
   reach: { params: { node: string }; result: EndpointRef[] }
+  /** Who reads and writes a table, by its node ID; null when it is gone. */
+  table: { params: { id: string }; result: TableInfo | null }
   find: { params: { text: string }; result: FoundCode }
   open: { params: { file: string; line: number }; result: null }
   confirm: { params: { id: string }; result: null }
@@ -61,7 +63,7 @@ export type Method = keyof Requests
 export const VIEW_METHODS = ['show', 'shown', 'list', 'fill', 'method', 'settings', 'reveal', 'layout'] as const satisfies Method[]
 export type ViewMethod = (typeof VIEW_METHODS)[number]
 /** Requests about the project, which every host answers. */
-export const METHODS: readonly Exclude<Method, ViewMethod>[] = ['project', 'flow', 'reach', 'find', 'open', 'confirm', 'source']
+export const METHODS: readonly Exclude<Method, ViewMethod>[] = ['project', 'flow', 'reach', 'table', 'find', 'open', 'confirm', 'source']
 
 export interface RequestMessage {
   id: number

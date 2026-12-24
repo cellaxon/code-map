@@ -33,6 +33,8 @@ export interface LocalData {
 
 export interface CallData {
   name: string
+  /** Source of the first argument of a call that may run SQL, with local variables replaced by what they hold. */
+  sql?: string
   /** Number of arguments, or -1 for a method reference. */
   argc: number
   obj?: Expr
@@ -110,10 +112,14 @@ export interface StatementData {
   id: string
   tag: 'select' | 'insert' | 'update' | 'delete'
   line: number
+  /** The SQL without tags; parts it includes are left as marks, see includedSql. */
+  sql: string
 }
 
 export interface MapperFileData {
   file: string
   namespace: string
   statements: StatementData[]
+  /** Reusable parts, <sql id="...">, by ID. */
+  fragments: [id: string, sql: string][]
 }

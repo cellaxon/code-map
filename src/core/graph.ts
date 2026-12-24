@@ -4,7 +4,8 @@ import type { AnnotationData } from './model'
 import type { MethodInfo, Program } from './program'
 import type { CodeRecord } from './records'
 import type { Resolver } from './resolver'
-import type { EndpointInfo, EntryCandidate, FileProblem, Flow, FlowEdge, FlowNode, Gaps, RecordStatus, TypeRef, UncertainItem, UnusedStatement } from './types'
+import { isDynamic } from './sql-tables'
+import type { EndpointInfo, EntryCandidate, FileProblem, Flow, FlowEdge, FlowNode, Gaps, RecordStatus, TableInfo, TypeRef, UncertainItem, UnusedStatement } from './types'
 import { Vertices, type AppliedLink, type Arc, type EdgeData, type Vertex } from './vertices'
 
 /** Paths are short; this only guards against a chain that would make a drawing useless. */
@@ -177,7 +178,8 @@ export class Graph {
     for (const s of e.starts) connect(id, s.vertex.node.id, s.edge)
     this.walk(e, (v, depth, isCut) => {
       const types = this.vertices.types(v)
-      nodes.set(v.node.id, { ...v.node, depth, ...(isCut ? { uncertain: true, note: 'depthLimit' as const } : {}), ...(types.length ? { types } : {}) })
+      const tables = this.vertices.tablesOf(v)
+      nodes.set(v.node.id, { ...v.node, depth, ...(isCut ? { uncertain: true, note: 'depthLimit' as const } : {}), ...(types.length ? { types } : {}), ...(tables ? { tables } : {}) })
       if (isCut) return
       for (const a of v.out) {
         const to = this.vertices.all[a.to]
@@ -201,17 +203,34 @@ export class Graph {
 
   /** Endpoints whose path contains a node, or passes a type along. */
   reach(node: string): EndpointInfo[] {
+    const using = this.vertices.tableUsers.get(node)?.users.map((u) => u.vertex) ?? []
     const own = this.vertices.get(node)
-    const vertices = [...(own ? [own] : []), ...(this.typesInUse().get(node)?.users ?? [])]
+    const vertices = [...using, ...(own ? [own] : []), ...(this.typesInUse().get(node)?.users ?? [])]
     return this.endpoints.filter((info) => {
       const members = this.entries.get(info.id)?.members
       return members && vertices.some((v) => has(members, v.index))
     })
   }
 
-  /** Every node and type that is part of some path. */
+  /** Who uses a table. An API that passes an entity along, without reading or saving it, does not. */
+  table(id: string): TableInfo | null {
+    const table = this.vertices.tableUsers.get(id)
+    if (!table) return null
+    const writeFirst = <T extends { op: string }>(list: T[]): T[] => list.toSorted((a, b) => Number(b.op === 'write') - Number(a.op === 'write'))
+    const reach = this.endpoints.flatMap(({ id: endpoint, http, path }) => {
+      const members = this.entries.get(endpoint)?.members
+      const own = members ? table.users.filter((u) => has(members, u.vertex.index)) : []
+      const first = own.find((u) => u.op === 'write') ?? own[0]
+      return first ? [{ id: endpoint, http, path, op: first.op, node: first.vertex.node.id }] : []
+    })
+    const uses = table.users.map(({ vertex: { node: n }, op }) => ({ id: n.id, kind: n.kind, label: n.label, file: n.file, line: n.line, ...(n.sub ? { sub: n.sub } : {}), op }))
+    return { id, name: table.name, ...(isDynamic(table.name) ? { uncertain: true } : {}), uses: writeFirst(uses), reach: writeFirst(reach) }
+  }
+
+  /** Every node and type that is part of some path, and every table. */
   items(): (TypeRef & Partial<FlowNode>)[] {
     const nodes = new Map<string, TypeRef & Partial<FlowNode>>(this.reachedVertices().map((v) => [v.node.id, v.node]))
+    for (const { id, name, at } of this.vertices.tableUsers.values()) nodes.set(id, { id, kind: 'table', label: name, ...at, ...(isDynamic(name) ? { uncertain: true } : {}) })
     for (const [id, { type }] of this.typesInUse()) if (!nodes.has(id)) nodes.set(id, type)
     return [...nodes.values()]
   }

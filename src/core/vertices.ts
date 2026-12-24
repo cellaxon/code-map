@@ -1,8 +1,9 @@
-import { stringValue } from './endpoints'
 import { SQL_ANNOTATIONS, type ClassInfo, type MethodInfo, type Program, type RType } from './program'
 import type { LinkRecord } from './records'
 import { accepts, WRITE_NAME, type ResolvedCall, type Resolver, type Terminal } from './resolver'
-import type { FlowEdge, FlowNode, Note, TypeRef } from './types'
+import { isDynamic, type SqlTable } from './sql-tables'
+import { tableKeys, Tables } from './tables'
+import type { FlowEdge, FlowNode, Note, TableRef, TypeRef } from './types'
 
 const WRAPPERS = new Set([
   'ResponseEntity', 'List', 'Set', 'Collection', 'Page', 'Slice', 'Optional', 'Mono', 'Flux', 'CompletableFuture', 'Iterable', 'HttpEntity', 'Callable', 'DeferredResult',
@@ -21,6 +22,15 @@ export interface Vertex {
   node: NodeData
   out: Arc[]
   method?: MethodInfo
+  /** Tables read or written here. */
+  uses?: SqlTable[]
+}
+export interface TableUsers {
+  id: string
+  name: string
+  /** The entity, or else the first statement that uses the table. */
+  at: { file: string; line: number }
+  users: { vertex: Vertex; op: 'read' | 'write' }[]
 }
 export type AppliedLink = LinkRecord & { edge: EdgeData }
 
@@ -37,16 +47,57 @@ export class Vertices {
   private readonly reachesData: Set<MethodInfo>
   private useful: Uint8Array = new Uint8Array(0)
   private readonly typeCache = new Map<Vertex, TypeRef[]>()
+  private readonly tables: Tables
+  /** Every table that is read or written, by node ID. */
+  readonly tableUsers = new Map<string, TableUsers>()
+  private readonly tableKey: (name: string) => string
 
   constructor(
     private readonly program: Program,
     resolver: Resolver,
     private readonly links: Map<string, AppliedLink[]>,
   ) {
+    this.tables = new Tables(program)
     for (const cls of program.classes) for (const m of cls.methods) if (m.hasBody) this.calls.set(m, resolver.calls(m))
     this.reachesData = this.computeReachesData()
     for (const m of this.calls.keys()) this.expand(m)
     this.useful = this.computeUseful()
+    this.tableKey = tableKeys(this.all.flatMap((v) => (v.uses ?? []).map((u) => u.name)))
+    this.collectTables()
+  }
+
+  private collectTables(): void {
+    for (const vertex of this.all) {
+      for (const { name, op } of vertex.uses ?? []) {
+        const id = this.tableId(name, vertex)
+        const known = this.tableUsers.get(id)
+        if (known) known.users.push({ vertex, op })
+        else this.tableUsers.set(id, { id, name, at: { file: vertex.node.file, line: vertex.node.line }, users: [{ vertex, op }] })
+      }
+    }
+    for (const cls of this.program.classes) {
+      const table = this.program.role(cls) === 'entity' ? this.tables.ofEntity(cls) : null
+      const known = table && this.tableUsers.get(this.tableId(table.name))
+      if (known) known.at = table.at
+    }
+  }
+
+  /** A name that is not known at all says nothing about another one like it, so each place has its own. */
+  private tableId(name: string, at?: Vertex): string {
+    return `table:${this.tableKey(name)}${at && /^\$\{[^}]*\}$/.test(name) ? `@${at.node.id}` : ''}`
+  }
+
+  /** Tables to show with a node, under the name that is used for all of its spellings. */
+  tablesOf(v: Vertex): TableRef[] | undefined {
+    const { uses, node } = v
+    if (node.kind === 'entity' && node.sub) {
+      const id = this.tableId(node.sub)
+      return this.tableUsers.has(id) ? [{ id, name: node.sub }] : undefined
+    }
+    return uses?.map(({ name, op }) => {
+      const id = this.tableId(name, v)
+      return { id, name: this.tableUsers.get(id)?.name ?? name, op, ...(isDynamic(name) ? { uncertain: true } : {}) }
+    })
   }
 
   get(id: string): Vertex | undefined {
@@ -126,10 +177,10 @@ export class Vertices {
 
   // --- building ------------------------------------------------------------------------------------------
 
-  private use(node: NodeData, method?: MethodInfo): Vertex {
+  private use(node: NodeData, method?: MethodInfo, uses?: SqlTable[]): Vertex {
     let v = this.byId.get(node.id)
     if (!v) {
-      v = { index: this.all.length, node, out: [], ...(method ? { method } : {}) }
+      v = { index: this.all.length, node, out: [], ...(method ? { method } : {}), ...(uses ? { uses } : {}) }
       this.all.push(v)
       this.byId.set(node.id, v)
     }
@@ -220,7 +271,10 @@ export class Vertices {
       return
     }
     if (t.kind === 'jdbc') {
-      this.connect(from, this.use({ id: `jdbc:${m.id}:${nth}`, kind: 'sql', label: `${t.api}.${name}`, note: 'jdbc', ...here, op: t.op }), edge)
+      const table = t.entity && this.tables.ofEntity(t.entity)
+      const uses = table ? [{ name: table.name, op: t.op === 'write' ? ('write' as const) : ('read' as const) }] : t.sql ? this.tables.ofCall(name, t.sql, m.owner) : undefined
+      const op = table || !uses ? t.op : uses.some((u) => u.op === 'write') ? 'write' : 'read'
+      this.connect(from, this.use({ id: `jdbc:${m.id}:${nth}`, kind: 'sql', label: `${t.api}.${name}`, note: 'jdbc', ...here, op }, undefined, uses), edge)
       return
     }
     const { cls, decl } = t
@@ -243,10 +297,10 @@ export class Vertices {
     const annotation = decl?.annotations.find((a) => SQL_ANNOTATIONS[a.name])
     if (xml) {
       const op = xml.tag === 'select' ? 'read' : 'write'
-      this.connect(v, this.use({ id: `sql:${xml.namespace}#${xml.id}`, kind: 'sql', label: `<${xml.tag} id="${xml.id}">`, sub: fileName(xml.file), file: xml.file, line: xml.line, op }), {})
+      this.connect(v, this.use({ id: `sql:${xml.namespace}#${xml.id}`, kind: 'sql', label: `<${xml.tag} id="${xml.id}">`, sub: fileName(xml.file), file: xml.file, line: xml.line, op }, undefined, this.tables.ofStatement(xml)), {})
     } else if (annotation) {
       const op = SQL_ANNOTATIONS[annotation.name]
-      this.connect(v, this.use({ id: `sql:${id}@`, kind: 'sql', label: `@${annotation.name}`, sub: fileName(at.file), file: at.file, line: annotation.line, ...(op ? { op } : {}) }), {})
+      this.connect(v, this.use({ id: `sql:${id}@`, kind: 'sql', label: `@${annotation.name}`, sub: fileName(at.file), file: at.file, line: annotation.line, ...(op ? { op } : {}) }, undefined, this.tables.ofAnnotation(annotation, decl?.owner ?? cls)), {})
     } else {
       const sql = this.use({ id: `sql?:${id}`, kind: 'sql', label: `${cls.name}.${name}`, note: 'sqlNotFound', ...at, uncertain: true })
       this.connect(v, sql, { uncertain: true, note: 'sqlNotFound' })
@@ -256,10 +310,12 @@ export class Vertices {
 
   private repositoryMethod(id: string, cls: ClassInfo, name: string, decl?: MethodInfo): Vertex {
     const has = (n: string): boolean => decl?.annotations.some((a) => a.name === n) ?? false
-    const op = has('Modifying') || WRITE_NAME.test(name) ? 'write' : 'read'
-    const note = !decl ? 'inheritedMethod' : has('Query') ? 'query' : 'derivedQuery'
-    const v = this.use({ id: `m:${id}`, kind: 'repository', label: `${cls.name}.${name}`, note, file: decl?.owner.file ?? cls.file, line: decl?.line ?? cls.line, op })
+    const op: 'read' | 'write' = has('Modifying') || WRITE_NAME.test(name) ? 'write' : 'read'
+    const note: Note = !decl ? 'inheritedMethod' : has('Query') ? 'query' : 'derivedQuery'
     const entity = this.program.repositoryEntity(cls)
+    const table = entity?.cls && this.tables.ofEntity(entity.cls)
+    const uses = this.tables.ofQuery(decl, entity?.cls) ?? (table ? [{ name: table.name, op }] : undefined)
+    const v = this.use({ id: `m:${id}`, kind: 'repository', label: `${cls.name}.${name}`, note, file: decl?.owner.file ?? cls.file, line: decl?.line ?? cls.line, op }, undefined, uses)
     if (entity?.cls) this.connect(v, this.use(this.classNode(entity.cls, 'entity')), { op })
     else {
       const missing = this.use({ id: `ent?:${cls.id}`, kind: 'entity', label: entity?.base ?? '?', note: 'entityNotFound', file: cls.file, line: cls.line, uncertain: true })
@@ -273,9 +329,8 @@ export class Vertices {
   private classNode(cls: ClassInfo, kind: 'entity' | 'dto'): NodeData {
     const node = { id: `${kind}:${cls.id}`, kind, label: cls.name, file: cls.file, line: cls.line }
     if (kind === 'dto') return { ...node, sub: cls.unit.pkg }
-    const table = cls.annotations.find((a) => a.name === 'Table')
-    const name = (table?.args.name ?? table?.args.value)?.[0]
-    return { ...node, note: 'entity', ...(name ? { sub: stringValue(this.program.withConstants(name, cls)).text } : {}) }
+    const table = this.tables.ofEntity(cls)
+    return { ...node, note: table?.assumed ? 'assumedTable' : 'entity', ...(table ? { sub: table.name } : {}) }
   }
 
   /** Entities and DTOs named in a type, looking through collections and wrappers. */

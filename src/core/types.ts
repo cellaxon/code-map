@@ -1,7 +1,7 @@
 // The map as it is sent to the webview, the MCP tools and the CLI. Plain data only: the webview
 // imports these types, so nothing here may depend on Node.
 
-export type NodeKind = 'endpoint' | 'controller' | 'service' | 'component' | 'class' | 'dao' | 'mapper' | 'repository' | 'sql' | 'dto' | 'entity' | 'unknown'
+export type NodeKind = 'endpoint' | 'controller' | 'service' | 'component' | 'class' | 'dao' | 'mapper' | 'repository' | 'sql' | 'dto' | 'entity' | 'table' | 'unknown'
 export type Operation = 'read' | 'write' | 'unknown'
 export type RecordStatus = 'ok' | 'stale' | 'broken'
 
@@ -22,6 +22,7 @@ export type Note =
   | 'derivedQuery'
   | 'inheritedMethod'
   | 'entity'
+  | 'assumedTable'
 
 export interface TypeRef {
   id: string
@@ -29,6 +30,17 @@ export interface TypeRef {
   label: string
   file: string
   line: number
+}
+
+/** A table as a node uses it. */
+export interface TableRef {
+  /** Node ID of the table. */
+  id: string
+  name: string
+  /** Absent on an entity, which only stands for the table. */
+  op?: 'read' | 'write'
+  /** The name is put together while the program runs. */
+  uncertain?: boolean
 }
 
 export interface FlowNode extends TypeRef {
@@ -45,6 +57,8 @@ export interface FlowNode extends TypeRef {
   stale?: boolean
   confirmed?: boolean
   types?: TypeRef[]
+  /** Tables of a statement, a repository method or an entity. Absent on a statement whose SQL could not be read. */
+  tables?: TableRef[]
 }
 
 export interface FlowEdge {
@@ -174,7 +188,17 @@ export interface ProjectSummary {
 
 export type EndpointRef = Pick<EndpointInfo, 'id' | 'http' | 'path'>
 
-/** The method around a cursor position and what passes through it. */
+/** A table and who uses it. */
+export interface TableInfo {
+  id: string
+  name: string
+  uncertain?: boolean
+  /** Statements and repository methods; what writes comes first. */
+  uses: (TypeRef & { sub?: string; op: 'read' | 'write' })[]
+  /** APIs whose path uses the table; what writes comes first. */
+  reach: (EndpointRef & { op: 'read' | 'write'; /** The first of these uses in its path. */ node: string })[]
+}
+
 /** Code that is part of some path, found by name. */
 export interface FoundCode {
   /** At most as many as asked for, best matches first. */
@@ -182,6 +206,7 @@ export interface FoundCode {
   total: number
 }
 
+/** The method around a cursor position and what passes through it. */
 export interface MethodHit {
   /** Node ID. */
   id: string

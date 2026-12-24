@@ -3,6 +3,8 @@ import { bindingsOf, libraryType, selfType, type ClassInfo, type MethodInfo, typ
 
 const JDBC_TYPES = new Set(['JdbcTemplate', 'NamedParameterJdbcTemplate', 'JdbcClient', 'EntityManager', 'SqlSession', 'SqlSessionTemplate'])
 const JDBC_READ = /^(query|find|get|select|createQuery|createNativeQuery)/
+/** EntityManager methods that take an entity or its class. */
+const ENTITY_CALLS = new Set(['persist', 'merge', 'remove', 'refresh', 'lock', 'find', 'getReference'])
 export const WRITE_NAME = /^(save|delete|remove|insert|update|persist|merge|create|add|modify|batchUpdate|execute|flush)/
 
 const CONTAINERS = new Set([
@@ -26,7 +28,7 @@ const SCALARS = new Set([...NUMERIC, 'boolean', 'String'])
 const SUPERTYPES_OF_ANYTHING = new Set(['Object', 'Serializable', 'Comparable', 'Cloneable'])
 
 export type Terminal =
-  | { kind: 'jdbc'; api: string; op: 'read' | 'write' | 'unknown' }
+  | { kind: 'jdbc'; api: string; op: 'read' | 'write' | 'unknown'; sql?: string; entity?: ClassInfo }
   /** The type belongs to the project's packages but its source was not found. */
   | { kind: 'missing'; type: string; fqn: string }
   | { kind: 'mapper' | 'repository'; cls: ClassInfo; decl?: MethodInfo }
@@ -289,7 +291,9 @@ export class Resolver {
     if (!cls) {
       if (JDBC_TYPES.has(on.base)) {
         const op = JDBC_READ.test(call.name) ? 'read' : WRITE_NAME.test(call.name) ? 'write' : 'unknown'
-        return { ...res, terminal: { kind: 'jdbc', api: on.base, op } }
+        const { sql } = call
+        const entity = on.base === 'EntityManager' && ENTITY_CALLS.has(call.name) ? this.entityOf(this.typeOf(call.args[0], m)) : undefined
+        return { ...res, terminal: { kind: 'jdbc', api: on.base, op, ...(sql && !on.base.startsWith('SqlSession') ? { sql } : {}), ...(entity ? { entity } : {}) } }
       }
       if (program.isMissing(on)) return { ...res, terminal: { kind: 'missing', type: on.base, fqn: on.fqn ?? on.base } }
       if (on.typeVar) return { ...res, unknownReceiver: true }
@@ -313,6 +317,12 @@ export class Resolver {
       if (concrete.length) return this.finish(res, concrete)
     }
     return this.dispatch(cls, declared, call, m, res)
+  }
+
+  /** The entity of an object, or of its class: find(Order.class, id). */
+  private entityOf(t: RType | null): ClassInfo | undefined {
+    const cls = t?.base === 'Class' && !t.cls ? t.args[0]?.cls : t?.cls
+    return cls && this.program.role(cls) === 'entity' ? cls : undefined
   }
 
   /** An interface or abstract method: look for implementations. */

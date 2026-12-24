@@ -66,6 +66,11 @@ const LOGGER_ANNOTATIONS = new Set(['Slf4j', 'XSlf4j', 'Log', 'Log4j', 'Log4j2',
 /** String literals and names joined with "+". */
 const CONSTANT_EXPRESSION = /^\s*(?:"(?:[^"\\]|\\.)*"|[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*)(?:\s*\+\s*(?:"(?:[^"\\]|\\.)*"|[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*))*\s*$/
 const CONSTANT_PART = /"(?:[^"\\]|\\.)*"|[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*/g
+const SQL_PART = /"""([\s\S]*?)"""|"((?:[^"\\]|\\.)*)"|\/\*[\s\S]*?\*\/|[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*/g
+/** Longer than any statement; constants that contain each other grow quickly. */
+const MAX_SQL = 200_000
+/** Only what matters for finding words: line breaks and quotes. */
+const unescape = (text: string): string => text.replace(/\\([\s\S])/g, (_, c: string) => (c === '"' || c === "'" || c === '\\' ? c : ' '))
 /** One literal: by far the most common value, and nothing to look up. */
 const PLAIN = /^(?:"[^"\\]*"|true|false)$/
 
@@ -85,6 +90,8 @@ export class Program {
   readonly methodsByName = new Map<string, MethodInfo[]>()
   readonly statements = new Map<string, Statement>()
   readonly namespaces = new Map<string, string>()
+  /** Reusable parts of mapper files, by namespace and ID. */
+  readonly fragments = new Map<string, string>()
   /** Classes that share a fully qualified name. */
   readonly duplicates: ClassInfo[][] = []
 
@@ -103,6 +110,7 @@ export class Program {
     for (const same of this.byFqn.values()) if (same.length > 1) this.duplicates.push(same)
     for (const m of mappers) {
       if (!this.namespaces.has(m.namespace)) this.namespaces.set(m.namespace, m.file)
+      for (const [id, sql] of m.fragments) if (!this.fragments.has(`${m.namespace}.${id}`)) this.fragments.set(`${m.namespace}.${id}`, sql)
       for (const s of m.statements) {
         const key = `${m.namespace}#${s.id}`
         if (!this.statements.has(key)) this.statements.set(key, { ...s, file: m.file, namespace: m.namespace })
@@ -288,6 +296,24 @@ export class Program {
         if (text === null) return null
         out += text
       }
+    }
+    return out
+  }
+
+  /**
+   * The SQL an expression gives: literals, text blocks and constants joined with "+". A part that is not
+   * known becomes "${name}", which is how MyBatis writes a part that is put in while the program runs.
+   */
+  sqlText(raw: string, from: ClassInfo, depth = 0): string {
+    let out = ''
+    for (const [part, block, line] of raw.matchAll(SQL_PART)) {
+      if (block !== undefined) out += unescape(block)
+      else if (line !== undefined) out += unescape(line)
+      else {
+        const found = depth < 10 ? this.constant(part.replace(/\s+/g, ''), from) : null
+        out += found ? this.sqlText(found.raw, found.owner, depth + 1) : `\${${part}}`
+      }
+      if (out.length > MAX_SQL) return ''
     }
     return out
   }

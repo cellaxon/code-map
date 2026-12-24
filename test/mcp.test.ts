@@ -79,12 +79,14 @@ State of the map: 1 gap (entry point candidates 1, uncertain 0, broken records 0
     '  [controller] OrderController.find  src/main/java/shop/OrderController.java:15  (shop)',
     '    [service] OrderService.find  src/main/java/shop/OrderService.java:17  (shop)',
     '      [mapper] OrderMapper.selectOrder  src/main/java/shop/OrderMapper.java:7  (shop)',
-    '        [sql,read] <select id="selectOrder">  src/main/resources/mapper/OrderMapper.xml:5  (OrderMapper.xml)',
+    '        [sql,read] <select id="selectOrder">  src/main/resources/mapper/OrderMapper.xml:5  (OrderMapper.xml; tables orders)',
     '    [dto,response] OrderView  src/main/java/shop/OrderView.java:3  (shop)',
   ])
   expect(await c.call('trace_endpoint', { endpoint: 'orders' })).toContain('POST /orders')
   expect(await c.call('trace_endpoint', { endpoint: 'nope' })).toContain('No matching endpoint')
   expect(await c.call('find_usages', { name: 'insertOrder' })).toContain('    POST /orders')
+  const orders = (await c.call('find_usages', { name: 'orders' })).split('\n')
+  expect(orders.slice(orders.findIndex((x) => x.startsWith('[table]'))).slice(0, 3)).toEqual(['[table] orders  src/main/resources/mapper/OrderMapper.xml:5', '    POST /orders  [write]', '    GET /orders/{id}  [read]'])
   const gaps = await c.call('list_gaps')
   expect(gaps).toContain('- OrderService.purge()')
   expect(gaps).toContain('OrderMapper.neverCalled')

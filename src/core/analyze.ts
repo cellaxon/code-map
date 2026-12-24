@@ -11,7 +11,7 @@ import { Resolver } from './resolver'
 import { listSources, loadSource, readAhead, readSource, splitLines, type SourceFile, type SourceText } from './source-files'
 import { createJavaParser } from './syntax'
 import { findTriggers } from './triggers'
-import type { EndpointRef, FileProblem, Flow, FoundCode, MethodHit, Progress, ProjectSummary, TypeRef } from './types'
+import type { EndpointRef, FileProblem, Flow, FoundCode, MethodHit, Progress, ProjectSummary, TableInfo, TypeRef } from './types'
 
 export interface AnalyzeOptions {
   /** Folder that holds web-tree-sitter.wasm and tree-sitter-java.wasm. */
@@ -213,7 +213,11 @@ export class Analysis {
     return this.graph.reach(node).map(reference)
   }
 
-  /** Finds services, mappers, SQL and types by name or file. */
+  table(id: string): TableInfo | null {
+    return this.graph.table(id)
+  }
+
+  /** Finds services, mappers, SQL, tables and types by name or file. */
   find(text: string, limit = 40): FoundCode {
     const wanted = text.trim().toLowerCase()
     if (!wanted) return { items: [], total: 0 }
