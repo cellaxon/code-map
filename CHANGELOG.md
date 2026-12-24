@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.4
+
+- Show the text of constants in paths, schedules and topics: `@GetMapping(Api.ORDERS + "/{id}")` is listed as its path.
+- A path that is too long for the width of the map runs from top to bottom, so that its SQL is in sight. The turn button still sets the direction you want.
+- Read packages named `out`, `build`, `target`, `bin` or `dist`. They were left out without a word, which cut paths short in projects with ports and adapters.
+- A connection added for an uncertain call now replaces it on the map and closes the gap.
+- Security, on Windows: opening a file from `codemap serve`, or starting Claude Code to fill gaps, could run a program of the same name from the project folder. Only programs in PATH are started now.
+- The map and the list recover when the first analysis fails and a later one succeeds, show the right project in workspaces with several folders, and notice when a folder with a dot in its name is deleted.
+- A slash can be typed into the settings, and Forward works after an earlier API has disappeared.
+
 ## 0.1.3
 
 - List scheduled methods (`@Scheduled`) and message listeners (Kafka, RabbitMQ, JMS, SQS, Pulsar) next to the APIs, with the path to their data. They no longer have to be added by an agent; what was added before is kept.
