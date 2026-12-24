@@ -12,10 +12,12 @@ import { Splitter } from './splitter'
 import './style.css'
 
 interface State extends ListState {
-  /** Tells the extension which folder a restored tab belongs to. */
+  /** URI of the folder, by which the extension connects a restored tab. */
   project?: string
   endpoint?: string
   direction?: Direction
+  /** The user has chosen the direction. */
+  turned?: boolean
   view?: View
 }
 
@@ -109,7 +111,7 @@ const run = (work: Promise<unknown>): void => void work.catch(report)
 /** Nothing is saved until the first endpoint is shown, or it would overwrite what is to be restored. */
 let settled = false
 const save = (): void => {
-  if (settled) host.saveState({ project: project.name, endpoint: current, ...list?.state, direction: graph.direction, view: graph.view() } satisfies State)
+  if (settled) host.saveState({ project: document.body.dataset.folder ?? project.name, endpoint: current, ...list?.state, direction: graph.direction, turned: graph.turned, view: graph.view() } satisfies State)
 }
 
 // --- graph -------------------------------------------------------------------------------------------------
@@ -136,16 +138,21 @@ function visit(place: Place): void {
   if (now?.endpoint !== place.endpoint) places = [...places.slice(0, here + 1), place].slice(-50)
   else places[here] = place
   if (now?.endpoint !== place.endpoint) here = places.length - 1
+  showWays()
+}
+
+function showWays(): void {
   backButton.disabled = here <= 0
   forwardButton.disabled = here >= places.length - 1
 }
 
 async function travel(step: number): Promise<void> {
   // An endpoint may have disappeared since.
-  places = places.filter((p, i) => i === here || project.endpoints.some((e) => e.id === p.endpoint))
-  here = Math.min(here, places.length - 1)
+  const now = places[here]
+  places = places.filter((p) => p === now || project.endpoints.some((e) => e.id === p.endpoint))
+  here = now ? places.indexOf(now) : -1
   const target = places[here + step]
-  if (!target) return
+  if (!target) return showWays()
   here += step
   await showEndpoint(target.endpoint, target.node ? { node: target.node } : {})
 }
@@ -275,7 +282,8 @@ async function showNode(n: TypeRef & Partial<FlowNode>): Promise<void> {
     ].filter((x): x is HTMLElement => !!x),
   )
   const [reach, source] = await Promise.all([n.kind === 'endpoint' ? null : host.request('reach', { node: n.id }), host.preview ? sourceBox(n.file, n.line) : null])
-  if (selected !== n.id) return
+  // Something else is shown by now, or the same node once more.
+  if (!reachBox.isConnected) return
   if (reach) reachBox.replaceChildren(...reachList(reach))
   if (source) detail.insertBefore(source, reachBox)
 }
@@ -327,17 +335,36 @@ async function showInitial(): Promise<void> {
   else await showFirst()
 }
 
-async function start(): Promise<void> {
+let state: 'loading' | 'failed' | 'ready' = 'loading'
+/** Settles once the first path is there. */
+let initial: Promise<void>
+
+/** Asks for the project the first time, and again after that has failed. */
+async function load(): Promise<void> {
+  state = 'loading'
   const stopProgress = showProgress(host, t, message)
-  if (saved.direction === 'TB') graph.turn()
-  project = await host.request('project', {}).finally(stopProgress)
+  try {
+    project = await host.request('project', {}).finally(stopProgress)
+  } catch (e) {
+    state = 'failed'
+    return message.error(e)
+  }
+  state = 'ready'
   if (project.endpoints.length) {
     message.hide()
     if (list) run(list.show(project))
   } else message.empty()
-  const initial = showInitial().catch(report)
+  await showInitial().catch(report)
+}
+
+async function start(): Promise<void> {
+  if (saved.direction) graph.restore(saved.direction, !!saved.turned)
+  initial = load()
   host.onEvent((e) => {
-    if (e.event === 'changed') run(reload())
+    if (e.event === 'changed') {
+      if (state === 'ready') run(reload())
+      else if (state === 'failed') initial = load()
+    }
     // Not before the first path is there, which would replace what was asked for.
     else if (e.event === 'show') run(initial.then(() => showTarget(e.target)))
   })

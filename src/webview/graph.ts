@@ -21,6 +21,10 @@ const COLOR: Record<NodeKind, string> = {
   unknown: '--unknown',
 }
 const READABLE_ZOOM = 0.7
+/** Around the whole path. */
+const MARGIN = 24
+/** Paths with more nodes than this fit in neither direction, so the other one is not tried. */
+const LARGE = 60
 const WIDTH = 204
 const HEIGHT = 44
 const FONT_SIZE = 12
@@ -65,6 +69,8 @@ export interface GraphOptions {
 /** The path of one endpoint on a 2D canvas, laid out in layers. Drag pans, the wheel zooms. */
 export class GraphView {
   direction: Direction = 'LR'
+  /** The user has chosen the direction. Until then each path takes the one in which it can be read as a whole. */
+  turned = false
   private cy: Core
   private key = ''
   /** Layout is the slow step for large paths, so positions are kept per endpoint and direction. */
@@ -102,9 +108,41 @@ export class GraphView {
       this.cy.elements().remove()
       this.cy.add(elements)
     })
-    this.layout()
+    if (view || this.turned) this.layout()
+    else this.chooseDirection()
     if (view) this.cy.viewport(view)
     else this.fit()
+  }
+
+  /** Before anything is shown. */
+  restore(direction: Direction, turned: boolean): void {
+    this.turned = turned
+    this.face(direction)
+  }
+
+  private face(direction: Direction): void {
+    if (direction === this.direction) return
+    this.direction = direction
+    this.restyle()
+  }
+
+  /** From left to right, unless only from top to bottom the end of the path, the data, is in sight. */
+  private chooseDirection(): void {
+    this.face('LR')
+    this.layout()
+    if (this.fits(1) || this.cy.nodes().length > LARGE) return
+    this.face('TB')
+    this.layout()
+    // Some branches may be out of sight, as long as the others lead to their end.
+    if (this.fits(2)) return
+    this.face('LR')
+    this.layout()
+  }
+
+  /** Whether the path can be shown with text that can be read, if it may be so many times as wide as the view. */
+  private fits(widths: number): boolean {
+    const { w, h } = this.cy.elements().boundingBox()
+    return Math.min((widths * this.cy.width() - 2 * MARGIN) / w, (this.cy.height() - 2 * MARGIN) / h) >= READABLE_ZOOM
   }
 
   /** Selects a node, brings it into view and fades what is neither before nor after it. */
@@ -146,8 +184,8 @@ export class GraphView {
   }
 
   turn(): void {
-    this.direction = this.direction === 'LR' ? 'TB' : 'LR'
-    this.restyle()
+    this.turned = true
+    this.face(this.direction === 'LR' ? 'TB' : 'LR')
     this.layout()
     this.fit()
   }
@@ -175,7 +213,7 @@ export class GraphView {
 
   /** Shows the whole path if it stays readable, or, with `whole`, in any case. */
   fit(whole = false): void {
-    this.cy.fit(undefined, 24)
+    this.cy.fit(undefined, MARGIN)
     if (this.cy.zoom() > 1) {
       this.cy.zoom(1)
       this.cy.center()
@@ -184,7 +222,7 @@ export class GraphView {
     if (!whole && this.cy.zoom() < READABLE_ZOOM) {
       this.cy.zoom(1)
       const b = this.cy.nodes('[kind="endpoint"]').boundingBox()
-      this.cy.pan(this.direction === 'LR' ? { x: 24 - b.x1, y: this.cy.height() / 2 - (b.y1 + b.y2) / 2 } : { x: this.cy.width() / 2 - (b.x1 + b.x2) / 2, y: 24 - b.y1 })
+      this.cy.pan(this.direction === 'LR' ? { x: MARGIN - b.x1, y: this.cy.height() / 2 - (b.y1 + b.y2) / 2 } : { x: this.cy.width() / 2 - (b.x1 + b.x2) / 2, y: MARGIN - b.y1 })
     }
   }
 
