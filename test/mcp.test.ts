@@ -113,3 +113,12 @@ it('records an addition, uses it in the next answer, and removes it', async () =
   expect(await c.call('remove_annotation', { id })).toBe(`Removed ${id}`)
   expect(await c.call('list_gaps')).toContain('- OrderService.purge()')
 })
+
+it('lists only so many gaps of a kind, and says how many are left', async () => {
+  const c = client(new Session(fixture('gaps'), { wasmDir }))
+  const all = await c.call('list_gaps')
+  expect(all).not.toContain('larger limit')
+  const some = await c.call('list_gaps', { limit: 1 })
+  expect(some).toContain('## Uncertain connections: 4')
+  expect(some).toContain('... and 3 more')
+})

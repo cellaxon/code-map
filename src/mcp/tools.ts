@@ -22,6 +22,8 @@ const short = (methodId: string): string => {
 }
 const MAX_USAGES = 40
 const MAX_TRACES = 3
+/** Lines per section of list_gaps: large projects have hundreds, more than an agent can take in at once. */
+const MAX_GAPS = 40
 
 export function createTools(locale: Locale): Tool[] {
   const t = translator(locale)
@@ -132,12 +134,14 @@ export function createTools(locale: Locale): Tool[] {
     {
       name: 'list_gaps',
       description: m.listGaps,
-      inputSchema: { type: 'object', properties: {} },
+      inputSchema: { type: 'object', properties: { limit: { type: 'integer', description: m.argLimit } } },
       annotations: { readOnlyHint: true },
-      run: (a) => {
+      run: (a, args) => {
+        const limit = Math.max(1, Math.trunc(Number(args.limit)) || MAX_GAPS)
         const g = a.summary.gaps
         const record = (id: string): string => recordLine(a.summary.annotations.find((r) => r.id === id))
-        const section = (heading: string, lines: string[]): string[] => (lines.length ? [fill(heading, { count: lines.length }), ...lines] : [])
+        const section = (heading: string, lines: string[]): string[] => 
+          lines.length ? [fill(heading, { count: lines.length }), ...lines.slice(0, limit), ...(lines.length > limit ? [fill(m.moreGaps, { count: lines.length - limit })] : [])] : []
         const out = [
           ...section(
             m.hCandidates,
