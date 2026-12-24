@@ -1,5 +1,5 @@
 {
-  "extension.description": "Maps every API of a Java Spring project to the service, MyBatis mapper or repository, and SQL behind it. Agents can query the same map over MCP.",
+  "extension.description": "See the code each API of a Java Spring project runs through, from controller to service, MyBatis mapper or repository, and SQL. Coding agents can query the same map over MCP.",
   "command.openMap": "Open Map",
   "command.showMethod": "Show in Code Map",
   "command.reanalyse": "Analyse Again",

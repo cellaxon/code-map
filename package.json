@@ -2,11 +2,11 @@
   "name": "cellaxon-code-map",
   "displayName": "CELLAXON Code Map",
   "description": "%extension.description%",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "publisher": "cellaxon",
   "license": "MIT",
-  "homepage": "https://cellaxon.com",
+  "homepage": "https://cellaxon.com/products/code-map/",
   "engines": {
     "vscode": "^1.101.0"
   },

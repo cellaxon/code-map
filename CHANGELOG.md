@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.1.0 - Unreleased
+## 0.1.1
+
+- Rewrite the store page for people who use the extension, with screenshots and links to the help in English and Korean.
+
+## 0.1.0 - 2026-12-24
 
 - Map each Spring endpoint to the services, MyBatis mappers or Spring Data repositories, and SQL statements, entities and DTOs behind it.
 - Open a file by clicking its node, in VS Code or IntelliJ IDEA.
