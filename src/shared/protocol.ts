@@ -1,5 +1,6 @@
 // Messages between the map view and whatever hosts it: the extension, or the CLI's local server.
 import type { EndpointRef, Flow, FoundCode, Progress, ProjectSummary } from '../core/types'
+import type { Layout } from './layout'
 
 export interface SourceExcerpt {
   /** Line number of the first line. */
@@ -14,12 +15,6 @@ export type ShowTarget =
   | { code: FoundCode['items'][number] }
   /** What an agent or a person added, by its ID. */
   | { record: string }
-
-/** Where the details of a node are shown. The user decides; the size of the window does not. */
-export interface Layout {
-  dock: 'right' | 'bottom'
-  closed: boolean
-}
 
 export interface SettingsInfo {
   version: string

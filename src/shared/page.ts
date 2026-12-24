@@ -1,5 +1,5 @@
 import type { Locale } from './messages'
-import type { Layout } from './protocol'
+import type { Layout } from './layout'
 
 /** Cytoscape adds a <style> element unless one with this ID exists; under our CSP it would be blocked. */
 const CYTOSCAPE_STYLE_ID = '__________cytoscape_stylesheet'
@@ -28,7 +28,7 @@ export function pageHtml(o: PageOptions): string {
 <title>CELLAXON Code Map</title>
 <link rel="stylesheet" id="${CYTOSCAPE_STYLE_ID}" href="${o.styleUri}">
 </head>
-<body${o.layout ? ` data-dock="${o.layout.dock}" data-closed="${o.layout.closed}"` : ''}>
+<body${o.layout ? ` data-layout='${JSON.stringify(o.layout)}'` : ''}>
 <div id="app"></div>
 <script nonce="${o.nonce}" src="${o.scriptUri}"></script>
 </body>

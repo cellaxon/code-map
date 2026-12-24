@@ -6,7 +6,9 @@ import { connect } from './host'
 import { ListView, type ListState } from './list'
 import { Message, showProgress } from './message'
 import { httpTag, recordTitle } from './parts'
-import type { Layout, ShowTarget } from '../shared/protocol'
+import type { Layout } from '../shared/layout'
+import type { ShowTarget } from '../shared/protocol'
+import { Splitter } from './splitter'
 import './style.css'
 
 interface State extends ListState {
@@ -43,10 +45,12 @@ const detail = h('div', { id: 'detail-body' }, h('div', { className: 'muted' }, 
 const layout = host.loadLayout()
 const dockButtons = h('div', {})
 const openDetail = iconButton('dockRight', t('ui.detailOpen'), () => arrange({ closed: false }))
+const splitter = new Splitter(t('ui.resize'), layout, () => host.saveLayout(layout))
 function arrange(change: Partial<Layout>): void {
   Object.assign(layout, change)
   app.dataset.dock = layout.dock
   app.classList.toggle('no-detail', layout.closed)
+  splitter.apply()
   openDetail.hidden = !layout.closed
   const other = layout.dock === 'right' ? 'bottom' : 'right'
   dockButtons.replaceChildren(
@@ -89,7 +93,7 @@ app.append(
     'div',
     { id: 'content' },
     h('main', { id: 'main' }, h('div', { id: 'title' }, listButton, backButton, forwardButton, heading, openDetail), h('div', { id: 'stage' }, graphBox, legend, controls)),
-    h('section', { id: 'detail' }, h('div', { id: 'detail-bar' }, h('h3', {}, t('ui.detail')), dockButtons), detail),
+    h('section', { id: 'detail' }, splitter.element, h('div', { id: 'detail-bar' }, h('h3', {}, t('ui.detail')), dockButtons), detail),
   ),
 )
 arrange({})

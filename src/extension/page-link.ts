@@ -1,8 +1,9 @@
 import { randomBytes } from 'node:crypto'
 import * as vscode from 'vscode'
 import type { Locale, Translate } from '../shared/messages'
+import { toLayout, type Layout } from '../shared/layout'
 import { pageHtml } from '../shared/page'
-import { METHODS, VIEW_METHODS, type HostEvent, type Layout, type RequestMessage, type Requests, type ResponseMessage, type SettingsInfo, type ShowTarget, type ViewMethod } from '../shared/protocol'
+import { METHODS, VIEW_METHODS, type HostEvent, type RequestMessage, type Requests, type ResponseMessage, type SettingsInfo, type ShowTarget, type ViewMethod } from '../shared/protocol'
 import { openFile } from './open-file'
 import type { Project } from './project'
 import type { UsageLog } from './usage-log'
@@ -30,7 +31,6 @@ export interface PageContext {
 }
 
 /** Only known values: they become part of the page. */
-const layoutOf = (l: Layout | undefined): { layout?: Layout } => (l ? { layout: { dock: l.dock === 'bottom' ? 'bottom' : 'right', closed: l.closed === true } } : {})
 
 /** Fills a webview with one of the two pages and connects it to a project. */
 export class PageLink implements vscode.Disposable {
@@ -69,7 +69,7 @@ export class PageLink implements vscode.Disposable {
       styleUri: asset('main.css'),
       nonce,
       locale: context.locale,
-      ...layoutOf(context.actions.layout.get()),
+      layout: toLayout(context.actions.layout.get()),
     })
   }
 
@@ -122,10 +122,8 @@ export class PageLink implements vscode.Disposable {
     else if (method === 'fill') await actions.fill(project)
     else if (method === 'settings') return actions.settings(project, (params as Requests['settings']['params']).set)
     else if (method === 'reveal') await actions.reveal(project, (params as Requests['reveal']['params']).what)
-    else if (method === 'layout') {
-      const { layout } = layoutOf(params as Layout)
-      if (layout) actions.layout.set(layout)
-    } else await actions.method()
+    else if (method === 'layout') actions.layout.set(toLayout(params))
+    else await actions.method()
     return null
   }
 

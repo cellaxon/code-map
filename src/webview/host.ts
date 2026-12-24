@@ -1,4 +1,5 @@
-import type { HostEvent, Layout, Method, RequestMessage, Requests, ResponseMessage } from '../shared/protocol'
+import type { HostEvent, Method, RequestMessage, Requests, ResponseMessage } from '../shared/protocol'
+import { toLayout, type Layout } from '../shared/layout'
 
 /** Whatever shows the map view: VS Code, or the local server of the CLI. */
 export interface Host {
@@ -12,8 +13,6 @@ export interface Host {
   loadLayout(): Layout
   saveLayout(layout: Layout): void
 }
-
-const layoutOf = (dock: unknown, closed: unknown): Layout => ({ dock: dock === 'bottom' ? 'bottom' : 'right', closed: closed === true })
 
 interface VsCodeApi {
   postMessage(message: RequestMessage): void
@@ -46,7 +45,7 @@ function vsCodeHost(api: VsCodeApi): Host {
     onEvent: (l) => void listeners.push(l),
     loadState: () => api.getState(),
     saveState: (s) => api.setState(s),
-    loadLayout: () => layoutOf(document.body.dataset.dock, document.body.dataset.closed === 'true'),
+    loadLayout: () => toLayout(JSON.parse(document.body.dataset.layout ?? 'null')),
     saveLayout: (l) => void request('layout', l),
   }
 }
@@ -66,10 +65,7 @@ function serverHost(): Host {
     onEvent: (l) => addEventListener('focus', () => l({ event: 'changed' })),
     loadState: () => JSON.parse(sessionStorage.getItem(KEY) ?? 'null') as unknown,
     saveState: (s) => sessionStorage.setItem(KEY, JSON.stringify(s)),
-    loadLayout: () => {
-      const { dock, closed } = (JSON.parse(localStorage.getItem(LAYOUT) ?? 'null') ?? {}) as Partial<Layout>
-      return layoutOf(dock, closed)
-    },
+    loadLayout: () => toLayout(JSON.parse(localStorage.getItem(LAYOUT) ?? 'null')),
     saveLayout: (l) => localStorage.setItem(LAYOUT, JSON.stringify(l)),
   }
 }

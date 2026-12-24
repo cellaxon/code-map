@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.1.1
+## 0.1.2
+
+- Resize the details of the map by dragging their edge, on the right and at the bottom. Double-click the edge to reset it.
+
+## 0.1.1 - 2026-12-24
 
 - Rewrite the store page for people who use the extension, with screenshots and links to the help in English and Korean.
 
