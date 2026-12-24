@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import type { Session } from '../core/session'
 import { errorText, translator, type Locale } from '../shared/messages'
 import { pageHtml } from '../shared/page'
-import { METHODS, type Method } from '../shared/protocol'
+import { METHODS } from '../shared/protocol'
 import { answer, knownFile } from '../core/requests'
 
 export interface ServeOptions {
@@ -51,7 +51,7 @@ export function startServer(o: ServeOptions): Promise<string> {
       const type = ASSETS[path]
       return type ? send(200, type, readFileSync(join(o.assets, path))) : send(404, 'text/plain', 'not found')
     }
-    const method = path.replace(/^\/api\//, '') as Method
+    const method = path.replace(/^\/api\//, '') as (typeof METHODS)[number]
     if (req.method !== 'POST' || !path.startsWith('/api/') || !METHODS.includes(method)) return send(404, 'text/plain', 'not found')
     try {
       const params = await readBody(req)

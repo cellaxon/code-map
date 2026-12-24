@@ -4,8 +4,8 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileS
 import { join } from 'node:path'
 import * as vscode from 'vscode'
 import type { TestApi } from '../../src/extension/extension'
-import type { MapPanel } from '../../src/extension/map-panel'
-import type { RequestMessage } from '../../src/shared/protocol'
+import type { PageLink } from '../../src/extension/page-link'
+import type { RequestMessage, SettingsInfo } from '../../src/shared/protocol'
 
 const report = (line: string): void => appendFileSync(process.env.CODEMAP_TEST_REPORT ?? 'report.txt', `${line}\n`)
 const root = (): string => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? ''
@@ -30,10 +30,22 @@ const only = <T>(items: Iterable<T>): T => {
   return first
 }
 /** Records what the page asks for: proof that its script runs and what it shows. */
-function requestsOf(panel: MapPanel): RequestMessage[] {
+function requestsOf(webview: vscode.Webview): RequestMessage[] {
   const seen: RequestMessage[] = []
-  panel.panel.webview.onDidReceiveMessage((m: RequestMessage) => seen.push(m))
+  webview.onDidReceiveMessage((m: RequestMessage) => seen.push(m))
   return seen
+}
+/** Collects the results that a page is sent. */
+function answersOf(link: PageLink | undefined): { link: PageLink; answers: unknown[] } {
+  assert.ok(link)
+  const answers: unknown[] = []
+  const inner = link as unknown as { post(m: object): void }
+  const post = inner.post.bind(link)
+  inner.post = (m) => {
+    if ('result' in m) answers.push(m.result)
+    post(m)
+  }
+  return { link, answers }
 }
 async function cursorAt(file: string, text: string): Promise<void> {
   const document = await vscode.workspace.openTextDocument(join(root(), JAVA, file))
@@ -57,9 +69,40 @@ const trusted: Record<string, () => Promise<void>> = {
   'opens the map; its page loads under the security policy': async () => {
     const api = await start()
     await vscode.commands.executeCommand('codemap.openMap')
-    const requests = requestsOf(only(api.panels.values()))
+    const requests = requestsOf(only(api.panels.values()).panel.webview)
     // The page asks for the project, then for a path, and last for the APIs of the selected node.
     await until('the page', () => requests.some((r) => r.method === 'reach'))
+  },
+  'shows what is picked in the side bar, and marks what the map shows': async () => {
+    const api = await start()
+    const panel = only(api.panels.values())
+    // Opening the map brought up the list.
+    const link = await until('the list', () => api.sidebar.visible && api.sidebar.link)
+    const { endpoints } = await link.project.request('project', {})
+    const other = await until('another endpoint', () => endpoints.find((e) => e.id !== panel.current))
+    await link.receive({ id: -1, method: 'show', params: { target: { endpoint: other.id } } })
+    await until('its path', () => panel.current === other.id)
+    // Without a map tab, picking opens one.
+    panel.panel.dispose()
+    assert.equal(api.panels.size, 0)
+    await link.receive({ id: -2, method: 'show', params: { target: { endpoint: other.id } } })
+    await until('a new map', () => [...api.panels.values()][0]?.current === other.id)
+  },
+  'shows and changes the settings': async () => {
+    const { link, answers } = answersOf((await start()).sidebar.link)
+    await link.receive({ id: -1, method: 'settings', params: {} })
+    const before = answers.at(-1) as SettingsInfo
+    assert.equal(before.records, join(root(), '.codemap', 'links.json'))
+    assert.equal(before.recordsExist, false)
+    assert.equal(before.openWith, 'vscode')
+    await link.receive({ id: -2, method: 'settings', params: { set: { openWith: 'idea' } } })
+    assert.equal((answers.at(-1) as SettingsInfo).openWith, 'idea')
+    await link.receive({ id: -3, method: 'settings', params: { set: { openWith: 'vscode' } } })
+    assert.equal(vscode.workspace.getConfiguration('codemap').get('openWith'), 'vscode')
+  },
+  'has its commands in menus, not in the palette': async () => {
+    const all = await vscode.commands.getCommands(true)
+    for (const name of ['openMap', 'showMethod', 'reanalyse', 'switchProject', 'settings', 'help']) assert.ok(all.includes(`codemap.${name}`), name)
   },
   'opens a file next to the map': async () => {
     const api = await start()
@@ -68,21 +111,21 @@ const trusted: Record<string, () => Promise<void>> = {
     const seen = await project.request('project', {})
     const endpoint = seen.endpoints[0]
     assert.ok(endpoint)
-    const internals = panel as unknown as { receive(m: unknown): Promise<void> }
-    await internals.receive({ id: -1, method: 'open', params: { file: endpoint.file, line: endpoint.line } })
+    const { link } = panel
+    await link.receive({ id: -1, method: 'open', params: { file: endpoint.file, line: endpoint.line } })
     const editor = await until('the editor', () => vscode.window.visibleTextEditors.find((e) => e.document.uri.fsPath.endsWith('.java')))
     assert.equal(editor.selection.active.line + 1, endpoint.line)
     assert.notEqual(editor.viewColumn, panel.panel.viewColumn)
     // A name that was not analysed is refused.
     const before = vscode.window.visibleTextEditors.length
-    await internals.receive({ id: -2, method: 'open', params: { file: '../../outside.txt', line: 1 } })
+    await link.receive({ id: -2, method: 'open', params: { file: '../../outside.txt', line: 1 } })
     assert.equal(vscode.window.visibleTextEditors.length, before)
   },
   'shows the path of the method at the cursor': async () => {
     const api = await start()
-    const requests = requestsOf(only(api.panels.values()))
+    const requests = requestsOf(only(api.panels.values()).panel.webview)
     await cursorAt('OrderController.java', 'create(')
-    await vscode.commands.executeCommand('codemap.showMethodPath')
+    await vscode.commands.executeCommand('codemap.showMethod')
     await until('the path', () => requests.some((r) => r.method === 'reach'))
     const [, project] = only(api.projects)
     const document = vscode.window.visibleTextEditors.find((e) => e.document.uri.fsPath.endsWith('OrderController.java'))

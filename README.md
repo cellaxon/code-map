@@ -10,15 +10,18 @@ Status: preview.
 
 ## Use
 
-Open a folder with a Maven or Gradle project. The project is analysed in the background; when Spring
-controllers are found, the status bar shows how many endpoints there are. Click it to open the map.
+Open a folder with a Maven or Gradle project and pick **Code Map** in the activity bar. The project is analysed
+in the background. The side bar lists every API; pick one and its path opens in a tab. To see the list and the
+explorer at the same time, drag the list to the secondary side bar.
 
-| Command | |
+| Where | |
 |---|---|
-| **Code Map: Open Map** | All endpoints and their paths |
-| **Code Map: Show the Path of This Method** | From a controller method in the editor to its path |
-| **Code Map: Show APIs That Pass Through This Method** | What a change to this method can affect |
-| **Code Map: Analyse Again** | Reads every file again; normally changes are picked up within seconds |
+| Search box | Finds APIs, and also classes, mappers and SQL with the APIs that use them |
+| **Gaps** tab | What the analysis could not follow, and a button to have an agent fill it in |
+| Method above the list | Follows the cursor in a Java file; click it to see its path or the APIs that pass through it |
+| **Show in Code Map** in the editor's context menu | The same for the method you right-click |
+| Buttons in the title of the side bar | Analyse again (normally changes are picked up within seconds), settings, help |
+| Buttons above the details in the map | Move the details to the right or the bottom, or close them |
 
 The map is computed from source, without building the project, so it can be incomplete. It says where:
 calls it is not sure about are dashed, and **gaps** lists what it could not follow.
@@ -31,12 +34,18 @@ they are stored in `.codemap/links.json` in your project with the line they are 
 Commit `.codemap/links.json`. The whole team then sees the same map, and additions made by an agent are reviewed
 in a pull request like any other change. The file holds class and method names, notes, and the line of code each link is based on.
 
+The settings page in the side bar shows the full path of the file and the Git repository that tracks it: the one of the
+folder you opened, which for a workspace with submodules is the outer repository.
+
 | Setting | |
 |---|---|
 | `codemap.openWith` | `vscode` (default) or `idea` |
 | `codemap.ideaPath` | Full path of the IntelliJ IDEA executable, for `idea` |
 
 ## Coding agents
+
+**Fill in with an agent** in the Gaps tab starts Claude Code in a terminal, already connected to the map, or opens the
+chat of VS Code, or copies the instructions for another agent. What the agent adds is marked until you confirm it.
 
 In VS Code 1.101 or later the MCP server is registered by the extension; nothing to set up. Tools:
 `list_endpoints`, `trace_endpoint`, `find_usages`, `list_gaps`, `add_entry_point`, `add_link`, `remove_annotation`.

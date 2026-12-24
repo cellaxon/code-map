@@ -8,3 +8,5 @@
 - List what the map does not know: uncertain calls, unreached code that leads to data, unreadable files.
 - Offer the same map to coding agents through an MCP server. Agents can add missing entry points and calls, with evidence, for a person to confirm.
 - Show how many files have been read while a project is analysed.
+- List APIs and gaps in the side bar, with settings and help. The details of the map can be moved to the right or the bottom, or closed.
+- Start an agent that fills in gaps with one button, and see what was filled in and what still needs a person to confirm it.

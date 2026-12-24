@@ -1,70 +1,60 @@
-import { openGaps, type EndpointInfo, type EndpointRef, type Flow, type FlowEdge, type FlowNode, type FoundCode, type ProjectSummary, type RecordInfo, type TypeRef } from '../core/types'
-import { errorText, progressText, toLocale, translator } from '../shared/messages'
+import { type EndpointRef, type Flow, type FlowEdge, type FlowNode, type ProjectSummary, type RecordInfo, type TypeRef } from '../core/types'
+import { errorText, toLocale, translator } from '../shared/messages'
 import { h, icon, iconButton } from './dom'
 import { describe, GraphView, type Direction, type View } from './graph'
-import { groupEndpoints } from './groups'
 import { connect } from './host'
+import { ListView, type ListState } from './list'
+import { Message, showProgress } from './message'
+import { httpTag, recordTitle } from './parts'
+import type { Layout, ShowTarget } from '../shared/protocol'
 import './style.css'
 
-/** Which endpoints the list is limited to. */
-type Only = 'all' | 'writes' | 'uncertain'
-
-interface State {
+interface State extends ListState {
   /** Tells the extension which folder a restored tab belongs to. */
   project?: string
   endpoint?: string
-  filter?: string
-  only?: Only
   direction?: Direction
   view?: View
 }
 
-/** After this long without news, the page says so: large projects take long, but they keep moving. */
-const QUIET_S = 5
-
 const host = connect()
 const t = translator(toLocale(document.documentElement.lang))
 const saved = (host.loadState() ?? {}) as State
+const message = new Message(t)
 const app = document.getElementById('app') as HTMLDivElement
 if (host.preview) document.body.classList.add('standalone')
 
 let project: ProjectSummary
 let current = saved.endpoint
 let selected: string | undefined
-let showingGaps = false
-let only: Only = saved.only ?? 'all'
-/** Groups of the list that were opened or closed by hand. */
-const toggled = new Map<string, boolean>()
-let found: FoundCode = { items: [], total: 0 }
 const flows = new Map<string, Promise<Flow>>()
 let shownFlow: Flow | undefined
 
 // --- page ----------------------------------------------------------------------------------------------
 
-const stats = h('div', { className: 'muted small' })
-const problem = h('div', { className: 'warning small', hidden: true })
-const tab = (id: string, onclick: () => void): HTMLButtonElement => {
-  const button = h('button', { id, className: 'tab', onclick })
-  button.setAttribute('role', 'tab')
-  return button
-}
-const endpointsTab = tab('endpoints', () => showGaps(false))
-const gapsTab = tab('gaps', () => showGaps(true))
-const tabs = h('div', { className: 'tabs' }, endpointsTab, gapsTab)
-tabs.setAttribute('role', 'tablist')
-const filter = h('input', { id: 'filter', type: 'search', placeholder: t('ui.filter'), value: saved.filter ?? '', oninput: () => (search(), save()) })
-filter.setAttribute('aria-label', t('ui.filter'))
-const chip = (value: Only, text: string): HTMLButtonElement => h('button', { className: 'filter-chip', value, onclick: () => ((only = value), renderEndpoints(), save()) }, text)
-const chips = h('div', { className: 'filters' }, chip('all', t('ui.all')), chip('writes', t('ui.writes')), chip('uncertain', t('ui.uncertainOnly')))
-const searchBox = h('div', { className: 'search' }, icon('search'), filter)
-const list = h('div', { id: 'list' })
 const heading = h('h2', { className: 'break' }, t('ui.pick'))
 const backButton = iconButton('back', t('ui.back'), () => run(travel(-1)))
 const forwardButton = iconButton('forward', t('ui.forward'), () => run(travel(1)))
 const graphBox = h('div', { id: 'graph', tabIndex: 0 })
 graphBox.setAttribute('role', 'application')
 graphBox.setAttribute('aria-label', t('ui.graph'))
-const detail = h('section', { id: 'detail' }, h('div', { className: 'muted' }, t('ui.hint')))
+const detail = h('div', { id: 'detail-body' }, h('div', { className: 'muted' }, t('ui.hint')))
+
+const layout = host.loadLayout()
+const dockButtons = h('div', {})
+const openDetail = iconButton('dockRight', t('ui.detailOpen'), () => arrange({ closed: false }))
+function arrange(change: Partial<Layout>): void {
+  Object.assign(layout, change)
+  app.dataset.dock = layout.dock
+  app.classList.toggle('no-detail', layout.closed)
+  openDetail.hidden = !layout.closed
+  const other = layout.dock === 'right' ? 'bottom' : 'right'
+  dockButtons.replaceChildren(
+    iconButton(other === 'right' ? 'dockRight' : 'dockBottom', t(other === 'right' ? 'ui.dockRight' : 'ui.dockBottom'), () => arrange({ dock: other })),
+    iconButton('close', t('ui.detailClose'), () => arrange({ closed: true })),
+  )
+  if (Object.keys(change).length) host.saveLayout(layout)
+}
 /** Explains the kinds of lines, when the path has any. */
 const legend = h('div', { id: 'legend', className: 'small muted' })
 const controls = h(
@@ -75,21 +65,37 @@ const controls = h(
   iconButton('fit', t('ui.fit'), () => graph.fit(true)),
   iconButton('turn', t('ui.direction'), () => (graph.turn(), save())),
 )
+/** In VS Code the list is in the side bar; a page in a browser has to show it itself. */
+const list = host.preview
+  ? new ListView({
+      host,
+      t,
+      saved,
+      onEndpoint: (id) => run(showEndpoint(id)),
+      onCode: (item) => run(showNode(item)),
+      onRecord: (r) => detail.replaceChildren(recordBox(r)),
+      onOpen: (file, line) => run(openAt(file, line)),
+      onHover: (id) => void loadFlow(id).catch(() => undefined),
+      onChange: () => save(),
+      onError: (e) => report(e),
+    })
+  : undefined
+const listButton = iconButton('search', t('ui.showList'), () => run(host.request('list', {})))
+listButton.hidden = !!list
+app.classList.toggle('with-list', !!list)
 app.append(
-  h('aside', { id: 'side' }, h('header', {}, stats, problem, searchBox, tabs, chips), list),
-  h('main', { id: 'main' }, h('div', { id: 'title' }, backButton, forwardButton, heading), h('div', { id: 'stage' }, graphBox, legend, controls)),
-  detail,
+  ...(list ? [list.element] : []),
+  h(
+    'div',
+    { id: 'content' },
+    h('main', { id: 'main' }, h('div', { id: 'title' }, listButton, backButton, forwardButton, heading, openDetail), h('div', { id: 'stage' }, graphBox, legend, controls)),
+    h('section', { id: 'detail' }, h('div', { id: 'detail-bar' }, h('h3', {}, t('ui.detail')), dockButtons), detail),
+  ),
 )
+arrange({})
 
 const graph = new GraphView({ container: graphBox, t, onNode: (n) => run(pick(n)), onFocus: (n) => run(showNode(n)), onEdge: showEdge, onViewChange: () => save() })
 
-/** Covers the page; the graph needs its container to stay in the document. */
-const message = h('div', { id: 'message' })
-document.body.append(message)
-const showMessage = (...content: (Node | string)[]): void => {
-  message.hidden = !content.length
-  message.replaceChildren(...content)
-}
 const report = (e: unknown): void => {
   detail.replaceChildren(h('div', { className: 'warning', role: 'alert' }, t('ui.error', { message: errorText(t, e) })))
 }
@@ -99,126 +105,7 @@ const run = (work: Promise<unknown>): void => void work.catch(report)
 /** Nothing is saved until the first endpoint is shown, or it would overwrite what is to be restored. */
 let settled = false
 const save = (): void => {
-  if (settled) host.saveState({ project: project.name, endpoint: current, filter: filter.value, only, direction: graph.direction, view: graph.view() } satisfies State)
-}
-
-// --- list ------------------------------------------------------------------------------------------------
-
-const httpTag = (http: string): HTMLElement => h('span', { className: `http ${/^[A-Z]+$/.test(http) ? http : ''}` }, http)
-
-function endpointRow(e: EndpointInfo, text: string): HTMLElement {
-  const flags = h(
-    'span',
-    { className: 'flags' },
-    e.source && h('span', { className: 'added' }, t(e.stale ? 'stale' : e.confirmed ? 'confirmed' : 'added')),
-    e.uncertain && h('span', { className: 'doubt' }, t('uncertain')),
-    e.writes && h('span', {}, t('op.write')),
-  )
-  const row = h('button', { className: 'row', title: `${e.http} ${e.path}\n${e.handler}`, onclick: () => run(showEndpoint(e.id)) }, httpTag(e.http), h('span', { className: 'cut' }, text), flags)
-  row.dataset.id = e.id
-  row.setAttribute('aria-current', String(e.id === current))
-  // Start loading as soon as the pointer rests on a row.
-  row.addEventListener('mouseenter', () => void loadFlow(e.id).catch(() => undefined))
-  return row
-}
-
-const isShown = (e: EndpointInfo): boolean => only === 'all' || (only === 'writes' ? e.writes : e.uncertain)
-
-function renderEndpoints(): void {
-  const text = filter.value.trim().toLowerCase()
-  for (const c of chips.querySelectorAll('button')) c.setAttribute('aria-pressed', String(c.value === only))
-  const shown = project.endpoints.filter((e) => isShown(e) && `${e.http} ${e.path} ${e.handler}`.toLowerCase().includes(text))
-  const groups = groupEndpoints(shown)
-  const content = groups.flatMap(({ name, items }): HTMLElement[] => {
-    const rows = (): HTMLElement[] => items.map(({ endpoint, rest }) => endpointRow(endpoint, rest))
-    if (!name) return rows()
-    // While searching everything is open; otherwise only the group of the current endpoint.
-    const open = toggled.get(name) ?? (!!text || items.some((i) => i.endpoint.id === current))
-    const header = h('button', { className: 'group-header', title: name, onclick: () => (toggled.set(name, !open), renderEndpoints()) }, icon('chevron'), h('span', { className: 'cut' }, name), h('span', { className: 'count' }, String(items.length)))
-    header.setAttribute('aria-expanded', String(open))
-    return [header, ...(open ? [h('div', { className: 'grouped' }, ...rows())] : [])]
-  })
-  const code = text ? codeResults() : []
-  if (code.length && content.length) content.unshift(h('h3', { className: 'section' }, `${t('ui.endpoints')} ${shown.length}`))
-  // Keep the place in a long list when it is drawn again.
-  const { scrollTop } = list
-  list.replaceChildren(...content, ...code)
-  if (!list.childElementCount) list.append(h('div', { className: 'empty' }, t('ui.noMatch')))
-  list.scrollTop = scrollTop
-}
-
-/** Services, mappers, SQL and types whose name matches: the way from code to the APIs that use it. */
-function codeResults(): HTMLElement[] {
-  if (!found.items.length) return []
-  const rows = found.items.map((x) =>
-    h('button', { className: 'item', title: `${x.file}:${x.line}`, onclick: () => run(showNode(x)) }, h('div', { className: 'cut' }, x.label), h('div', { className: 'muted small cut' }, [t(`kind.${x.kind}`), x.sub].filter(Boolean).join(' · '))),
-  )
-  const more = found.total - found.items.length
-  return [h('h3', { className: 'section' }, `${t('ui.code')} ${found.total}`), ...rows, ...(more > 0 ? [h('div', { className: 'empty small' }, t('ui.more', { count: more }))] : [])]
-}
-
-let searchTimer: ReturnType<typeof setTimeout> | undefined
-function search(): void {
-  if (showingGaps) showGaps(false)
-  toggled.clear()
-  if (!filter.value.trim()) found = { items: [], total: 0 }
-  renderEndpoints()
-  list.scrollTop = 0
-  clearTimeout(searchTimer)
-  searchTimer = setTimeout(() => run(findCode()), 150)
-}
-
-async function findCode(): Promise<void> {
-  const text = filter.value
-  const result: FoundCode = text.trim() ? await host.request('find', { text }) : { items: [], total: 0 }
-  if (text !== filter.value) return // typed on meanwhile
-  found = result
-  if (!showingGaps) renderEndpoints()
-}
-
-function gapItem(label: string, sub: string, file: string, line: number): HTMLElement {
-  return h('button', { className: 'item', title: `${file}:${line}`, onclick: () => run(openAt(file, line)) }, h('div', { className: 'break' }, label), h('div', { className: 'muted small break' }, sub))
-}
-
-function renderGapList(): void {
-  const g = project.gaps
-  const group = (title: string, items: HTMLElement[], hint = ''): Node[] =>
-    items.length ? [h('h3', { className: 'section' }, `${title} ${items.length}`), ...(hint ? [h('div', { className: 'hint muted small' }, hint)] : []), ...items] : []
-  const records = [...g.broken, ...g.stale].flatMap((id) => project.annotations.find((r) => r.id === id) ?? [])
-  list.replaceChildren(
-    ...group(t('gaps.candidates'), g.entryCandidates.map((c) => gapItem(shortMethod(c.id), `→ ${c.reaches.join(', ')}`, c.file, c.line)), t('gaps.candidatesHint')),
-    ...group(t('gaps.uncertain'), g.uncertain.map((u) => gapItem(u.label, [t(`note.${u.note}`), u.detail].filter(Boolean).join(' · '), u.file, u.line))),
-    ...group(t('gaps.records'), records.map((r) => {
-      const item = gapItem(recordTitle(r), t(r.status === 'broken' ? 'broken' : 'stale'), r.file, r.line)
-      item.addEventListener('click', () => detail.replaceChildren(recordBox(r)))
-      return item
-    })),
-    ...group(t('gaps.files'), g.files.map((f) => gapItem(f.file, t(`file.${f.reason}`), f.file, f.line ?? 1))),
-    ...(openGaps(g) ? [] : [h('div', { className: 'empty' }, t('gaps.none'))]),
-    ...group(t('gaps.unused'), g.unusedStatements.map((u) => gapItem(u.statement, `${u.file}:${u.line}`, u.file, u.line))),
-  )
-}
-
-function showGaps(show: boolean): void {
-  showingGaps = show
-  endpointsTab.setAttribute('aria-selected', String(!show))
-  gapsTab.setAttribute('aria-selected', String(show))
-  chips.hidden = show
-  list.scrollTop = 0
-  if (show) renderGapList()
-  else renderEndpoints()
-}
-
-function renderSide(): void {
-  const { stats: s, gaps: g } = project
-  stats.replaceChildren(h('b', {}, project.name), ` ${t('ui.stats', { classes: s.javaClasses, mappers: s.mapperXml })}`)
-  const count = (n: number): HTMLElement => h('span', { className: 'count' }, String(n))
-  endpointsTab.replaceChildren(t('ui.endpoints'), count(s.endpoints))
-  gapsTab.replaceChildren(t('ui.gaps'), count(openGaps(g)))
-  gapsTab.title = t('gaps.detail', { candidates: g.entryCandidates.length, uncertain: g.uncertain.length, records: g.broken.length + g.stale.length, files: g.files.length })
-  problem.hidden = !project.storeProblem
-  problem.textContent = project.storeProblem ? t(`store.${project.storeProblem}`) : ''
-  showGaps(showingGaps)
+  if (settled) host.saveState({ project: project.name, endpoint: current, ...list?.state, direction: graph.direction, view: graph.view() } satisfies State)
 }
 
 // --- graph -------------------------------------------------------------------------------------------------
@@ -269,10 +156,8 @@ async function showEndpoint(id: string, options: { node?: string; view?: View } 
   const endpoint = project.endpoints.find((e) => e.id === id)
   if (!endpoint) return
   current = id
-  const row = [...list.querySelectorAll<HTMLElement>('.row')].find((r) => r.dataset.id === id)
-  // Its group may be closed, for example after going back.
-  if (!row && !showingGaps) renderEndpoints()
-  for (const r of list.querySelectorAll<HTMLElement>('.row')) r.setAttribute('aria-current', String(r.dataset.id === id))
+  if (list) list.mark(id)
+  else void host.request('shown', { endpoint: id })
   const flow = await loadFlow(id)
   if (current !== id) return // a newer selection overtook this one
   shownFlow = flow
@@ -291,12 +176,6 @@ async function showEndpoint(id: string, options: { node?: string; view?: View } 
 
 // --- details -----------------------------------------------------------------------------------------------
 
-const lastPart = (s: string): string => s.slice(s.lastIndexOf('.') + 1)
-/** "a.b.C#run(String)" as "C.run(String)". */
-const shortMethod = (id: string): string => `${lastPart(id.split('#')[0] ?? '')}.${id.split('#')[1] ?? ''}`
-const recordTitle = (r: RecordInfo): string =>
-  r.type === 'entry' ? t('ui.entry', { name: r.name ?? '' }) : t('ui.link', { from: shortMethod(r.from ?? ''), to: shortMethod(r.to ?? '') })
-
 /** What was added on top of the static analysis, by whom, and on what grounds. */
 function recordBox(r: RecordInfo): HTMLElement {
   const agreed = r.confirmed && r.status === 'ok'
@@ -304,7 +183,7 @@ function recordBox(r: RecordInfo): HTMLElement {
     'div',
     { className: 'record small' },
     h('b', {}, t('ui.added')),
-    h('div', { className: 'break' }, recordTitle(r)),
+    h('div', { className: 'break' }, recordTitle(t, r)),
     h('div', { className: 'muted' }, t('ui.addedBy', { who: t(r.addedBy === 'agent' ? 'ui.agent' : 'ui.human'), date: r.addedAt })),
     r.status !== 'ok' && h('div', { className: 'warning' }, `${t(r.status)}. ${t('ui.staleHint')}`),
     h('div', { className: 'break' }, `${t('ui.evidence')}: `, h('button', { className: 'break', onclick: () => run(openAt(r.file, r.line)) }, `${r.file}:${r.line}`)),
@@ -415,10 +294,9 @@ async function reload(): Promise<void> {
   const node = selected
   project = await host.request('project', {})
   flows.clear()
-  if (filter.value) await findCode()
-  if (!project.endpoints.length) return showEmpty()
-  showMessage()
-  renderSide()
+  if (!project.endpoints.length) return message.empty()
+  message.hide()
+  if (list) run(list.show(project))
   const id = project.endpoints.some((e) => e.id === keep) ? keep : undefined
   if (id) await showEndpoint(id, { ...(node ? { node } : {}), view: graph.view() })
   else await showFirst()
@@ -429,58 +307,35 @@ async function showFirst(): Promise<void> {
   if (first) await showEndpoint(first.id)
 }
 
-function showEmpty(): void {
-  showMessage(h('h1', {}, t('ui.empty')), h('p', {}, t('ui.emptyWhy')))
+/** Shows what was picked in the side bar or in the editor. */
+async function showTarget(target: ShowTarget): Promise<void> {
+  if ('endpoint' in target) return showEndpoint(target.endpoint, target.node ? { node: target.node } : {})
+  // The details are all there is to see of these.
+  if (layout.closed) arrange({ closed: false })
+  if ('code' in target) return showNode(target.code)
+  const record = project.annotations.find((r) => r.id === target.record)
+  if (record) detail.replaceChildren(recordBox(record))
 }
 
-/** Shows how far the first analysis is, until the function it returns is called. */
-function showProgress(): () => void {
-  const what = h('p', {}, t('ui.loading'))
-  const bar = h('progress', { max: 1 })
-  bar.setAttribute('aria-label', t('ui.loading'))
-  const at = h('p', { className: 'muted small cut' })
-  const time = h('p', { className: 'muted small' })
-  const started = performance.now()
-  let moved = started
-  let running = true
-  const tick = (): void => {
-    const now = performance.now()
-    const seconds = Math.floor((now - started) / 1000)
-    const quiet = Math.floor((now - moved) / 1000)
-    time.textContent = t(quiet >= QUIET_S ? 'progress.still' : 'progress.elapsed', { seconds, quiet })
-  }
-  const timer = setInterval(tick, 1000)
-  tick()
-  showMessage(h('div', { className: 'progress' }, what, bar, at, time))
-  host.onEvent((e) => {
-    if (!running || e.event !== 'progress') return
-    const { progress: p } = e
-    moved = performance.now()
-    what.textContent = progressText(t, p)
-    at.textContent = at.title = 'at' in p ? p.at : ''
-    // Only reading has a known end; the bar of the other phases just moves.
-    if (p.phase === 'read') bar.value = p.done / p.total
-    else bar.removeAttribute('value')
-    tick()
-  })
-  return () => {
-    running = false
-    clearInterval(timer)
-  }
+/** What the page showed before it was reloaded, or else the first endpoint. */
+async function showInitial(): Promise<void> {
+  if (current && project.endpoints.some((e) => e.id === current)) await showEndpoint(current, saved.view ? { view: saved.view } : {})
+  else await showFirst()
 }
 
 async function start(): Promise<void> {
-  const stopProgress = showProgress()
+  const stopProgress = showProgress(host, t, message)
   if (saved.direction === 'TB') graph.turn()
   project = await host.request('project', {}).finally(stopProgress)
-  let shown: { endpoint: string; node?: string } | undefined
-  let ready = false
+  if (project.endpoints.length) {
+    message.hide()
+    if (list) run(list.show(project))
+  } else message.empty()
+  const initial = showInitial().catch(report)
   host.onEvent((e) => {
     if (e.event === 'changed') run(reload())
-    else if (e.event === 'show') {
-      shown = e
-      if (ready) run(showEndpoint(e.endpoint, e.node ? { node: e.node } : {}))
-    }
+    // Not before the first path is there, which would replace what was asked for.
+    else if (e.event === 'show') run(initial.then(() => showTarget(e.target)))
   })
   new ResizeObserver(() => graph.resize()).observe(graphBox)
   // VS Code changes the class and the variables of the page when the theme changes.
@@ -488,36 +343,15 @@ async function start(): Promise<void> {
   themed.observe(document.body, { attributes: true, attributeFilter: ['class'] })
   themed.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] })
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => graph.restyle())
-
-  if (!project.endpoints.length) return showEmpty()
-  showMessage()
-  ready = true
-  renderSide()
-  if (filter.value) run(findCode())
-  if (shown) await showEndpoint(shown.endpoint, shown.node ? { node: shown.node } : {})
-  else if (current && project.endpoints.some((e) => e.id === current)) await showEndpoint(current, saved.view ? { view: saved.view } : {})
-  else await showFirst()
+  await initial
 }
 
-document.addEventListener('keydown', (e) => {
-  if (e.key === '/' && document.activeElement !== filter) {
+if (!list) {
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== '/') return
     e.preventDefault()
-    filter.select()
-  }
-})
-list.addEventListener('keydown', (e) => {
-  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
-  e.preventDefault()
-  const rows = [...list.querySelectorAll<HTMLElement>('button')]
-  rows[rows.indexOf(document.activeElement as HTMLElement) + (e.key === 'ArrowDown' ? 1 : -1)]?.focus()
-})
-filter.addEventListener('keydown', (e) => {
-  if (e.key !== 'ArrowDown') return
-  e.preventDefault()
-  list.querySelector<HTMLElement>('button')?.focus()
-})
+    run(host.request('list', {}))
+  })
+}
 
-start().catch((e: unknown) => {
-  console.error(e instanceof Error ? e.stack : e)
-  showMessage(h('p', { className: 'warning', role: 'alert' }, t('ui.error', { message: errorText(t, e) })))
-})
+start().catch((e: unknown) => message.error(e))

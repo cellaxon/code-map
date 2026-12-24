@@ -3,11 +3,11 @@ import type { Analysis } from './analyze'
 import { CodeMapError } from './errors'
 import { confirmRecord } from './record-edits'
 import { readSource, splitLines } from './source-files'
-import type { Method, Requests } from '../shared/protocol'
+import type { Method, Requests, ViewMethod } from '../shared/protocol'
 
 type Params = Partial<{ id: unknown; node: unknown; file: unknown; line: unknown; text: unknown }>
 /** Opening files is up to the host, so it is not answered here. */
-export type AnalysisMethod = Exclude<Method, 'open'>
+export type AnalysisMethod = Exclude<Method, 'open' | ViewMethod>
 
 const LINES_BEFORE = 6
 const LINES_AFTER = 34

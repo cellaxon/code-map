@@ -40,8 +40,10 @@
     "dist/mcp.cjs",
     "dist/*.wasm",
     "dist/webview/main.js",
+    "dist/webview/sidebar.js",
     "dist/webview/main.css",
     "resources/icon.png",
+    "resources/sidebar.svg",
     "package.nls.json",
     "package.nls.ko.json",
     "LICENSE",
@@ -67,33 +69,93 @@
       {
         "command": "codemap.openMap",
         "title": "%command.openMap%",
-        "category": "Code Map"
+        "category": "Code Map",
+        "icon": "$(type-hierarchy)"
       },
       {
-        "command": "codemap.showMethodPath",
-        "title": "%command.showMethodPath%",
-        "category": "Code Map"
-      },
-      {
-        "command": "codemap.showMethodApis",
-        "title": "%command.showMethodApis%",
+        "command": "codemap.showMethod",
+        "title": "%command.showMethod%",
         "category": "Code Map"
       },
       {
         "command": "codemap.reanalyse",
         "title": "%command.reanalyse%",
-        "category": "Code Map"
+        "category": "Code Map",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "codemap.switchProject",
+        "title": "%command.switchProject%",
+        "category": "Code Map",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "codemap.settings",
+        "title": "%command.settings%",
+        "category": "Code Map",
+        "icon": "$(gear)"
+      },
+      {
+        "command": "codemap.help",
+        "title": "%command.help%",
+        "category": "Code Map",
+        "icon": "$(question)"
       }
     ],
     "menus": {
       "commandPalette": [
         {
-          "command": "codemap.showMethodPath",
-          "when": "resourceExtname == .java"
+          "command": "codemap.openMap",
+          "when": "false"
         },
         {
-          "command": "codemap.showMethodApis",
-          "when": "resourceExtname == .java"
+          "command": "codemap.showMethod",
+          "when": "false"
+        },
+        {
+          "command": "codemap.reanalyse",
+          "when": "false"
+        },
+        {
+          "command": "codemap.switchProject",
+          "when": "false"
+        },
+        {
+          "command": "codemap.settings",
+          "when": "false"
+        },
+        {
+          "command": "codemap.help",
+          "when": "false"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "codemap.showMethod",
+          "when": "codemap.hasProject && resourceExtname == .java",
+          "group": "navigation@90"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "codemap.switchProject",
+          "when": "view == codemap.list && workspaceFolderCount > 1",
+          "group": "navigation@1"
+        },
+        {
+          "command": "codemap.reanalyse",
+          "when": "view == codemap.list",
+          "group": "navigation@2"
+        },
+        {
+          "command": "codemap.settings",
+          "when": "view == codemap.list",
+          "group": "navigation@3"
+        },
+        {
+          "command": "codemap.help",
+          "when": "view == codemap.list",
+          "group": "navigation@4"
         }
       ]
     },
@@ -127,7 +189,27 @@
         "id": "codemap",
         "label": "CELLAXON Code Map"
       }
-    ]
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "codemap",
+          "title": "Code Map",
+          "icon": "resources/sidebar.svg"
+        }
+      ]
+    },
+    "views": {
+      "codemap": [
+        {
+          "type": "webview",
+          "id": "codemap.list",
+          "name": "%view.list%",
+          "when": "codemap.hasProject",
+          "icon": "resources/sidebar.svg"
+        }
+      ]
+    }
   },
   "scripts": {
     "build": "node esbuild.mjs",

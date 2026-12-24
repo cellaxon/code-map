@@ -42,7 +42,8 @@ body.standalone { color-scheme: light; }
 * { box-sizing: border-box; }
 html, body { height: 100%; }
 body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font: var(--vscode-font-size, 13px)/1.45 var(--vscode-font-family, system-ui, "Malgun Gothic", sans-serif); }
-#app { height: 100vh; display: grid; grid-template: minmax(0, 1fr) / 300px minmax(0, 1fr) 320px; }
+#app { height: 100vh; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+#app.with-list { grid-template-columns: 300px minmax(0, 1fr); }
 #message { position: fixed; inset: 0; padding: 48px; background: var(--bg); z-index: 3; }
 #message > * { max-width: 60ch; }
 .progress { display: grid; gap: 8px; }
@@ -57,6 +58,7 @@ h1 { font-size: 1.25em; }
 .muted { color: var(--muted); }
 .small { font-size: .92em; }
 .break { overflow-wrap: anywhere; }
+.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .cut { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .warning { color: var(--delete); }
 .count { color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
@@ -105,9 +107,10 @@ h1 { font-size: 1.25em; }
 .empty { padding: 16px 8px; color: var(--muted); }
 
 /* path */
-#main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+#content { display: flex; min-width: 0; min-height: 0; }
+#main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 #title { min-height: 44px; padding: 6px 12px 6px 8px; border-bottom: 1px solid var(--line); display: flex; align-items: center; background: var(--panel); }
-#title h2 { margin-left: 8px; font-size: 1.08em; }
+#title h2 { flex: 1; margin-left: 8px; font-size: 1.08em; }
 #stage { position: relative; flex: 1; min-height: 0; }
 #graph { position: absolute; inset: 0; overflow: hidden; }
 #graph.panning { cursor: grabbing; }
@@ -119,7 +122,22 @@ h1 { font-size: 1.25em; }
 .line.doubt::before { border-top: 2px dashed var(--doubt); }
 
 /* details */
-#detail { background: var(--panel); border-left: 1px solid var(--line); overflow: auto; padding: 14px 14px 20px; display: flex; flex-direction: column; gap: 14px; min-height: 0; }
+#detail { flex: none; width: min(320px, 45%); display: flex; flex-direction: column; min-height: 0; background: var(--panel); border-left: 1px solid var(--line); }
+.no-detail #detail { display: none; }
+#detail-bar { display: flex; align-items: center; justify-content: space-between; min-height: 44px; padding: 6px 8px 6px 14px; border-bottom: 1px solid var(--line); }
+#detail-bar div { display: flex; }
+#detail-body { flex: 1; min-height: 0; overflow: auto; padding: 14px 14px 20px; display: flex; flex-direction: column; gap: 14px; container-type: inline-size; }
+[data-dock="bottom"] #content { flex-direction: column; }
+[data-dock="bottom"] #detail { width: auto; height: 38%; border-left: 0; border-top: 1px solid var(--line); }
+[data-dock="bottom"] #detail-bar { min-height: 32px; padding-block: 2px; }
+/* Below the path there is width instead of height: the data goes next to the rest. */
+[data-dock="bottom"] #detail-body { display: block; }
+[data-dock="bottom"] #detail-body > * { margin-bottom: 14px; }
+[data-dock="bottom"] .file { margin: -8px -6px 14px; }
+@container (min-width: 560px) {
+  [data-dock="bottom"] #detail-body > .data { float: right; width: 48%; }
+  [data-dock="bottom"] #detail-body > .data ~ * { width: 48%; }
+}
 .node-head { display: grid; gap: 3px; justify-items: start; }
 .node-head h2 { font-size: 1.15em; }
 .kind { font-size: .85em; font-weight: 600; color: var(--service); }
@@ -142,23 +160,46 @@ code { font-family: var(--vscode-editor-font-family, ui-monospace, Consolas, mon
 .source div.here { background: var(--active); color: var(--active-text); }
 .source i { display: inline-block; width: 40px; color: var(--muted); font-style: normal; user-select: none; }
 
-/* With the explorer open, a map tab is about this wide: the path gets the width, the details go below it. */
+/* The side bar of VS Code: only the list. */
+.sidebar #app { display: flex; flex-direction: column; background: var(--panel); }
+.sidebar #side { flex: 1; border: 0; }
+.sidebar #message { padding: 16px; background: var(--panel); }
+#problem { padding: 8px 12px; }
+#method { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; align-items: baseline; padding: 7px 12px; border-bottom: 1px solid var(--line); }
+#method .muted { grid-column: 1 / 3; }
+#method .what { color: var(--link); }
+#method:hover:not(:disabled) { background: var(--hover); }
+#method:disabled { opacity: 1; }
+#method:disabled .what { color: var(--muted); }
+
+#page { position: fixed; inset: 0; z-index: 4; overflow: auto; padding: 8px 14px 20px; background: var(--panel); }
+#page:not([hidden]) { display: flex; flex-direction: column; gap: 16px; }
+#page p { margin: 0; white-space: pre-line; }
+.page-head { display: flex; align-items: center; gap: 6px; margin-left: -8px; }
+.facts { margin: 0; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--input); }
+.facts dd { margin: 0 0 10px; }
+.facts dd:last-child { margin: 0; }
+.link { color: var(--link); display: block; }
+.link:hover { text-decoration: underline; }
+fieldset { margin: 0; padding: 0; border: 0; display: grid; gap: 6px; }
+legend { padding: 0 0 6px; font-weight: 600; }
+.choice { display: flex; align-items: center; gap: 6px; }
+.field { display: grid; gap: 4px; }
+.field input { width: 100%; height: 28px; padding: 0 8px; border: 1px solid var(--vscode-input-border, var(--line)); border-radius: 4px; background: var(--input); color: var(--vscode-input-foreground, var(--text)); font: inherit; }
+
+/* What an agent has filled in, or that nothing has been yet. */
+.fill { display: grid; gap: 6px; justify-items: start; margin: 4px 4px 8px; padding: 10px; border: 1px dashed var(--doubt); border-radius: 8px; }
+.fill.filled { border: 1px solid var(--accent); }
+.state { float: right; margin-left: 8px; font-size: .85em; color: var(--doubt); }
+.state.confirmed { color: var(--get); }
+
+/* In a browser only the list gives way to a narrow window; the details stay where the user put them. */
 @media (max-width: 1180px) {
-  #app { grid-template: minmax(0, 1fr) minmax(0, 36%) / 270px minmax(0, 1fr); }
-  #side { grid-row: 1 / 3; }
-  #detail { border-left: 0; border-top: 1px solid var(--line); }
+  #app.with-list { grid-template-columns: 270px minmax(0, 1fr); }
 }
-@media (min-width: 641px) and (max-width: 1180px) {
-  #detail { display: block; }
-  #detail > * { margin-bottom: 14px; }
-  #detail > .data { float: right; width: 48%; }
-  #detail > .data ~ * { width: 48%; }
-  .file { margin: -8px -6px 14px; }
-}
-/* The map shares the window with the file it opened. */
 @media (max-width: 640px) {
-  #app { grid-template: minmax(0, 30%) minmax(0, 1fr) minmax(0, 28%) / minmax(0, 1fr); }
-  #side { grid-row: auto; border-right: 0; border-bottom: 1px solid var(--line); }
-  #side header { gap: 6px; padding: 8px 12px; grid-template-columns: minmax(0, 1fr) 190px; }
-  #side header > :is(.muted, .filters) { display: none; }
+  #app.with-list { grid-template: minmax(0, 30%) minmax(0, 1fr) / minmax(0, 1fr); }
+  .with-list #side { border-right: 0; border-bottom: 1px solid var(--line); }
+  .with-list #side header { gap: 6px; padding: 8px 12px; grid-template-columns: minmax(0, 1fr) 190px; }
+  .with-list #side header > :is(.muted, .filters) { display: none; }
 }

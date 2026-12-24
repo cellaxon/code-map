@@ -1,4 +1,5 @@
 import type { Locale } from './messages'
+import type { Layout } from './protocol'
 
 /** Cytoscape adds a <style> element unless one with this ID exists; under our CSP it would be blocked. */
 const CYTOSCAPE_STYLE_ID = '__________cytoscape_stylesheet'
@@ -12,6 +13,7 @@ export interface PageOptions {
   styleUri: string
   nonce: string
   locale: Locale
+  layout?: Layout
 }
 
 /** The page of the map view. Everything visible is filled in by the script, as text. */
@@ -26,7 +28,7 @@ export function pageHtml(o: PageOptions): string {
 <title>CELLAXON Code Map</title>
 <link rel="stylesheet" id="${CYTOSCAPE_STYLE_ID}" href="${o.styleUri}">
 </head>
-<body>
+<body${o.layout ? ` data-dock="${o.layout.dock}" data-closed="${o.layout.closed}"` : ''}>
 <div id="app"></div>
 <script nonce="${o.nonce}" src="${o.scriptUri}"></script>
 </body>

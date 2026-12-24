@@ -17,6 +17,9 @@ const ICONS = {
   minus: 'M3 8h10',
   fit: 'M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4',
   turn: 'M3 5h8a2 2 0 0 1 2 2v6M10.5 10.5 13 13l2.5-2.5M5.5 2.5 3 5l2.5 2.5',
+  close: 'm4 4 8 8M12 4l-8 8',
+  dockRight: 'M2 3h12v10H2zM10 3v10',
+  dockBottom: 'M2 3h12v10H2zM2 9.5h12',
   open: 'M9 2h5v5M14 2 7.5 8.5M12 9.5V14H2V4h4.5',
 } as const
 

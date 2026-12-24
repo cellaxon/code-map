@@ -17,3 +17,8 @@ it('does not let a repository choose the program that opens files', () => {
     ['codemap.ideaPath', 'machine'],
   ])
 })
+
+it('keeps every command out of the command palette', () => {
+  const { contributes } = read('package.json') as { contributes: { commands: { command: string }[]; menus: Record<string, { command: string; when: string }[]> } }
+  expect(contributes.menus.commandPalette).toEqual(contributes.commands.map(({ command }) => ({ command, when: 'false' })))
+})

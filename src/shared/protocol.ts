@@ -7,6 +7,34 @@ export interface SourceExcerpt {
   lines: string[]
 }
 
+export type ShowTarget =
+  /** An endpoint, optionally with one node of its path selected. */
+  | { endpoint: string; node?: string }
+  /** A class, mapper, statement or type found by name. */
+  | { code: FoundCode['items'][number] }
+  /** What an agent or a person added, by its ID. */
+  | { record: string }
+
+/** Where the details of a node are shown. The user decides; the size of the window does not. */
+export interface Layout {
+  dock: 'right' | 'bottom'
+  closed: boolean
+}
+
+export interface SettingsInfo {
+  version: string
+  /** Folder of the project. */
+  project: string
+  /** File that holds what agents and people add. */
+  records: string
+  recordsExist: boolean
+  /** Folder of the Git repository that tracks the file. */
+  repository?: string
+  trusted: boolean
+  openWith: 'vscode' | 'idea'
+  ideaPath: string
+}
+
 export interface Requests {
   project: { params: Record<string, never>; result: ProjectSummary }
   flow: { params: { id: string }; result: Flow }
@@ -14,11 +42,31 @@ export interface Requests {
   find: { params: { text: string }; result: FoundCode }
   open: { params: { file: string; line: number }; result: null }
   confirm: { params: { id: string }; result: null }
+  /** Shows something in the map tab, which is opened if need be. The next eight are for the views of VS Code only. */
+  show: { params: { target: ShowTarget }; result: null }
+  /** The map tab tells which path it shows, so that the list can mark it. */
+  shown: { params: { endpoint: string }; result: null }
+  /** Brings up the list in the side bar, ready to search. */
+  list: { params: Record<string, never>; result: null }
+  /** Lets the user choose an agent that fills gaps. */
+  fill: { params: Record<string, never>; result: null }
+  /** Shows the method at the cursor of the editor. */
+  method: { params: Record<string, never>; result: null }
+  /** Changes what `set` holds, if anything, and tells the state afterwards. */
+  settings: { params: { set?: Partial<Pick<SettingsInfo, 'openWith' | 'ideaPath'>> }; result: SettingsInfo }
+  /** Opens the file with the records, or the settings of VS Code. */
+  reveal: { params: { what: 'records' | 'settings' }; result: null }
+  /** Remembers the layout for the next map. */
+  layout: { params: Layout; result: null }
   /** Only a host with `preview` answers this. */
   source: { params: { file: string; line: number }; result: SourceExcerpt }
 }
 export type Method = keyof Requests
-export const METHODS: readonly Method[] = ['project', 'flow', 'reach', 'find', 'open', 'confirm', 'source']
+/** Requests with which the views of VS Code reach each other. */
+export const VIEW_METHODS = ['show', 'shown', 'list', 'fill', 'method', 'settings', 'reveal', 'layout'] as const satisfies Method[]
+export type ViewMethod = (typeof VIEW_METHODS)[number]
+/** Requests about the project, which every host answers. */
+export const METHODS: readonly Exclude<Method, ViewMethod>[] = ['project', 'flow', 'reach', 'find', 'open', 'confirm', 'source']
 
 export interface RequestMessage {
   id: number
@@ -32,5 +80,11 @@ export type HostEvent =
   | { event: 'progress'; progress: Progress }
   /** The map was recomputed. */
   | { event: 'changed' }
-  /** Show this endpoint, and optionally select one node of its path. */
-  | { event: 'show'; endpoint: string; node?: string }
+  | { event: 'show'; target: ShowTarget }
+  /** The map tab now shows this endpoint; without one, it was closed. */
+  | { event: 'current'; endpoint?: string }
+  /** The method at the cursor of the editor, if it was analysed, and how many endpoints it handles and is part of. */
+  | { event: 'method'; method?: { label: string; handles: number; reach: number } }
+  | { event: 'page'; page: 'help' | 'settings' }
+  /** Put the cursor into the search box of the list. */
+  | { event: 'search' }

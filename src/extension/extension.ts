@@ -2,17 +2,25 @@ import { join } from 'node:path'
 import * as vscode from 'vscode'
 import type { EndpointRef, MethodHit, Progress } from '../core/types'
 import { progressText, toLocale, translator } from '../shared/messages'
-import { MapPanel, VIEW_TYPE, type PanelContext } from './map-panel'
+import { Debounce } from './changes'
+import { fillGaps } from './fill'
+import { MapPanel, VIEW_TYPE } from './map-panel'
 import { registerMcpServers } from './mcp-provider'
+import type { PageContext } from './page-link'
 import { Project } from './project'
+import { reveal, settings } from './settings'
+import { Sidebar, SIDEBAR_ID } from './sidebar'
 import { UsageLog } from './usage-log'
 
+/** The cursor rests this long before the side bar follows it. */
+const CURSOR_MS = 200
 const BUILD_FILES = '**/{pom.xml,build.gradle,build.gradle.kts}'
 
 /** For the integration test only. */
 export interface TestApi {
   projects: ReadonlyMap<string, Project>
   panels: ReadonlyMap<Project, MapPanel>
+  sidebar: Sidebar
   status: vscode.StatusBarItem
   statusShown: () => boolean
   usageFile: string
@@ -24,12 +32,37 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
   const dist = join(context.extensionPath, 'dist')
   const log = vscode.window.createOutputChannel('CELLAXON Code Map', { log: true })
   const usage = new UsageLog(context.globalStorageUri.fsPath, (e) => log.warn(String(e)))
-  const panelContext: PanelContext = { extensionUri: context.extensionUri, locale, t, usage }
   const projects = new Map<string, Project>()
   const panels = new Map<Project, MapPanel>()
   const mcpChanged = new vscode.EventEmitter<void>()
   const status = vscode.window.createStatusBarItem('codemap.status', vscode.StatusBarAlignment.Left)
   let statusShown = false
+  const { version } = context.extension.packageJSON as { version: string }
+  const pageContext: PageContext = {
+    extensionUri: context.extensionUri,
+    locale,
+    t,
+    usage,
+    actions: {
+      show: (project, target) => openMap(project, true).show(target),
+      shown: (project, endpoint) => {
+        const panel = panels.get(project)
+        if (panel) panel.current = endpoint
+        if (sidebar.shows(project)) sidebar.send({ event: 'current', endpoint })
+      },
+      list: async () => {
+        await vscode.commands.executeCommand(`${SIDEBAR_ID}.focus`)
+        sidebar.send({ event: 'search' })
+      },
+      fill: (project) => fillGaps(project.folder.uri.fsPath, { dist, storage: context.globalStorageUri.fsPath, locale, t }),
+      method: () => showMethod(cursor),
+      layout: { get: () => context.globalState.get('layout'), set: (layout) => void context.globalState.update('layout', layout) },
+      settings: (project, set) => settings(project.folder.uri.fsPath, version, set),
+      reveal: (project, what) => reveal(project.folder.uri.fsPath, what, context.extension.id),
+      mapColumn: (project) => panels.get(project)?.panel.viewColumn,
+    },
+  }
+  const sidebar = new Sidebar(pageContext)
   status.name = 'CELLAXON Code Map'
   status.command = 'codemap.openMap'
   context.subscriptions.push(log, mcpChanged, status, { dispose: () => projects.forEach((p) => p.dispose()) })
@@ -41,7 +74,13 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     let project = projects.get(key)
     if (!project) {
       projects.set(key, (project = new Project(folder, dist, locale, log)))
-      project.onDidChange(updateStatus)
+      project.onDidChange(() => {
+        updateStatus()
+        void followCursor()
+      })
+      // The side bar has something to show only from now on.
+      void vscode.commands.executeCommand('setContext', 'codemap.hasProject', true)
+      if (!sidebar.current) sidebar.setProject(project)
     }
     return project
   }
@@ -88,17 +127,30 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
 
   // --- map -----------------------------------------------------------------------------------------------
 
+  /** The list follows the map that is used. */
+  function showInSidebar(project: Project): void {
+    if (sidebar.shows(project)) return
+    sidebar.setProject(project)
+    const endpoint = panels.get(project)?.current
+    if (endpoint) sidebar.send({ event: 'current', endpoint })
+  }
   const attach = (panel: MapPanel): MapPanel => {
     panels.set(panel.project, panel)
     panel.panel.onDidDispose(() => {
-      if (panels.get(panel.project) === panel) panels.delete(panel.project)
+      if (panels.get(panel.project) !== panel) return
+      panels.delete(panel.project)
+      if (sidebar.shows(panel.project)) sidebar.send({ event: 'current' })
+    })
+    panel.panel.onDidChangeViewState(() => {
+      if (panel.panel.active) showInSidebar(panel.project)
     })
     return panel
   }
-  const openMap = (project: Project): MapPanel => {
+  const openMap = (project: Project, preserveFocus = false): MapPanel => {
+    showInSidebar(project)
     const open = panels.get(project)
-    if (!open) return attach(MapPanel.create(project, panelContext))
-    open.panel.reveal()
+    if (!open) return attach(MapPanel.create(project, pageContext, preserveFocus))
+    open.panel.reveal(undefined, preserveFocus)
     return open
   }
 
@@ -125,49 +177,71 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
       }
     })
 
-  const methodAtCursor = async (): Promise<{ project: Project; hit: MethodHit } | undefined> => {
+  interface Cursor {
+    project: Project
+    hit: MethodHit
+  }
+  const methodAtCursor = async (): Promise<Cursor | undefined> => {
     const editor = vscode.window.activeTextEditor
     const folder = editor && vscode.workspace.getWorkspaceFolder(editor.document.uri)
-    const project = folder?.uri.scheme === 'file' ? projectOf(folder) : undefined
-    const at = editor && project && { file: project.relative(editor.document.uri), line: editor.selection.active.line + 1 }
-    const hit = at && (await whileAnalysing(project, () => project.request('methodAt', at)))
-    if (project && hit) return { project, hit }
-    void vscode.window.showInformationMessage(t('ext.noMethod'))
-    return undefined
+    if (!editor || folder?.uri.scheme !== 'file' || !editor.document.uri.path.endsWith('.java')) return undefined
+    const project = projectOf(folder)
+    const hit = await project.request('methodAt', { file: project.relative(editor.document.uri), line: editor.selection.active.line + 1 })
+    return hit ? { project, hit } : undefined
   }
+
+  /** What the side bar shows. It stays while a view without a cursor, such as the map, is used. */
+  let cursor: Cursor | undefined
+  async function followCursor(): Promise<void> {
+    if (!sidebar.visible) return
+    const editor = vscode.window.activeTextEditor
+    if (editor) {
+      const found = await methodAtCursor().catch(() => undefined)
+      if (editor !== vscode.window.activeTextEditor) return // moved on meanwhile
+      cursor = found
+    }
+    const hit = cursor?.hit
+    sidebar.send({ event: 'method', ...(hit ? { method: { label: hit.label, handles: hit.handles.length, reach: hit.reach.length } } : {}) })
+  }
+  const cursorMoved = new Debounce(CURSOR_MS, () => void followCursor())
+
   const pickEndpoint = async (endpoints: EndpointRef[], title: string): Promise<string | undefined> => {
     const picked = await vscode.window.showQuickPick(endpoints.map((e) => ({ label: `${e.http} ${e.path}`, id: e.id })), { title })
     return picked?.id
   }
-  const showReach = async (project: Project, hit: MethodHit): Promise<void> => {
-    if (!hit.reach.length) return void vscode.window.showInformationMessage(t('ext.noReach', { method: hit.label }))
-    const endpoint = await pickEndpoint(hit.reach, t('ext.reachTitle', { method: hit.label }))
-    if (endpoint) openMap(project).show(endpoint, hit.id)
+  /** The path of a method that handles an endpoint; for any other, that of an endpoint that passes through it. */
+  async function showMethod(at: Cursor | undefined): Promise<void> {
+    if (!at) return void vscode.window.showInformationMessage(t('ext.noMethod'))
+    const { project, hit } = at
+    void usage.add(hit.handles.length ? 'method-path' : 'method-apis', project.folder.uri.fsPath)
+    const endpoints = hit.handles.length ? hit.handles : hit.reach
+    if (!endpoints.length) return void vscode.window.showInformationMessage(t('ext.noReach', { method: hit.label }))
+    const endpoint = endpoints.length === 1 ? endpoints[0]?.id : await pickEndpoint(endpoints, t('ext.reachTitle', { method: hit.label }))
+    if (endpoint) openMap(project).show({ endpoint, node: hit.id })
   }
 
+  // None of these is in the command palette: they belong to the side bar, the status bar and the editor's menu.
   command('codemap.openMap', async () => {
     const project = await pickProject()
-    if (project) openMap(project)
+    if (!project) return
+    await vscode.commands.executeCommand(`${SIDEBAR_ID}.focus`)
+    openMap(project)
   })
-  command('codemap.showMethodPath', async () => {
-    const found = await methodAtCursor()
-    if (!found) return
-    const { project, hit } = found
-    void usage.add('method-path', project.folder.uri.fsPath)
-    if (!hit.handles.length) return showReach(project, hit)
-    const endpoint = hit.handles.length === 1 ? hit.handles[0]?.id : await pickEndpoint(hit.handles, hit.label)
-    if (endpoint) openMap(project).show(endpoint, hit.id)
-  })
-  command('codemap.showMethodApis', async () => {
-    const found = await methodAtCursor()
-    if (!found) return
-    void usage.add('method-apis', found.project.folder.uri.fsPath)
-    await showReach(found.project, found.hit)
+  command('codemap.showMethod', async () => {
+    const editor = vscode.window.activeTextEditor
+    const folder = editor && vscode.workspace.getWorkspaceFolder(editor.document.uri)
+    await showMethod(folder?.uri.scheme === 'file' ? await whileAnalysing(projectOf(folder), methodAtCursor) : undefined)
   })
   command('codemap.reanalyse', async () => {
-    const project = await pickProject()
+    const project = sidebar.current ?? (await pickProject())
     if (project) await whileAnalysing(project, () => project.reanalyse())
   })
+  command('codemap.switchProject', async () => {
+    const picked = await vscode.window.showQuickPick(localFolders().map((folder) => ({ label: folder.name, description: folder.uri.fsPath, folder })), { title: t('ext.pickFolder') })
+    if (picked) showInSidebar(projectOf(picked.folder))
+  })
+
+  for (const page of ['help', 'settings'] as const) command(`codemap.${page}`, async () => sidebar.send({ event: 'page', page }))
 
   // --- life cycle -----------------------------------------------------------------------------------------------
 
@@ -177,11 +251,22 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
       deserializeWebviewPanel: async (panel, state: { project?: string } | undefined) => {
         const folders = localFolders()
         const folder = folders.find((f) => f.name === state?.project) ?? folders[0]
-        if (folder) attach(new MapPanel(panel, projectOf(folder), panelContext))
+        if (folder) attach(new MapPanel(panel, projectOf(folder), pageContext))
         else panel.dispose()
       },
     }),
-    registerMcpServers(buildFolders, mcpChanged.event, dist, (context.extension.packageJSON as { version: string }).version, locale),
+    vscode.window.registerWebviewViewProvider(SIDEBAR_ID, sidebar, { webviewOptions: { retainContextWhenHidden: true } }),
+    sidebar.onDidShow(() => {
+      const endpoint = [...panels.values()].find((p) => sidebar.shows(p.project))?.current
+      if (endpoint) sidebar.send({ event: 'current', endpoint })
+      void followCursor()
+    }),
+    cursorMoved,
+    vscode.window.onDidChangeTextEditorSelection(({ textEditor }) => {
+      if (textEditor === vscode.window.activeTextEditor) cursorMoved.hit()
+    }),
+    vscode.window.onDidChangeActiveTextEditor(() => cursorMoved.hit()),
+    registerMcpServers(buildFolders, mcpChanged.event, dist, version, locale),
     vscode.workspace.onDidGrantWorkspaceTrust(() => mcpChanged.fire()),
     vscode.workspace.onDidChangeWorkspaceFolders(({ removed }) => {
       for (const f of removed) {
@@ -191,12 +276,14 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
         panels.get(project)?.panel.dispose()
         project.dispose()
         projects.delete(key)
+        if (sidebar.shows(project)) sidebar.setProject([...projects.values()][0])
       }
+      if (!projects.size) void vscode.commands.executeCommand('setContext', 'codemap.hasProject', false)
       updateStatus()
       mcpChanged.fire()
       void analyseAll()
     }),
   )
   void analyseAll()
-  return context.extensionMode === vscode.ExtensionMode.Test ? { projects, panels, status, statusShown: () => statusShown, usageFile: usage.file } : undefined
+  return context.extensionMode === vscode.ExtensionMode.Test ? { projects, panels, sidebar, status, statusShown: () => statusShown, usageFile: usage.file } : undefined
 }
