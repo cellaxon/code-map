@@ -3,7 +3,11 @@ import type { RecordInfo } from '../core/types'
 import type { Translate } from '../shared/messages'
 import { h } from './dom'
 
-export const httpTag = (http: string): HTMLElement => h('span', { className: `http ${/^[A-Z]+$/.test(http) ? http : ''}` }, http)
+/** The column for these is as wide as "DELETE". The full name is in the tooltip of the row and in the heading. */
+const SHORT: Record<string, string> = { SCHEDULER: 'JOB', LISTENER: 'LISTEN' }
+
+export const httpTag = (http: string, text = http): HTMLElement => h('span', { className: `http ${/^[A-Z]+$/.test(http) ? http : ''}` }, text)
+export const rowTag = (http: string): HTMLElement => httpTag(http, SHORT[http])
 
 const lastPart = (s: string): string => s.slice(s.lastIndexOf('.') + 1)
 /** "a.b.C#run(String)" as "C.run(String)". */

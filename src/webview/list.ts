@@ -3,7 +3,7 @@ import type { Translate } from '../shared/messages'
 import { h, icon } from './dom'
 import { groupEndpoints } from './groups'
 import type { Host } from './host'
-import { httpTag, recordTitle, shortMethod } from './parts'
+import { recordTitle, rowTag, shortMethod } from './parts'
 
 /** Which endpoints the list is limited to. */
 type Only = 'all' | 'writes' | 'uncertain'
@@ -131,7 +131,7 @@ export class ListView {
       e.uncertain && h('span', { className: 'doubt' }, this.t('uncertain')),
       e.writes && h('span', {}, this.t('op.write')),
     )
-    const row = h('button', { className: 'row', title: `${e.http} ${e.path}\n${e.handler}`, onclick: () => this.o.onEndpoint(e.id) }, httpTag(e.http), h('span', { className: 'cut' }, text), flags)
+    const row = h('button', { className: 'row', title: `${e.http} ${e.path}\n${e.handler}`, onclick: () => this.o.onEndpoint(e.id) }, rowTag(e.http), h('span', { className: 'cut' }, text), flags)
     row.dataset.id = e.id
     row.setAttribute('aria-current', String(e.id === this.current))
     row.addEventListener('mouseenter', () => this.o.onHover?.(e.id))

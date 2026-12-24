@@ -5,7 +5,7 @@ import { describe, GraphView, type Direction, type View } from './graph'
 import { connect } from './host'
 import { ListView, type ListState } from './list'
 import { Message, showProgress } from './message'
-import { httpTag, recordTitle } from './parts'
+import { httpTag, recordTitle, rowTag } from './parts'
 import type { Layout } from '../shared/layout'
 import type { ShowTarget } from '../shared/protocol'
 import { Splitter } from './splitter'
@@ -282,7 +282,7 @@ async function showNode(n: TypeRef & Partial<FlowNode>): Promise<void> {
 
 function reachList(reach: EndpointRef[]): HTMLElement[] {
   if (!reach.length) return [h('div', { className: 'muted' }, t('ui.reachNone'))]
-  const rows = reach.map((e) => h('button', { className: 'row', title: `${e.http} ${e.path}`, onclick: () => run(showEndpoint(e.id, selected ? { node: selected } : {})) }, httpTag(e.http), h('span', { className: 'cut' }, e.path)))
+  const rows = reach.map((e) => h('button', { className: 'row', title: `${e.http} ${e.path}`, onclick: () => run(showEndpoint(e.id, selected ? { node: selected } : {})) }, rowTag(e.http), h('span', { className: 'cut' }, e.path)))
   return [h('h3', {}, t('ui.reach', { count: reach.length })), ...rows]
 }
 
