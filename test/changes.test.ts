@@ -17,6 +17,12 @@ it.each<[string, ChangeKind, boolean]>([
   // A moved or deleted folder may be reported on its own.
   ['src/main/java/a', 'delete', true],
   ['src/main/java/a', 'change', false],
+  ['modules/order-1.0', 'delete', true],
+  ['modules/com.acme.orders', 'create', true],
+  ['.codemap', 'delete', true],
+  ['.codemap', 'change', false],
+  ['README.md', 'delete', false],
+  ['notes.txt~', 'create', false],
   ['target', 'delete', false],
   ['.git/refs/heads/main', 'create', false],
 ])('decides whether a change matters: %s %s', (file, kind, expected) => {

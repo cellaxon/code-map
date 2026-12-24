@@ -24,7 +24,8 @@ declare function acquireVsCodeApi(): VsCodeApi
 function vsCodeHost(api: VsCodeApi): Host {
   const waiting = new Map<number, { done: (value: never) => void; fail: (e: Error) => void }>()
   const listeners: ((e: HostEvent) => void)[] = []
-  let next = 1
+  // Another page may have used this webview before: its answers must not be taken for ours.
+  let next = Date.now()
   addEventListener('message', (m: MessageEvent<ResponseMessage | HostEvent>) => {
     const { data } = m
     if ('event' in data) return listeners.forEach((l) => l(data))

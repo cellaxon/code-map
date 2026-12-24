@@ -1,4 +1,4 @@
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import * as vscode from 'vscode'
 import type { EndpointRef, MethodHit, Progress } from '../core/types'
 import { progressText, toLocale, translator } from '../shared/messages'
@@ -250,7 +250,8 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     vscode.window.registerWebviewPanelSerializer(VIEW_TYPE, {
       deserializeWebviewPanel: async (panel, state: { project?: string } | undefined) => {
         const folders = localFolders()
-        const folder = folders.find((f) => f.name === state?.project) ?? folders[0]
+        // Up to 0.1.3 the page kept the name of the folder on disk.
+        const folder = folders.find((f) => f.uri.toString() === state?.project) ?? folders.find((f) => basename(f.uri.fsPath) === state?.project) ?? folders[0]
         if (folder) attach(new MapPanel(panel, projectOf(folder), pageContext))
         else panel.dispose()
       },

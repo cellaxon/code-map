@@ -30,8 +30,6 @@ export interface PageContext {
   actions: ViewActions
 }
 
-/** Only known values: they become part of the page. */
-
 /** Fills a webview with one of the two pages and connects it to a project. */
 export class PageLink implements vscode.Disposable {
   private readonly disposables: vscode.Disposable[] = []
@@ -41,6 +39,9 @@ export class PageLink implements vscode.Disposable {
   private readonly pending = new Map<HostEvent['event'], HostEvent>()
   /** The page has asked for the project and shows how far the analysis is. */
   private waiting = false
+  /** The page shows that the analysis failed. It asks again when a later one succeeds. */
+  private failed = false
+  private disposed = false
 
   constructor(
     private readonly webview: vscode.Webview,
@@ -54,7 +55,7 @@ export class PageLink implements vscode.Disposable {
     this.disposables.push(
       webview.onDidReceiveMessage((m: RequestMessage) => void this.receive(m)),
       project.onDidChange(() => {
-        if (this.listening) this.post({ event: 'changed' })
+        if (this.listening || this.failed) this.post({ event: 'changed' })
       }),
       project.onDidProgress((progress) => {
         if (this.waiting) this.post({ event: 'progress', progress })
@@ -69,6 +70,7 @@ export class PageLink implements vscode.Disposable {
       styleUri: asset('main.css'),
       nonce,
       locale: context.locale,
+      folder: project.folder.uri.toString(),
       layout: toLayout(context.actions.layout.get()),
     })
   }
@@ -80,12 +82,14 @@ export class PageLink implements vscode.Disposable {
   }
 
   private post(message: HostEvent | ResponseMessage): void {
-    void this.webview.postMessage(message)
+    // The webview may belong to the page of another project by now.
+    if (!this.disposed) void this.webview.postMessage(message)
   }
 
   async receive({ id, method, params }: RequestMessage): Promise<void> {
     if (method === 'project' && !this.listening) {
       this.waiting = true
+      this.failed = false
       const { progress } = this.project
       if (progress) this.post({ event: 'progress', progress })
     }
@@ -96,6 +100,7 @@ export class PageLink implements vscode.Disposable {
       for (const event of this.pending.values()) this.post(event)
       this.pending.clear()
     } catch (e) {
+      if (method === 'project' && !this.listening) this.failed = true
       this.post({ id, error: e instanceof Error ? e.message : String(e) })
     } finally {
       if (method === 'project') this.waiting = false
@@ -128,6 +133,7 @@ export class PageLink implements vscode.Disposable {
   }
 
   dispose(): void {
+    this.disposed = true
     for (const d of this.disposables) d.dispose()
   }
 }

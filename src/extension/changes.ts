@@ -2,14 +2,17 @@ import { isAnalysedPath } from '../core/source-files'
 
 export type ChangeKind = 'create' | 'change' | 'delete'
 
+/** Endings of files, as opposed to folders with a dot in their name such as "order-1.0" or "com.acme.orders". */
+const FILE = /(?:~|\.(?:bak|bat|class|cmd|cs|css|csv|gif|gradle|groovy|html?|ico|iml|jar|jpe?g|jsx?|json|jsp|kts?|less|lock|log|mdx?|mjs|pdf|png|properties|py|scss|sh|sql|sum|svg|swp|te?mp|toml|tsx?|txt|vue|war|woff2?|xlsx?|ya?ml|zip))$/i
+
 /**
  * Whether a change on disk can alter the map. When a folder is moved or deleted, the only event may be
- * the one for the folder itself, so names without an extension count too.
+ * the one for the folder itself, so whatever could be a folder counts too.
  */
 export function affectsMap(file: string, kind: ChangeKind): boolean {
-  if (file === '.codemap/links.json') return true
-  if (isAnalysedPath(file)) return true
-  return kind !== 'change' && !/\.[^/]*$/.test(file) && isAnalysedPath(`${file}/x.java`)
+  if (file === '.codemap/links.json' || isAnalysedPath(file)) return true
+  if (kind === 'change') return false
+  return file === '.codemap' || (!FILE.test(file) && isAnalysedPath(`${file}/x.java`))
 }
 
 /** Runs one job at a time. A request that arrives meanwhile is served by one more run after it. */

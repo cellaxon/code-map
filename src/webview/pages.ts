@@ -22,6 +22,8 @@ export class Pages {
   constructor(
     private readonly host: Host,
     private readonly t: Translate,
+    /** What a page covers. It cannot be used meanwhile. */
+    private readonly behind: HTMLElement,
   ) {
     document.body.append(this.box)
     this.box.addEventListener('keydown', (e) => {
@@ -39,11 +41,14 @@ export class Pages {
     const back = iconButton('back', this.t('ui.toList'), () => this.close())
     this.box.replaceChildren(h('div', { className: 'page-head' }, back, h('h1', {}, this.t(title))), ...content)
     this.box.hidden = false
+    this.behind.inert = true
     back.focus()
   }
 
-  private close(): void {
+  close(): void {
+    if (this.box.hidden) return
     this.box.hidden = true
+    this.behind.inert = false
     if (this.before instanceof HTMLElement) this.before.focus()
   }
 

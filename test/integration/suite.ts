@@ -4,7 +4,8 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileS
 import { join } from 'node:path'
 import * as vscode from 'vscode'
 import type { TestApi } from '../../src/extension/extension'
-import type { PageLink } from '../../src/extension/page-link'
+import { PageLink } from '../../src/extension/page-link'
+import type { Project } from '../../src/extension/project'
 import type { RequestMessage, SettingsInfo } from '../../src/shared/protocol'
 
 const report = (line: string): void => appendFileSync(process.env.CODEMAP_TEST_REPORT ?? 'report.txt', `${line}\n`)
@@ -120,6 +121,29 @@ const trusted: Record<string, () => Promise<void>> = {
     const before = vscode.window.visibleTextEditors.length
     await link.receive({ id: -2, method: 'open', params: { file: '../../outside.txt', line: 1 } })
     assert.equal(vscode.window.visibleTextEditors.length, before)
+  },
+  'recovers when the first analysis failed, and is silent once it is replaced': async () => {
+    const api = await start()
+    const { project } = only(api.panels.values())
+    const sent: object[] = []
+    let fails = true
+    const changed = new vscode.EventEmitter<void>()
+    const page = { html: '', cspSource: '', options: {}, asWebviewUri: (u: vscode.Uri) => u, onDidReceiveMessage: () => ({ dispose: () => undefined }), postMessage: async (m: object) => sent.push(m) }
+    const stub = { folder: project.folder, onDidChange: changed.event, onDidProgress: project.onDidProgress, request: async () => (fails ? Promise.reject(new Error('no')) : {}) }
+    const known = only(api.panels.values()).link as unknown as { context: never }
+    const link = new PageLink(page as unknown as vscode.Webview, 'main', stub as unknown as Project, known.context)
+    await link.receive({ id: 1, method: 'project', params: {} })
+    link.send({ event: 'show', target: { endpoint: 'x' } })
+    assert.deepEqual(sent, [{ id: 1, error: 'no' }])
+    fails = false
+    changed.fire()
+    assert.deepEqual(sent.at(-1), { event: 'changed' })
+    await link.receive({ id: 2, method: 'project', params: {} })
+    assert.deepEqual(sent.slice(2), [{ id: 2, result: {} }, { event: 'show', target: { endpoint: 'x' } }])
+    const late = link.receive({ id: 3, method: 'project', params: {} })
+    link.dispose()
+    await late
+    assert.equal(sent.length, 4)
   },
   'shows the path of the method at the cursor': async () => {
     const api = await start()

@@ -14,7 +14,12 @@ export interface PageOptions {
   nonce: string
   locale: Locale
   layout?: Layout
+  /** URI of the project's folder, which a restored page hands back. */
+  folder?: string
 }
+
+const attribute = (name: string, value: string | undefined): string =>
+  value === undefined ? '' : ` data-${name}="${value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}"`
 
 /** The page of the map view. Everything visible is filled in by the script, as text. */
 export function pageHtml(o: PageOptions): string {
@@ -28,7 +33,7 @@ export function pageHtml(o: PageOptions): string {
 <title>CELLAXON Code Map</title>
 <link rel="stylesheet" id="${CYTOSCAPE_STYLE_ID}" href="${o.styleUri}">
 </head>
-<body${o.layout ? ` data-layout='${JSON.stringify(o.layout)}'` : ''}>
+<body${attribute('layout', o.layout && JSON.stringify(o.layout))}${attribute('folder', o.folder)}>
 <div id="app"></div>
 <script nonce="${o.nonce}" src="${o.scriptUri}"></script>
 </body>

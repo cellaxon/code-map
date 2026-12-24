@@ -10,8 +10,8 @@ import { Message, showProgress } from './message'
 const host = connect()
 const t = translator(toLocale(document.documentElement.lang))
 const message = new Message(t)
-const pages = new Pages(host, t)
 const app = document.getElementById('app') as HTMLDivElement
+const pages = new Pages(host, t, app)
 document.body.classList.add('sidebar')
 
 const problem = h('div', { id: 'problem', className: 'warning', hidden: true })
@@ -68,7 +68,10 @@ host.onEvent((e) => {
   else if (e.event === 'current') list.mark(e.endpoint)
   else if (e.event === 'method') showMethod(e.method)
   else if (e.event === 'page') run(pages.open(e.page))
-  else if (e.event === 'search') list.focusSearch()
+  else if (e.event === 'search') {
+    pages.close()
+    list.focusSearch()
+  }
 })
 const stopProgress = showProgress(host, t, message)
 reload()

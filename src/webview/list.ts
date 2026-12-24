@@ -117,7 +117,7 @@ export class ListView {
       this.list.querySelector<HTMLElement>('button')?.focus()
     })
     document.addEventListener('keydown', (e) => {
-      if (e.key !== '/' || document.activeElement === this.filter) return
+      if (e.key !== '/' || (e.target instanceof Element && e.target.closest('input, textarea'))) return
       e.preventDefault()
       this.focusSearch()
     })
