@@ -281,8 +281,9 @@ export class Graph {
     for (const v of reached) {
       // One item per call site, listing what it could mean.
       const sites = new Map<string, { note: FlowEdge['note']; line: number; targets: Set<string> }>()
-      const callOf = (a: Arc): string => `${a.edge.line}:${this.vertices.all[a.to]?.node.label.split('.').pop()}`
-      const settled = new Set(v.out.filter((a) => a.edge.source && !a.edge.stale).map(callOf))
+      const callOf = (a: Arc): string => `${a.edge.line}:${a.edge.note === 'eventSubtype' ? '' : this.vertices.all[a.to]?.node.label.split('.').pop()}`
+      // One listener that someone added stands for all that hear the same event.
+      const settled = new Set(v.out.filter((a) => a.edge.source && !a.edge.stale).flatMap((a) => [callOf(a), `${a.edge.line}:`]))
       for (const arc of v.out) {
         const { to, edge } = arc
         const target = this.vertices.all[to]?.node

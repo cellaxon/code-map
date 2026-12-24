@@ -261,7 +261,7 @@ export class GraphView {
       ...edges.map(
         (e, i): ElementDefinition => ({
           group: 'edges',
-          data: { id: `e${i}`, source: e.from, target: e.to, uncertain: !!e.uncertain, io: !!e.io, added: !!e.source, confirmed: !!e.confirmed, stale: !!e.stale, edge: e },
+          data: { id: `e${i}`, source: e.from, target: e.to, uncertain: !!e.uncertain, label: e.note === 'event' || e.note === 'eventSubtype' ? t('ui.event') : '', io: !!e.io, added: !!e.source, confirmed: !!e.confirmed, stale: !!e.stale, edge: e },
         }),
       ),
     ]
@@ -316,6 +316,10 @@ export class GraphView {
           'taxi-direction': this.direction === 'LR' ? 'horizontal' : 'vertical',
           'taxi-turn': '50%',
         },
+      },
+      {
+        selector: 'edge[label != ""]',
+        style: { label: 'data(label)', 'font-size': FONT_SIZE - 2, 'font-family': css('--font'), color: css('--muted'), 'text-background-color': css('--bg'), 'text-background-opacity': 1, 'text-background-padding': '2px' },
       },
       { selector: 'edge[?uncertain]', style: { 'line-style': 'dashed', ...line('--doubt') } },
       { selector: 'edge[?io]', style: { 'line-style': 'dotted' } },

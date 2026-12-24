@@ -205,7 +205,7 @@ export class Vertices {
 
   /** Someone has recorded what this call means. */
   private isSettled(m: MethodInfo, call: ResolvedCall): boolean {
-    return (this.links.get(m.id) ?? []).some((l) => !l.edge.stale && l.edge.line === call.line && this.program.methodById.get(l.to)?.name === call.name)
+    return (this.links.get(m.id) ?? []).some((l) => !l.edge.stale && l.edge.line === call.line && (call.event || this.program.methodById.get(l.to)?.name === call.name))
   }
 
   private expand(m: MethodInfo): void {
@@ -217,7 +217,8 @@ export class Vertices {
       for (const t of call.targets) {
         if (t === m) continue
         const to = this.method(t)
-        this.connect(from, to, { line: call.line, ...doubt })
+        const remark = call.event ? (call.event.possible.has(t) ? { uncertain: true, note: 'eventSubtype' as const } : { note: 'event' as const }) : doubt
+        this.connect(from, to, { line: call.line, ...remark })
         if (call.noImpl) this.flag(to, 'noImpl')
       }
       if (call.terminal) this.attach(from, m, call.terminal, call.name, { line: call.line, ...doubt }, call.terminal.kind === 'jdbc' ? jdbc++ : 0)
@@ -225,17 +226,18 @@ export class Vertices {
       if (!suspects.length) return
       const id = `unknown:${m.id}:${unknown++}`
       if (this.isSettled(m, call)) return
+      const note = call.event ? 'unknownEvent' : 'unknownReceiver'
       const to = this.use({
         id,
         kind: 'unknown',
         label: `?.${call.name}`,
         sub: suspects.slice(0, 3).join(', ') + (suspects.length > 3 ? ', …' : ''),
-        note: 'unknownReceiver',
+        note,
         file: m.owner.file,
         line: call.line,
         uncertain: true,
       })
-      this.connect(from, to, { uncertain: true, note: 'unknownReceiver', line: call.line })
+      this.connect(from, to, { uncertain: true, note, line: call.line })
     })
     for (const l of this.links.get(m.id) ?? []) {
       const t = this.linkTarget(l)
@@ -249,10 +251,11 @@ export class Vertices {
   }
 
   /**
-   * Project methods a call on an unknown receiver could mean, limited to those that lead to data. Calls
+   * Project methods that a call on an unknown receiver, or an unknown event, could mean, limited to those that lead to data. Calls
    * that cannot matter to the map (library chains, getters) therefore stay out of the list of gaps.
    */
   private suspects(c: ResolvedCall, m: MethodInfo, index: number): string[] {
+    if (c.event) return (c.event.unknown ?? []).filter((x) => this.reachesData.has(x)).map((x) => `${x.owner.name}.${x.name}`)
     if (!c.unknownReceiver) return []
     const argc = m.calls[index]?.argc ?? -1
     const hits = (this.program.methodsByName.get(c.name) ?? []).filter((x) => {

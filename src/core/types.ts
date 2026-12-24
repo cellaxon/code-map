@@ -15,6 +15,10 @@ export type Note =
   | 'depthLimit'
   | 'missingSource'
   | 'unknownReceiver'
+  /** Certain: a listener hears an event that is published here. */
+  | 'event'
+  | 'eventSubtype'
+  | 'unknownEvent'
   | 'sqlNotFound'
   | 'entityNotFound'
   | 'jdbc'
