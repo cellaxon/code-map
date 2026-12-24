@@ -139,8 +139,9 @@ export class Vertices {
   private connect(from: Vertex, to: Vertex, edge: EdgeData): void {
     const known = from.out.find((a) => a.to === to.index)
     if (!known) from.out.push({ to: to.index, edge })
-    // Several calls between the same two methods: a certain one settles it.
-    else if (known.edge.uncertain && !edge.uncertain && !edge.source) known.edge = edge
+    // Several calls between the same two methods: a certain one settles it. So does a record, which then stands
+    // for the call it settles; one that needs another look settles nothing.
+    else if (known.edge.uncertain && !edge.uncertain) known.edge = { ...(edge.stale ? known.edge : {}), ...edge, ...(edge.source ? { line: known.edge.line } : {}) }
   }
 
   method(m: MethodInfo): Vertex {
@@ -149,6 +150,11 @@ export class Vertices {
       this.byId.get(id) ??
       this.use({ id, kind: this.program.role(m.owner), label: `${m.owner.name}.${m.name === '<init>' ? 'new' : m.name}`, sub: m.owner.unit.pkg, file: m.owner.file, line: m.line }, m)
     )
+  }
+
+  /** Someone has recorded what this call means. */
+  private isSettled(m: MethodInfo, call: ResolvedCall): boolean {
+    return (this.links.get(m.id) ?? []).some((l) => !l.edge.stale && l.edge.line === call.line && this.program.methodById.get(l.to)?.name === call.name)
   }
 
   private expand(m: MethodInfo): void {
@@ -166,8 +172,10 @@ export class Vertices {
       if (call.terminal) this.attach(from, m, call.terminal, call.name, { line: call.line, ...doubt }, call.terminal.kind === 'jdbc' ? jdbc++ : 0)
       const suspects = this.suspects(call, m, i)
       if (!suspects.length) return
+      const id = `unknown:${m.id}:${unknown++}`
+      if (this.isSettled(m, call)) return
       const to = this.use({
-        id: `unknown:${m.id}:${unknown++}`,
+        id,
         kind: 'unknown',
         label: `?.${call.name}`,
         sub: suspects.slice(0, 3).join(', ') + (suspects.length > 3 ? ', …' : ''),

@@ -6,6 +6,11 @@ it.each<[string, ChangeKind, boolean]>([
   ['src/main/resources/mapper/A.xml', 'create', true],
   ['src/test/java/a/ATest.java', 'change', false],
   ['target/classes/mapper/A.xml', 'change', false],
+  // Names of build folders are ordinary packages below a source root.
+  ['src/main/java/a/adapter/out/A.java', 'change', true],
+  ['src/main/resources/build/A.xml', 'change', true],
+  ['src/main/resources/node_modules/A.xml', 'change', false],
+  ['src/shop/target/classes/A.xml', 'change', false],
   ['README.md', 'change', false],
   ['.codemap/links.json', 'change', true],
   ['.codemap/links.json.lock', 'create', false],

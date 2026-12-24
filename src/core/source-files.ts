@@ -2,7 +2,9 @@ import { readFileSync, type Dirent } from 'node:fs'
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
-const SKIP_DIRS = new Set(['node_modules', 'target', 'build', 'out', 'dist', 'bin'])
+/** Folders for what a build writes. Below a source root the same names are ordinary packages: `adapter/out`. */
+const BUILD_DIRS = new Set(['target', 'build', 'out', 'dist', 'bin'])
+const SOURCE_ROOT = /(?:^|\/)src\/[^/]+\/(?:java|resources)\//
 /** Test source sets: test, integrationTest, testFixtures... */
 const TEST_SOURCES = /(?:^|\/)src\/[^/]*test[^/]*\//i
 
@@ -13,8 +15,17 @@ export interface SourceFile {
   size: number
 }
 
-export const isAnalysedPath = (file: string): boolean =>
-  /\.(java|xml)$/.test(file) && !TEST_SOURCES.test(file) && !file.split('/').slice(0, -1).some((d) => d.startsWith('.') || SKIP_DIRS.has(d))
+/** Whether a folder is left out, given that the folders around it are not. */
+function isSkipped(folder: string): boolean {
+  const name = folder.slice(folder.lastIndexOf('/') + 1)
+  return name.startsWith('.') || name === 'node_modules' || (BUILD_DIRS.has(name) && !SOURCE_ROOT.test(folder)) || TEST_SOURCES.test(`${folder}/`)
+}
+
+export function isAnalysedPath(file: string): boolean {
+  if (!/\.(java|xml)$/.test(file)) return false
+  for (let at = file.indexOf('/'); at >= 0; at = file.indexOf('/', at + 1)) if (isSkipped(file.slice(0, at))) return false
+  return true
+}
 
 /** Lists Java and XML files. Symbolic links are not followed; folders that cannot be read are skipped. */
 export async function listSources(root: string, onFolder?: (folder: string, folders: number, files: number) => void): Promise<SourceFile[]> {
@@ -34,7 +45,7 @@ export async function listSources(root: string, onFolder?: (folder: string, fold
     await Promise.all(
       entries.map((e) => {
         const path = dir ? `${dir}/${e.name}` : e.name
-        if (e.isDirectory()) return e.name.startsWith('.') || SKIP_DIRS.has(e.name) || TEST_SOURCES.test(`${path}/`) ? undefined : walk(path)
+        if (e.isDirectory()) return isSkipped(path) ? undefined : walk(path)
         return e.isFile() && isAnalysedPath(path) ? add(path) : undefined
       }),
     )

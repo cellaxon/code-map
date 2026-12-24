@@ -5,7 +5,7 @@ import type { MethodInfo, Program } from './program'
 import type { CodeRecord } from './records'
 import type { Resolver } from './resolver'
 import type { EndpointInfo, EntryCandidate, FileProblem, Flow, FlowEdge, FlowNode, Gaps, RecordStatus, TypeRef, UncertainItem, UnusedStatement } from './types'
-import { Vertices, type AppliedLink, type EdgeData, type Vertex } from './vertices'
+import { Vertices, type AppliedLink, type Arc, type EdgeData, type Vertex } from './vertices'
 
 /** Paths are short; this only guards against a chain that would make a drawing useless. */
 export const DEFAULT_MAX_DEPTH = 40
@@ -262,10 +262,13 @@ export class Graph {
     for (const v of reached) {
       // One item per call site, listing what it could mean.
       const sites = new Map<string, { note: FlowEdge['note']; line: number; targets: Set<string> }>()
-      for (const { to, edge } of v.out) {
+      const callOf = (a: Arc): string => `${a.edge.line}:${this.vertices.all[a.to]?.node.label.split('.').pop()}`
+      const settled = new Set(v.out.filter((a) => a.edge.source && !a.edge.stale).map(callOf))
+      for (const arc of v.out) {
+        const { to, edge } = arc
         const target = this.vertices.all[to]?.node
-        if (!edge.uncertain || !edge.note || !target || target.uncertain || !has(this.reached, to)) continue
-        const key = `${edge.line}:${edge.note}:${target.label.split('.').pop()}`
+        if (!edge.uncertain || !edge.note || !target || target.uncertain || !has(this.reached, to) || settled.has(callOf(arc))) continue
+        const key = `${edge.note}:${callOf(arc)}`
         const site = sites.get(key)
         if (site) site.targets.add(target.label)
         else sites.set(key, { note: edge.note, line: edge.line ?? v.node.line, targets: new Set([target.label]) })

@@ -70,6 +70,39 @@ describe('adding records', () => {
     expect(loadRecords(root).entries[0]).toMatchObject({ method: 'a.Listener#onOrder(String)', appliesTo: ['ep:a.C#go()'] })
   })
 
+  it('settles an uncertain call, until its evidence changes', async () => {
+    const mapper = (name: string): string => `package a;\n@org.apache.ibatis.annotations.Mapper\npublic interface ${name} {\n    @Update("x")\n    void go();\n}\n`
+    const impl = (name: string): string => `package a;\npublic class ${name} implements Job {\n    private ${name}Mapper m;\n    public void go() { m.go(); }\n}\n`
+    const caller = 'package a;\n@RestController\npublic class C {\n    private Job job;\n    @GetMapping("/go")\n    public void b() {\n        job.go();\n        Registry.pick().go();\n    }\n}\n'
+    const { root, write } = tempProject({
+      'src/main/java/a/Job.java': 'package a;\npublic interface Job { void go(); }\n',
+      'src/main/java/a/One.java': impl('One'),
+      'src/main/java/a/Two.java': impl('Two'),
+      'src/main/java/a/OneMapper.java': mapper('OneMapper'),
+      'src/main/java/a/TwoMapper.java': mapper('TwoMapper'),
+      'src/main/java/a/C.java': caller,
+    })
+    const uncertain = (a: Analysis): string[] => a.summary.gaps.uncertain.map((u) => `${u.line} ${u.label}`)
+    const edges = (a: Analysis) => a.flow('ep:a.C#b()').edges.filter((e) => e.from === 'm:a.C#b()')
+    const before = await analyzeAt(root)
+    expect(uncertain(before)).toEqual(['8 ?.go', '7 C.b → One.go, Two.go'])
+
+    const link = { fromClass: 'C', fromMethod: 'b', toMethod: 'go', note: '' }
+    const one = addLink(before, { ...link, toClass: 'One', line: 7 })
+    const after = await analyzeAt(root)
+    expect(uncertain(after)).toEqual(['8 ?.go'])
+    expect(edges(after)).toContainEqual({ from: 'm:a.C#b()', to: 'm:a.One#go()', line: 7, source: 'agent', annId: one.id })
+    // The other implementation stays on the map as what it is: possible.
+    expect(edges(after)).toContainEqual({ from: 'm:a.C#b()', to: 'm:a.Two#go()', line: 7, uncertain: true, note: 'multipleImpl' })
+    addLink(after, { ...link, toClass: 'TwoMapper', line: 8 })
+    expect(uncertain(await analyzeAt(root))).toEqual([])
+
+    write('src/main/java/a/C.java', caller.replace('job.go();', 'job .go();'))
+    const changed = await analyzeAt(root)
+    expect(uncertain(changed)).toEqual(['7 C.b → One.go, Two.go'])
+    expect(edges(changed)).toContainEqual({ from: 'm:a.C#b()', to: 'm:a.One#go()', line: 7, uncertain: true, note: 'multipleImpl', source: 'agent', annId: one.id, stale: true })
+  })
+
   it('refuses what the code does not support', async () => {
     const { root } = tempProject(FILES)
     const a = await analyzeAt(root)
