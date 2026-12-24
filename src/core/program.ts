@@ -66,8 +66,8 @@ const LOGGER_ANNOTATIONS = new Set(['Slf4j', 'XSlf4j', 'Log', 'Log4j', 'Log4j2',
 /** String literals and names joined with "+". */
 const CONSTANT_EXPRESSION = /^\s*(?:"(?:[^"\\]|\\.)*"|[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*)(?:\s*\+\s*(?:"(?:[^"\\]|\\.)*"|[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*))*\s*$/
 const CONSTANT_PART = /"(?:[^"\\]|\\.)*"|[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*/g
-const LITERAL = /"(?:[^"\\]|\\.)*"/g
-const NAME = /[A-Za-z_$]/
+/** One literal: by far the most common value, and nothing to look up. */
+const PLAIN = /^(?:"[^"\\]*"|true|false)$/
 
 export const libraryType = (base: string, args: RType[] = [], dims = 0): RType => ({ base, cls: null, args, dims })
 
@@ -95,6 +95,7 @@ export class Program {
   private readonly superCache = new Map<ClassInfo, RType[]>()
   private readonly roleCache = new Map<ClassInfo, Role>()
   private readonly annotationTypes = new Map<string, ClassInfo[]>()
+  private readonly constantArgs = new Map<AnnotationData, AnnotationData>()
   private readonly projectPrefixes: string[]
 
   constructor(files: JavaFileData[], mappers: MapperFileData[]) {
@@ -269,7 +270,7 @@ export class Program {
 
   /** The source text of an annotation value, with constants replaced by their text: `Api.BASE + "/x"` as `"/api/x"`. */
   withConstants(raw: string, from: ClassInfo): string {
-    if (!CONSTANT_EXPRESSION.test(raw) || !NAME.test(raw.replace(LITERAL, ''))) return raw
+    if (PLAIN.test(raw) || !CONSTANT_EXPRESSION.test(raw)) return raw
     const text = this.constantText(raw, from, 0)
     return text === null ? raw : `"${text}"`
   }
@@ -335,7 +336,14 @@ export class Program {
     return out
   }
 
+  /** An annotation is asked for many times, and always means the same: its names are looked up from where it is written. */
   private withConstantArgs(a: AnnotationData, from: ClassInfo): AnnotationData {
+    let known = this.constantArgs.get(a)
+    if (!known) this.constantArgs.set(a, (known = this.replaceConstants(a, from)))
+    return known
+  }
+
+  private replaceConstants(a: AnnotationData, from: ClassInfo): AnnotationData {
     let args = a.args
     for (const [key, values] of Object.entries(a.args)) {
       const known = values.map((v) => this.withConstants(v, from))
