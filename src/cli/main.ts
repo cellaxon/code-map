@@ -11,6 +11,7 @@ import { openGaps } from '../core/types'
 import { Session } from '../core/session'
 import { serveMcp } from '../mcp/server'
 import { toLocale } from '../shared/messages'
+import { CMD, NOT_FROM_HERE } from '../shared/windows'
 import { startServer } from './serve'
 
 const USAGE = `codemap serve <folder> [--port 4870] [--editor code|idea]
@@ -24,7 +25,7 @@ function openEditor(editor: string, file: string, line: number): void {
   // special to it are refused rather than escaped.
   const windows = process.platform === 'win32'
   if (windows && /[&|<>^%"!]/.test(file)) throw new Error(`cannot open: ${file}`)
-  const child = windows ? spawn('cmd.exe', ['/d', '/c', editor, ...args], { stdio: 'ignore', windowsHide: true }) : spawn(editor, args, { stdio: 'ignore', detached: true })
+  const child = windows ? spawn(CMD, ['/d', '/c', editor, ...args], { stdio: 'ignore', windowsHide: true, env: { ...process.env, ...NOT_FROM_HERE } }) : spawn(editor, args, { stdio: 'ignore', detached: true })
   child.on('error', (e) => console.error(e.message))
   child.unref()
 }

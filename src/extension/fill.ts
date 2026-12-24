@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import * as vscode from 'vscode'
 import type { Locale, Translate } from '../shared/messages'
+import { CMD, NOT_FROM_HERE } from '../shared/windows'
 import { mcpServer } from './mcp-provider'
 
 const SERVER = 'code-map'
@@ -34,7 +35,8 @@ export function claudeTerminal(program: string, root: string, { dist, storage, l
   return {
     name: 'Code Map: Claude Code',
     cwd: root,
-    shellPath: script ? 'cmd.exe' : program,
+    shellPath: script ? CMD : program,
+    ...(script ? { env: NOT_FROM_HERE } : {}),
     // By its name, not its path: cmd.exe would strip the quotes around a path at the start.
     shellArgs: script ? ['/d', '/c', 'claude', ...args] : args,
   }
