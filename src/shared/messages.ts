@@ -68,7 +68,6 @@ const en = {
   'fill.untrusted': 'Agents can be started only in a trusted workspace.',
   'fill.prompt':
     'Fill in the gaps of the code map with the code-map MCP tools. Call list_gaps, then take entry point candidates first, records to review second and uncertain connections last. Read the code for each one. Add only what the code proves, with add_entry_point or add_link, and say in the note why it is so. Skip what you cannot prove. Do not change source files. Stop after about 30 gaps, then summarise what you added, what you skipped and why, and what is left.',
-  'gaps.count': '{count} gaps',
   'gaps.detail': 'entry point candidates {candidates}, uncertain {uncertain}, records to review {records}, files {files}',
   'gaps.candidates': 'Entry point candidates',
   'gaps.candidatesHint': 'These methods lead to data access, but nothing known calls them.',
@@ -85,9 +84,9 @@ const en = {
   // map view
   'ui.title': 'Code Map',
   'ui.loading': 'Analysing…',
-  'progress.scan': 'Looking for source files: {files} found in {folders} folders',
+  'progress.scan': 'Looking for source files: {files} found in {folders} {folders|folder|folders}',
   'progress.read': 'Reading files: {done} of {total} ({percent}%)',
-  'progress.build': 'Connecting the code of {files} files',
+  'progress.build': 'Connecting the code of {files} {files|file|files}',
   'progress.elapsed': '{seconds} s',
   'progress.still': '{seconds} s, no progress for {quiet} s',
   'ui.stats': '{classes} classes · {mappers} mapper XML',
@@ -173,8 +172,8 @@ const en = {
   'ui.graph': 'Path. Arrow keys move between nodes, Enter opens the file.',
   'ui.error': 'Something went wrong: {message}',
   // extension
-  'ext.status': 'Code Map: {endpoints} endpoints',
-  'ext.statusGaps': 'Code Map: {endpoints} endpoints, {gaps} gaps',
+  'ext.status': 'Code Map: {endpoints} {endpoints|endpoint|endpoints}',
+  'ext.statusGaps': 'Code Map: {endpoints} {endpoints|endpoint|endpoints}, {gaps} {gaps|gap|gaps}',
   'ext.noFolder': 'Open a folder with a Java Spring project first.',
   'ext.pickFolder': 'Which project?',
   'ext.noMethod': 'There is no analysed method at the cursor.',
@@ -270,7 +269,6 @@ const ko: Record<MessageKey, string> = {
   'fill.prompt':
     'code-map MCP 도구로 코드 지도의 빈 곳을 채워 줘. list_gaps를 부르고 진입점 후보, 다시 볼 기록, 불확실한 연결 순서로 처리해. 하나마다 코드를 읽고, 코드로 증명되는 것만 add_entry_point나 add_link로 추가하고 note에 이유를 적어. 증명할 수 없으면 건너뛰어. 소스 파일은 고치지 마. 30곳쯤 처리하면 멈추고, 추가한 것, 건너뛴 것과 이유, 남은 것을 요약해 줘.',
   'gaps.none': '알려진 빈 곳 없음',
-  'gaps.count': '빈 곳 {count}개',
   'gaps.detail': '진입점 후보 {candidates}, 불확실 {uncertain}, 다시 볼 기록 {records}, 파일 {files}',
   'gaps.candidates': '진입점 후보',
   'gaps.candidatesHint': '데이터에 닿지만 호출하는 곳을 찾지 못한 메서드입니다.',
@@ -409,9 +407,15 @@ export type Translate = (key: MessageKey, params?: Record<string, string | numbe
 
 export const toLocale = (language: string | undefined): Locale => (language?.toLowerCase().startsWith('ko') ? 'ko' : 'en')
 
+/** Fills in "{name}"; "{name|one|several}" gives the word that goes with the number. */
+export const fill = (text: string, params: Record<string, string | number>): string =>
+  text.replace(/\{(\w+)(?:\|([^|}]*)\|([^}]*))?\}/g, (all, name: string, one?: string, several?: string) =>
+    !(name in params) ? all : one === undefined ? String(params[name]) : params[name] === 1 ? one : (several ?? ''),
+  )
+
 export function translator(locale: Locale): Translate {
   const texts = locale === 'ko' ? ko : en
-  return (key, params = {}) => texts[key].replace(/\{(\w+)\}/g, (all, name: string) => (name in params ? String(params[name]) : all))
+  return (key, params = {}) => fill(texts[key], params)
 }
 
 export function progressText(t: Translate, p: Progress): string {

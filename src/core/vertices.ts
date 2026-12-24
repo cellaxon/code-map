@@ -275,7 +275,7 @@ export class Vertices {
     if (kind === 'dto') return { ...node, sub: cls.unit.pkg }
     const table = cls.annotations.find((a) => a.name === 'Table')
     const name = (table?.args.name ?? table?.args.value)?.[0]
-    return { ...node, note: 'entity', ...(name ? { sub: stringValue(name).text } : {}) }
+    return { ...node, note: 'entity', ...(name ? { sub: stringValue(this.program.withConstants(name, cls)).text } : {}) }
   }
 
   /** Entities and DTOs named in a type, looking through collections and wrappers. */

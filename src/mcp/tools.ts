@@ -3,8 +3,8 @@ import { addEntryPoint, addLink } from '../core/record-edits'
 import { ENTRY_TYPES, removeRecord } from '../core/records'
 import type { EndpointInfo, FlowEdge, FlowNode, RecordInfo, TypeRef } from '../core/types'
 import { openGaps } from '../core/types'
-import { translator, type Locale } from '../shared/messages'
-import { fill, mcpText } from './text'
+import { fill, translator, type Locale } from '../shared/messages'
+import { mcpText } from './text'
 
 export interface Tool {
   name: string

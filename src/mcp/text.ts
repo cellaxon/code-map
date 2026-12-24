@@ -33,7 +33,7 @@ const en = {
   more: '... and {count} more. Use a more specific name.',
   moreGaps: '... and {count} more; pass a larger limit to see them',
   coverageNone: 'State of the map: no known gaps (static analysis plus recorded additions).',
-  coverage: 'State of the map: {count} gaps (entry point candidates {candidates}, uncertain {uncertain}, broken records {broken}, records to check again {stale}, files not read in full {files}). See list_gaps.',
+  coverage: 'State of the map: {count} {count|gap|gaps} (entry point candidates {candidates}, uncertain {uncertain}, broken records {broken}, records to check again {stale}, files not read in full {files}). See list_gaps.',
   hCandidates: '## Entry point candidates: {count} (methods that lead to data but whose caller was not found)',
   clues: 'clues',
   none: 'none',
@@ -100,4 +100,3 @@ const ko: McpText = {
 }
 
 export const mcpText = (locale: Locale): McpText => (locale === 'ko' ? ko : en)
-export const fill = (text: string, params: Record<string, string | number>): string => text.replace(/\{(\w+)\}/g, (all, name: string) => (name in params ? String(params[name]) : all))

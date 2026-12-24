@@ -86,6 +86,8 @@ export interface ClassData {
   superclass?: string
   interfaces: string[]
   fields: Record<string, string>
+  /** Source text of the values of String constants. */
+  constants: Record<string, string>
   methods: MethodData[]
 }
 

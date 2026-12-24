@@ -25,7 +25,7 @@ it('finds scheduled methods and shows when they run', async () => {
   const nightly = 'package a; @Scheduled(cron = "@daily") public @interface Nightly {}'
   expect(await listed({ 'src/a/Jobs.java': java, 'src/a/Nightly.java': nightly })).toEqual([
     'SCHEDULER Jobs.composed (cron @daily) -> Jobs.composed',
-    'SCHEDULER Jobs.constant (cron NIGHT) -> Jobs.constant',
+    'SCHEDULER Jobs.constant (cron 0 0 1 * * *) -> Jobs.constant',
     'SCHEDULER Jobs.container (cron 0 0 4 * * *; fixedRate 10 ms) -> Jobs.container',
     'SCHEDULER Jobs.cron (cron 0 0 3 * * *) -> Jobs.cron',
     'SCHEDULER Jobs.delay (fixedDelay 5 MINUTES) -> Jobs.delay',

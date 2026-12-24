@@ -42,6 +42,8 @@ const SCOPES = new Set([
   'class_body',
   'method_declaration',
 ])
+/** What the value of a constant can be written as, as far as it is followed. */
+const CONSTANT_VALUE = new Set(['string_literal', 'binary_expression', 'identifier', 'field_access'])
 const UNKNOWN: Expr = { k: 'unknown' }
 
 const kids = (n: Node): Node[] => n.namedChildren.filter((c): c is Node => c !== null)
@@ -156,6 +158,7 @@ function declareClass(n: Node, outer: string | undefined, data: JavaFileData): v
     annotations: annotationsOf(n),
     interfaces: [],
     fields: {},
+    constants: nameTable(),
     methods: [],
   }
   data.classes.push(cls)
@@ -175,7 +178,11 @@ function declareClass(n: Node, outer: string | undefined, data: JavaFileData): v
     } else if (m.type === 'field_declaration' || m.type === 'constant_declaration') {
       for (const d of kids(m)) {
         const field = d.type === 'variable_declarator' ? d.childForFieldName('name')?.text : undefined
-        if (field) cls.fields[field] = declaredType(m.childForFieldName('type'), d)
+        if (!field) continue
+        const type = declaredType(m.childForFieldName('type'), d)
+        cls.fields[field] = type
+        const value = d.childForFieldName('value')
+        if (value && type === 'String' && (m.type === 'constant_declaration' || hasModifier(m, 'final')) && CONSTANT_VALUE.has(value.type)) cls.constants[field] = value.text
       }
     } else if (['method_declaration', 'constructor_declaration', 'annotation_type_element_declaration'].includes(m.type)) {
       cls.methods.push(extractMethod(m))

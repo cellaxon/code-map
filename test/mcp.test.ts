@@ -72,7 +72,7 @@ it('answers questions about the map', async () => {
   expect(await c.call('list_endpoints', { filter: 'post' })).toBe(
     `POST /orders  -> OrderController.create  src/main/java/shop/OrderController.java:20  [writes]
 
-State of the map: 1 gaps (entry point candidates 1, uncertain 0, broken records 0, records to check again 0, files not read in full 0). See list_gaps.`,
+State of the map: 1 gap (entry point candidates 1, uncertain 0, broken records 0, records to check again 0, files not read in full 0). See list_gaps.`,
   )
   expect((await c.call('trace_endpoint', { endpoint: 'GET /orders/{id}' })).split('\n').slice(0, 6)).toEqual([
     '[endpoint] GET /orders/{id}  src/main/java/shop/OrderController.java:15',

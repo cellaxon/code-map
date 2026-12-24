@@ -63,6 +63,12 @@ const REPOSITORY_BASES = new Set([
 
 const LOGGER_ANNOTATIONS = new Set(['Slf4j', 'XSlf4j', 'Log', 'Log4j', 'Log4j2', 'CommonsLog', 'JBossLog', 'Flogger', 'CustomLog'])
 
+/** String literals and names joined with "+". */
+const CONSTANT_EXPRESSION = /^\s*(?:"(?:[^"\\]|\\.)*"|[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*)(?:\s*\+\s*(?:"(?:[^"\\]|\\.)*"|[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*))*\s*$/
+const CONSTANT_PART = /"(?:[^"\\]|\\.)*"|[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*/g
+const LITERAL = /"(?:[^"\\]|\\.)*"/g
+const NAME = /[A-Za-z_$]/
+
 export const libraryType = (base: string, args: RType[] = [], dims = 0): RType => ({ base, cls: null, args, dims })
 
 const push = <K, V>(map: Map<K, V[]>, key: K, value: V): void => {
@@ -261,6 +267,53 @@ export class Program {
     return null
   }
 
+  /** The source text of an annotation value, with constants replaced by their text: `Api.BASE + "/x"` as `"/api/x"`. */
+  withConstants(raw: string, from: ClassInfo): string {
+    if (!CONSTANT_EXPRESSION.test(raw) || !NAME.test(raw.replace(LITERAL, ''))) return raw
+    const text = this.constantText(raw, from, 0)
+    return text === null ? raw : `"${text}"`
+  }
+
+  /** The text, with its escapes as in the source, or null when a part of it is unknown. */
+  private constantText(raw: string, from: ClassInfo, depth: number): string | null {
+    // Constants that refer to each other do not compile, but may be found while someone edits them.
+    if (depth > 10 || raw.includes('"""') || !CONSTANT_EXPRESSION.test(raw)) return null
+    let out = ''
+    for (const [part] of raw.matchAll(CONSTANT_PART)) {
+      if (part.startsWith('"')) out += part.slice(1, -1)
+      else {
+        const found = this.constant(part.replace(/\s+/g, ''), from)
+        const text = found && this.constantText(found.raw, found.owner, depth + 1)
+        if (text === null) return null
+        out += text
+      }
+    }
+    return out
+  }
+
+  private constant(name: string, from: ClassInfo): { raw: string; owner: ClassInfo } | null {
+    const dot = name.lastIndexOf('.')
+    const own = name.slice(dot + 1)
+    const within = (cls: ClassInfo | null | undefined): { raw: string; owner: ClassInfo } | null => {
+      for (const { cls: owner } of cls ? this.lineage(selfType(cls)) : []) {
+        const raw = owner?.constants[own]
+        if (owner && raw !== undefined) return { raw, owner }
+      }
+      return null
+    }
+    if (dot > 0) return within(this.resolveName(name.slice(0, dot), from).cls)
+    for (let c: ClassInfo | undefined = from; c; c = this.outerOf(c)) {
+      const found = within(c)
+      if (found) return found
+    }
+    const { statics, staticStars } = from.unit
+    for (const owner of statics[own] ? [statics[own]] : staticStars) {
+      const found = within(this.pick(owner, from).cls)
+      if (found) return found
+    }
+    return null
+  }
+
   // --- annotations and roles -----------------------------------------------------------------------
 
   /** The annotations themselves plus the ones they are composed of (meta-annotations defined in the project). */
@@ -273,12 +326,22 @@ export class Program {
         const key = definition?.id ?? a.name
         if (definition && seen.has(key)) continue
         seen.add(key)
-        out.push(a)
-        if (definition) add(definition.annotations.map((meta) => applyAliases(meta, a, definition)), definition)
+        const known = this.withConstantArgs(a, context)
+        out.push(known)
+        if (definition) add(definition.annotations.map((meta) => applyAliases(meta, known, definition)), definition)
       }
     }
     add(annotations, from)
     return out
+  }
+
+  private withConstantArgs(a: AnnotationData, from: ClassInfo): AnnotationData {
+    let args = a.args
+    for (const [key, values] of Object.entries(a.args)) {
+      const known = values.map((v) => this.withConstants(v, from))
+      if (known.some((v, i) => v !== values[i])) args = { ...args, [key]: known }
+    }
+    return args === a.args ? a : { ...a, args }
   }
 
   hasAnnotation(cls: ClassInfo, ...names: string[]): boolean {
