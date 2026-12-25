@@ -181,7 +181,14 @@ export function createTools(locale: Locale): Tool[] {
               return `- ${short(c.id)}  ${c.file}:${c.line}\n    ${m.clues}: ${clues}\n    ${m.leadsTo}(${c.reachCount}): ${c.reaches.join(', ')}`
             }),
           ),
-          ...section(m.hUncertain, g.uncertain.map((u) => `- ${u.label}  ${u.file}:${u.line}  (${t(`note.${u.note}`)}${u.detail ? `: ${u.detail}` : ''})`)),
+          ...section(
+            m.hUncertain,
+            g.uncertain.map((u) => {
+              const places = u.also && !u.sameBean ? `: ${u.also.slice(0, 5).map((p) => `${p.file}:${p.line}`).join(', ')}${u.also.length > 5 ? ', …' : ''}` : ''
+              const more = u.also ? `; ${t(u.sameBean ? 'gaps.sameBean' : 'gaps.also', { count: u.also.length })}${places}` : ''
+              return `- ${u.label}  ${u.file}:${u.line}  (${t(`note.${u.note}`)}${u.detail ? `: ${u.detail}` : ''}${more})`
+            }),
+          ),
           ...section(m.hBroken, g.broken.map(record)),
           ...section(m.hStale, g.stale.map(record)),
           ...section(m.hFiles, g.files.map((f) => `- ${f.file}${f.line ? `:${f.line}` : ''}  (${t(`file.${f.reason}`)})`)),

@@ -1,8 +1,8 @@
-import { selfType, SQL_ANNOTATIONS, type ClassInfo, type MethodInfo, type Program, type RType } from './program'
+import { selfType, SQL_ANNOTATIONS, SUPERTYPES_OF_ANYTHING, type ClassInfo, type MethodInfo, type Program, type RType } from './program'
 import type { LinkRecord } from './records'
 import { Cascades, repositoryChange, type Change } from './cascades'
 import { isPlusType, plusOperation, redeclaredOperation } from './mybatis-plus'
-import { accepts, SUPERTYPES_OF_ANYTHING, WRITE_NAME, type ResolvedCall, type Resolver, type Terminal } from './resolver'
+import { accepts, WRITE_NAME, type ResolvedCall, type Resolver, type Terminal } from './resolver'
 import { isDynamic, type SqlTable } from './sql-tables'
 import { tableKeys, Tables } from './tables'
 import type { FlowEdge, FlowNode, Note, TableRef, TypeRef } from './types'
@@ -61,6 +61,8 @@ export class Vertices {
   private readonly reachesData: Set<MethodInfo>
   /** Classes without source that only hold data, such as those generated from a schema, by full name. */
   private readonly dataTypes: Set<string>
+  /** The classes that records leave for the bean in the fields of an interface: none when they do not agree. */
+  private readonly answers = new Map<string, { classes: ClassInfo[]; edge: EdgeData }>()
   private useful: Uint8Array = new Uint8Array(0)
   private readonly typeCache = new Map<Vertex, TypeRef[]>()
   private readonly tables: Tables
@@ -79,6 +81,7 @@ export class Vertices {
     for (const cls of program.classes) for (const m of cls.methods) if (m.hasBody) this.calls.set(m, resolver.calls(m))
     this.reachesData = this.computeReachesData()
     this.dataTypes = this.computeDataTypes()
+    this.collectAnswers()
     for (const m of this.calls.keys()) this.expand(m)
     this.useful = this.computeUseful()
     this.tableKey = tableKeys(this.all.flatMap((v) => (v.uses ?? []).map((u) => u.name)))
@@ -261,6 +264,38 @@ export class Vertices {
     return (this.links.get(m.id) ?? []).some((l) => !l.edge.stale && l.edge.line === call.line && (call.event || this.program.methodById.get(l.to)?.name === call.name))
   }
 
+  /** A record about one call on an injected field also tells what the others call. */
+  private collectAnswers(): void {
+    for (const [from, links] of this.links) {
+      const m = this.program.methodById.get(from)
+      for (const call of (m && this.calls.get(m)) ?? []) {
+        if (!call.choice) continue
+        const { key, methods } = call.choice
+        for (const l of links) {
+          if (l.edge.stale || l.edge.line !== call.line) continue
+          // Several classes may inherit the method.
+          const classes = [...methods].filter(([, own]) => own.some((x) => x.id === l.to)).map(([c]) => c)
+          if (!classes.length) continue
+          const known = this.answers.get(key)
+          this.answers.set(key, { classes: known ? known.classes.filter((c) => classes.includes(c)) : classes, edge: known?.edge ?? l.edge })
+        }
+      }
+    }
+  }
+
+  /** What a call leads to according to a record about another call on the same bean. */
+  private answerTo({ choice }: ResolvedCall): { methods: MethodInfo[]; edge: EdgeData } | undefined {
+    const answer = choice && this.answers.get(choice.key)
+    if (!answer) return undefined
+    const methods = [...new Set(answer.classes.flatMap((c) => choice.methods.get(c) ?? []))]
+    return new Set(methods.map((x) => x.owner)).size === 1 ? { methods, edge: answer.edge } : undefined
+  }
+
+  /** Calls with the same key are on the same bean, whichever it is. */
+  choiceAt(m: MethodInfo | undefined, line: number, name: string | undefined): string | undefined {
+    return m && this.calls.get(m)?.find((c) => c.line === line && c.name === name && c.choice)?.choice?.key
+  }
+
   private expand(m: MethodInfo): void {
     const from = this.method(m)
     let jdbc = 0
@@ -274,6 +309,8 @@ export class Vertices {
         this.connect(from, to, { line: call.line, ...remark })
         if (call.noImpl) this.flag(to, 'noImpl')
       }
+      const answer = this.isSettled(m, call) ? undefined : this.answerTo(call)
+      for (const t of answer?.methods ?? []) this.connect(from, this.method(t), { ...answer?.edge, line: call.line })
       if (call.terminal && !(call.terminal.kind === 'missing' && this.dataTypes.has(call.terminal.fqn))) this.attach(from, m, call.terminal, call.name, { line: call.line, ...doubt }, call.terminal.kind === 'jdbc' ? jdbc++ : 0)
       const suspects = this.suspects(call, m, i)
       if (!suspects.length) return

@@ -54,6 +54,8 @@ export interface ParamData {
   type: string
   varargs?: boolean
   annotations: string[]
+  /** Source text of the name of the bean that is asked for: @Qualifier("x"). */
+  bean?: string
 }
 
 export interface MethodData {
@@ -98,6 +100,8 @@ export interface ClassData {
   superclass?: string
   interfaces: string[]
   fields: Record<string, string>
+  /** Fields that ask for a bean with an annotation, and the source text of the name they ask for, if any. @Resource looks for the name of the field first. */
+  injected?: Record<string, { bean?: string; resource?: true }>
   relations?: RelationData[]
   /** Source text of the values of String constants. */
   constants: Record<string, string>

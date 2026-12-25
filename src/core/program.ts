@@ -26,6 +26,18 @@ export interface RType {
   /** Several classes match and nothing in the file tells which one is meant. */
   candidates?: ClassInfo[]
   typeVar?: boolean
+  /** Only a bound: the type may be another one that extends it. */
+  wildcard?: true
+}
+
+/** What a field that Spring fills asks for: the bean of that name, or one of its type. Several of those are told apart by the name of the field. */
+export interface Injection {
+  /** The class with the field. */
+  owner: ClassInfo
+  bean?: string
+  name?: string
+  /** The name of the field comes before the type. */
+  resource?: true
 }
 
 export interface Resolved {
@@ -64,6 +76,8 @@ const REPOSITORY_BASES = new Set([
 
 const LOGGER_ANNOTATIONS = new Set(['Slf4j', 'XSlf4j', 'Log', 'Log4j', 'Log4j2', 'CommonsLog', 'JBossLog', 'Flogger', 'CustomLog'])
 
+const STEREOTYPES = ['Component', 'Service', 'Repository', 'Controller', 'RestController', 'ControllerAdvice', 'RestControllerAdvice', 'Configuration', 'Named']
+
 /** String literals and names joined with "+". */
 const CONSTANT_EXPRESSION = /^\s*(?:"(?:[^"\\]|\\.)*"|[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*)(?:\s*\+\s*(?:"(?:[^"\\]|\\.)*"|[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*))*\s*$/
 const CONSTANT_PART = /"(?:[^"\\]|\\.)*"|[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*/g
@@ -81,6 +95,8 @@ export const signatureOf = (program: Program, m: MethodInfo, bindings?: Map<stri
     .map((p) => program.resolveType(p.type, m.owner, m, bindings))
     .map((t) => t.base + '[]'.repeat(t.dims))
     .join()
+
+export const SUPERTYPES_OF_ANYTHING = new Set(['Object', 'Serializable', 'Comparable', 'Cloneable'])
 
 export const libraryType = (base: string, args: RType[] = [], dims = 0): RType => ({ base, cls: null, args, dims })
 
@@ -113,6 +129,7 @@ export class Program {
   private readonly constantArgs = new Map<AnnotationData, AnnotationData>()
   private readonly projectPrefixes: string[]
   private plusEntities?: Set<ClassInfo>
+  private primaries?: ClassInfo[]
 
   constructor(
     files: JavaFileData[],
@@ -224,10 +241,11 @@ export class Program {
   resolveType(text: string | TypeText, from: ClassInfo, method?: MethodInfo, bindings?: Map<string, RType>): RType {
     const t = typeof text === 'string' ? parseType(text) : text
     const bound = bindings?.get(t.name)
-    if (bound) return t.dims ? { ...bound, dims: bound.dims + t.dims } : bound
+    const wildcard = t.wildcard ? { wildcard: t.wildcard } : {}
+    if (bound) return t.dims || t.wildcard ? { ...bound, ...wildcard, dims: bound.dims + t.dims } : bound
     const args = t.args.map((a) => this.resolveType(a, from, method, bindings))
-    if (from.typeParams.includes(t.name) || method?.typeParams.includes(t.name)) return { base: t.base, cls: null, args, dims: t.dims, typeVar: true }
-    return { base: t.base, args, dims: t.dims, ...this.resolveName(t.name, from) }
+    if (from.typeParams.includes(t.name) || method?.typeParams.includes(t.name)) return { base: t.base, cls: null, args, dims: t.dims, ...wildcard, typeVar: true }
+    return { base: t.base, args, dims: t.dims, ...wildcard, ...this.resolveName(t.name, from) }
   }
 
   /** A type we expected to have the source of: imported from the project's own packages. */
@@ -308,13 +326,83 @@ export class Program {
   }
 
   fieldType(cls: ClassInfo, name: string): RType | null {
+    const t = this.fieldOwner(cls, name)
+    return t?.cls ? this.resolveType(t.cls.fields[name] ?? '', t.cls, undefined, bindingsOf(t)) : null
+  }
+
+  /** The class that declares a field: the class itself, one it extends or one around it. */
+  fieldOwner(cls: ClassInfo, name: string): RType | undefined {
     for (let c: ClassInfo | undefined = cls; c; c = this.outerOf(c)) {
-      for (const t of this.lineage(selfType(c))) {
-        const text = t.cls && Object.hasOwn(t.cls.fields, name) ? t.cls.fields[name] : undefined
-        if (t.cls && text !== undefined) return this.resolveType(text, t.cls, undefined, bindingsOf(t))
-      }
+      const owner = this.lineage(selfType(c)).find((t) => t.cls && Object.hasOwn(t.cls.fields, name))
+      if (owner) return owner
     }
-    return null
+    return undefined
+  }
+
+  /** The two cannot be the same type argument. A bound, or a type that was inferred, may name a supertype, so related classes can. */
+  conflicts(a: RType, b: RType): boolean {
+    if ([a, b].some((t) => t.typeVar || t.candidates || t.base === '?' || (!t.cls && SUPERTYPES_OF_ANYTHING.has(t.base)))) return false
+    if (a.dims !== b.dims) return true
+    if (a.cls && b.cls && a.cls !== b.cls) return !this.isSubclass(a.cls, b.cls) && !this.isSubclass(b.cls, a.cls)
+    if (a.base !== b.base) return !a.wildcard && !b.wildcard
+    return a.args.length === b.args.length && a.args.some((x, i) => this.conflicts(x, b.args[i] as RType))
+  }
+
+  // --- beans -------------------------------------------------------------------------------------
+
+  /** Spring makes one of these and puts it where its type is asked for. */
+  isBean(cls: ClassInfo): boolean {
+    return this.hasAnnotation(cls, ...STEREOTYPES)
+  }
+
+  /** Null for a field that Spring does not fill. */
+  injection(cls: ClassInfo, field: string): Injection | null {
+    const asked = cls.injected && Object.hasOwn(cls.injected, field) ? cls.injected[field] : undefined
+    const filled = cls.methods.filter((m) => m.name === '<init>').flatMap((m) => m.params.filter((p) => p.name === field))
+    const generated = this.hasAnnotation(cls, 'RequiredArgsConstructor', 'AllArgsConstructor', 'Data', 'Value')
+    const bean = asked?.bean ?? filled.find((p) => p.bean)?.bean
+    if (bean) {
+      const text = this.withConstants(bean, cls)
+      // A name that cannot be read is still a name, so nothing else decides.
+      return PLAIN.test(text) ? { owner: cls, bean: text.slice(1, -1) } : { owner: cls, bean: '' }
+    }
+    const own = this.isBean(cls)
+    if (asked || (own && (filled.length || generated))) return { owner: cls, name: field, ...(asked?.resource ? { resource: true } : {}) }
+    // A base class is filled through its subclasses, under names of their own.
+    return filled.length && this.implementersOf(cls).some((c) => this.isBean(c)) ? { owner: cls } : null
+  }
+
+  /** The class whose bean Spring puts into a field when several could be meant, as far as the source decides it. */
+  chosenBean(among: ClassInfo[], { owner, bean, name, resource }: Injection): ClassInfo | undefined {
+    const named = (n: string): ClassInfo[] => among.filter((c) => this.isBean(c) && this.beanName(c) === n)
+    const only = (list: ClassInfo[]): ClassInfo | undefined => (list.length === 1 ? list[0] : undefined)
+    if (bean !== undefined) return only(named(bean))
+    const primary = among.filter((c) => this.hasAnnotation(c, 'Primary'))
+    const byName = name ? named(name) : []
+    const first = resource && byName.length > 0
+    const chosen = only(primary.length && !first ? primary : byName)
+    if (!chosen || (!first && this.primaryMade().some((made) => this.isSubclass(chosen, made) || among.includes(made)))) return undefined
+    // An application may be built without the module of the bean, and then gets one of the others.
+    const root = sourceRoot(chosen.unit)
+    if (root !== sourceRoot(owner.unit) && among.some((c) => sourceRoot(c.unit) !== root)) return undefined
+    // One that is only there under some settings leaves the others for the rest.
+    return !this.effectiveAnnotations(chosen.annotations, chosen).some((a) => /^(?:Conditional|Profile$)/.test(a.name)) ? chosen : undefined
+  }
+
+  /** Types of the primary beans that methods make. */
+  private primaryMade(): ClassInfo[] {
+    return (this.primaries ??= this.classes.flatMap((cls) =>
+      cls.methods.filter((m) => m.annotations.some((a) => a.name === 'Primary')).flatMap((m) => this.resolveType(m.ret, cls, m).cls ?? []),
+    ))
+  }
+
+  private beanName(cls: ClassInfo): string {
+    for (const a of cls.annotations) {
+      const [given] = STEREOTYPES.includes(a.name) ? (a.args.value ?? []) : []
+      const text = given && this.withConstants(given, cls)
+      if (text && text !== '""') return text.replace(/^"|"$/g, '')
+    }
+    return /^[A-Z]{2}/.test(cls.name) ? cls.name : cls.name.charAt(0).toLowerCase() + cls.name.slice(1)
   }
 
   /** The source text of an annotation value, with constants replaced by their text: `Api.BASE + "/x"` as `"/api/x"`. */
@@ -479,7 +567,10 @@ export function bindingsOf(t: RType): Map<string, RType> | undefined {
 
 function substitute(t: RType, bindings: Map<string, RType> | undefined): RType {
   if (!bindings) return t
-  if (t.typeVar) return bindings.get(t.base) ?? t
+  if (t.typeVar) {
+    const bound = bindings.get(t.base)
+    return bound ? (t.wildcard ? { ...bound, wildcard: true } : bound) : t
+  }
   return t.args.length ? { ...t, args: t.args.map((a) => substitute(a, bindings)) } : t
 }
 
@@ -497,7 +588,8 @@ function applyAliases(meta: AnnotationData, used: AnnotationData, definition: Cl
   return { name: meta.name, args, line: used.line }
 }
 
-function sourceRoot(unit: JavaFileData): string {
+/** The folder that the packages of a file start in: one for each module of a project. */
+export function sourceRoot(unit: JavaFileData): string {
   const dir = unit.file.split('/').slice(0, -1).join('/')
   const pkg = unit.pkg.replace(/\./g, '/')
   return pkg && dir.endsWith(pkg) ? dir.slice(0, -pkg.length).replace(/\/$/, '') : dir

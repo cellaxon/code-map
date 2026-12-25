@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.3
+
+- When an interface has several implementations, Code Map now follows the one that Spring takes where the source decides it: by `@Primary`, `@Qualifier`, `@Named`, `@Resource` or the name of the field. A bean that depends on a profile or a condition stays uncertain.
+- Implementations for other type arguments are left out: `Handler<Order>` no longer leads to the handler of `Refund`.
+- The Gaps tab and `list_gaps` list calls with the same candidates once, with the number of the others. In one large project the items with several implementations went from 527 to 214.
+- One link is enough for a bean: what an agent finds out about one call also settles the other calls on the same bean in that module.
+
 ## 0.3.2
 
 - The Gaps tab lists far fewer things that cannot matter: reading, setting and building data classes without source, such as those generated from a schema, and calls on what a library returns. In one large project the uncertain items went from 2,595 to 1,105.

@@ -39,7 +39,7 @@ To start from code instead, right-click a method in a Java file and choose **Sho
 | Scheduled jobs | `@Scheduled` |
 | Message listeners | `@KafkaListener`, `@RabbitListener`, `@JmsListener`, `@SqsListener`, `@PulsarListener` |
 | Events | `publishEvent` to `@EventListener`, `@TransactionalEventListener` and `ApplicationListener` |
-| Calls | Injected beans and their implementations |
+| Calls | Injected beans and their implementations; between several, by `@Primary`, `@Qualifier`, `@Resource`, the name of the field or type arguments |
 | Data access | MyBatis XML and annotations, MyBatis-Plus, Spring Data repositories, `JdbcTemplate`, `EntityManager` |
 | Tables | Names in the SQL and JPQL of the above, of entities, and those JPA changes through cascades, join tables and collections; no columns |
 | Not on its own | Filters, aspects, functional routes, Quartz jobs, events published by a library |

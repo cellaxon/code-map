@@ -261,7 +261,7 @@ export class ListView {
       this.fillCard(filled, openGaps(g)),
       ...group(this.t('fill.done'), filled.map((r) => this.recordItem(r))),
       ...group(this.t('gaps.candidates'), g.entryCandidates.map((c) => this.gapItem(shortMethod(c.id), `→ ${c.reaches.join(', ')}`, c.file, c.line)), this.t('gaps.candidatesHint')),
-      ...group(this.t('gaps.uncertain'), g.uncertain.map((u) => this.gapItem(u.label, [this.t(`note.${u.note}`), u.detail].filter(Boolean).join(' · '), u.file, u.line))),
+      ...group(this.t('gaps.uncertain'), g.uncertain.map((u) => this.gapItem(u.label, [this.t(`note.${u.note}`), u.detail, u.also && this.t(u.sameBean ? 'gaps.sameBean' : 'gaps.also', { count: u.also.length })].filter(Boolean).join(' · '), u.file, u.line))),
       ...group(this.t('gaps.records'), records.map((r) => this.recordItem(r))),
       ...group(this.t('gaps.files'), g.files.map((f) => this.gapItem(f.file, this.t(`file.${f.reason}`), f.file, f.line ?? 1))),
       ...group(this.t('gaps.unused'), g.unusedStatements.map((u) => this.gapItem(u.statement, `${u.file}:${u.line}`, u.file, u.line))),

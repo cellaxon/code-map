@@ -7,6 +7,8 @@ export interface TypeText {
   args: TypeText[]
   /** Array dimensions. */
   dims: number
+  /** "?", "? extends T" or "? super T"; the name is then that of the bound. */
+  wildcard?: true
 }
 
 const cache = new Map<string, TypeText>()
@@ -51,7 +53,7 @@ function parse(text: string): TypeText {
     }
     if (current.trim()) args.push(parseType(current))
   }
-  return { base: name.slice(name.lastIndexOf('.') + 1), name, args, dims }
+  return { base: name.slice(name.lastIndexOf('.') + 1), name, args, dims, ...(/^\s*\?/.test(text) ? { wildcard: true } : {}) }
 }
 
 /** Erased simple name, used in method IDs: "java.util.List<Foo>" is "List", "String..." is "String[]". */

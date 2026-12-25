@@ -140,6 +140,14 @@ function annotationsOf(node: Node): AnnotationData[] {
   return out
 }
 
+const INJECTS = new Set(['Autowired', 'Inject', 'Resource', 'Qualifier', 'Named'])
+
+/** The name in @Qualifier("x"), @Named("x") or @Resource(name = "x"). */
+const beanName = (annotations: AnnotationData[]): { bean?: string } => {
+  const bean = annotations.map((a) => (a.name === 'Resource' ? a.args.name : a.name === 'Qualifier' || a.name === 'Named' ? a.args.value : undefined)?.[0]).find((n) => n)
+  return bean ? { bean } : {}
+}
+
 const hasModifier = (node: Node, word: string): boolean =>
   kids(node).find((c) => c.type === 'modifiers')?.children.some((c) => c?.type === word) ?? false
 
@@ -181,8 +189,7 @@ function declareClass(n: Node, outer: string | undefined, data: JavaFileData): v
   }
   for (const p of paramsOf(n.childForFieldName('parameters'))) cls.fields[p.name] = p.type // record components
   const body = n.childForFieldName('body')
-  const relate = (m: Node, name: string, type: string): void => {
-    const annotations = annotationsOf(m)
+  const relate = (m: Node, annotations: AnnotationData[], name: string, type: string): void => {
     const kind = annotations.find((a) => RELATIONS.has(a.name))?.name
     if (kind) (cls.relations ??= []).push({ kind, name, type, annotations, line: lineOf(m) })
   }
@@ -192,12 +199,15 @@ function declareClass(n: Node, outer: string | undefined, data: JavaFileData): v
       const constant = m.childForFieldName('name')?.text
       if (constant) cls.fields[constant] = name
     } else if (m.type === 'field_declaration' || m.type === 'constant_declaration') {
+      const annotations = annotationsOf(m)
+      const asks = annotations.filter((a) => INJECTS.has(a.name))
       for (const d of kids(m)) {
         const field = d.type === 'variable_declarator' ? d.childForFieldName('name')?.text : undefined
         if (!field) continue
         const type = declaredType(m.childForFieldName('type'), d)
         cls.fields[field] = type
-        relate(m, field, type)
+        if (asks.length) (cls.injected ??= nameTable())[field] = { ...beanName(asks), ...(asks.some((a) => a.name === 'Resource') ? { resource: true } : {}) }
+        relate(m, annotations, field, type)
         const value = d.childForFieldName('value')
         if (value && type === 'String' && (m.type === 'constant_declaration' || hasModifier(m, 'final')) && CONSTANT_VALUE.has(value.type)) cls.constants[field] = value.text
       }
@@ -205,7 +215,7 @@ function declareClass(n: Node, outer: string | undefined, data: JavaFileData): v
       const method = extractMethod(m)
       cls.methods.push(method)
       const property = /^get([A-Z].*)$/.exec(method.name)?.[1]
-      if (property && method.annotations.some((a) => RELATIONS.has(a.name))) relate(m, property.charAt(0).toLowerCase() + property.slice(1), method.ret)
+      if (property && method.annotations.some((a) => RELATIONS.has(a.name))) relate(m, method.annotations, property.charAt(0).toLowerCase() + property.slice(1), method.ret)
     } else if (m.type === 'compact_constructor_declaration') {
       cls.methods.push(extractMethod(m))
     } else declareClass(m, fqn, data)
@@ -221,7 +231,8 @@ export function paramsOf(list: Node | null): ParamData[] {
       if (name) out.push({ name: name.text, type: `${type?.text ?? ''}[]`, varargs: true, annotations: annotationsOf(p).map((a) => a.name) })
     } else if (p.type === 'formal_parameter') {
       const name = p.childForFieldName('name')
-      if (name) out.push({ name: name.text, type: declaredType(p.childForFieldName('type'), p), annotations: annotationsOf(p).map((a) => a.name) })
+      const annotations = annotationsOf(p)
+      if (name) out.push({ name: name.text, type: declaredType(p.childForFieldName('type'), p), annotations: annotations.map((a) => a.name), ...beanName(annotations) })
     }
   }
   return out

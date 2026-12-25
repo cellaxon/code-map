@@ -129,6 +129,10 @@ export interface UncertainItem {
   file: string
   line: number
   detail?: string
+  /** Other calls that may lead to the same implementations. They are not listed on their own. */
+  also?: { file: string; line: number }[]
+  /** The others are on the same bean, so that one link settles all of them. */
+  sameBean?: true
 }
 export interface UnusedStatement {
   statement: string

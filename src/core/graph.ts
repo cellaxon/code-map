@@ -335,10 +335,11 @@ export class Graph {
     for (const { node: n } of reached) {
       if (n.uncertain) out.push({ label: n.label, note: n.note ?? 'unknownReceiver', file: n.file, line: n.line, ...(n.sub ? { detail: n.sub } : {}) })
     }
+    const alike = new Map<string, UncertainItem>()
     for (const { node: n } of this.cut) out.push({ label: n.label, note: 'depthLimit', file: n.file, line: n.line })
     for (const v of reached) {
       // One item per call site, listing what it could mean.
-      const sites = new Map<string, { note: FlowEdge['note']; line: number; targets: Set<string> }>()
+      const sites = new Map<string, { note: FlowEdge['note']; line: number; targets: Set<string>; bean: string | undefined }>()
       const callOf = (a: Arc): string => `${a.edge.line}:${a.edge.note === 'eventSubtype' ? '' : this.vertices.all[a.to]?.node.label.split('.').pop()}`
       // One listener that someone added stands for all that hear the same event.
       const settled = new Set(v.out.filter((a) => a.edge.source && !a.edge.stale).flatMap((a) => [callOf(a), `${a.edge.line}:`]))
@@ -348,10 +349,24 @@ export class Graph {
         if (!edge.uncertain || !edge.note || !target || target.uncertain || !has(this.reached, to) || settled.has(callOf(arc))) continue
         const key = `${edge.note}:${callOf(arc)}`
         const site = sites.get(key)
+        const line = edge.line ?? v.node.line
         if (site) site.targets.add(target.label)
-        else sites.set(key, { note: edge.note, line: edge.line ?? v.node.line, targets: new Set([target.label]) })
+        else sites.set(key, { note: edge.note, line, targets: new Set([target.label]), bean: edge.note === 'multipleImpl' ? this.vertices.choiceAt(v.method, line, target.label.split('.').pop()) : undefined })
       }
-      for (const { note, line, targets } of sites.values()) if (note) out.push({ label: `${v.node.label} → ${[...targets].join(', ')}`, note, file: v.node.file, line })
+      for (const { note, line, targets, bean } of sites.values()) {
+        if (!note) continue
+        // Many calls on one interface are one question.
+        const key = bean ?? [...targets].sort().join()
+        const first = note === 'multipleImpl' ? alike.get(key) : undefined
+        if (first) {
+          ;(first.also ??= []).push({ file: v.node.file, line })
+          if (bean) first.sameBean = true
+          continue
+        }
+        const item = { label: `${v.node.label} → ${[...targets].join(', ')}`, note, file: v.node.file, line }
+        if (note === 'multipleImpl') alike.set(key, item)
+        out.push(item)
+      }
     }
     return out
   }
