@@ -51,3 +51,23 @@ it('chooses the word that goes with a number', () => {
   const text = '{n} {n|gap|gaps}, {other}'
   expect([0, 1, 2].map((n) => fill(text, { n }))).toEqual(['0 gaps, {other}', '1 gap, {other}', '2 gaps, {other}'])
 })
+
+it('keeps handlers apart that differ only in an array, and overloads they call', async () => {
+  const java = `package a;
+@RestController
+class C extends Base<Long> {
+  private Items items;
+  @DeleteMapping("/{id}") void remove(Long id) { items.drop(id); }
+  @DeleteMapping("/all/{ids}") void remove(Long[] ids) { items.drop(ids); }
+  void one(Long id) {}
+}
+class Base<T> { @GetMapping("/one") void one(T id) {} }
+@Service class Items {
+  private ItemMapper mapper;
+  void drop(Long id) { mapper.deleteOne(id); }
+  void drop(Long[] ids) { mapper.deleteAll(ids); }
+}
+@Mapper interface ItemMapper { @Delete("delete from item") void deleteOne(Long id); @Delete("delete from item") void deleteAll(Long[] ids); }`
+  const a = await analyzeAt(tempProject({ 'src/a/C.java': java }).root)
+  expect(a.summary.endpoints.map((e) => `${e.path}: ${a.flow(e.id).nodes.filter((n) => n.kind === 'mapper').map((n) => n.label).join()}`)).toEqual(['/{id}: ItemMapper.deleteOne', '/all/{ids}: ItemMapper.deleteAll', '/one: '])
+})

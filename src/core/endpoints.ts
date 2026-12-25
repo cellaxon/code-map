@@ -1,5 +1,5 @@
 import type { AnnotationData } from './model'
-import { bindingsOf, selfType, type ClassInfo, type MethodInfo, type Program } from './program'
+import { bindingsOf, selfType, signatureOf, type ClassInfo, type MethodInfo, type Program } from './program'
 
 const HTTP_ANNOTATIONS: Record<string, string> = {
   GetMapping: 'GET',
@@ -74,7 +74,7 @@ function controllerEndpoints(program: Program, cls: ClassInfo): Handler[] {
     if (!t.cls) continue
     const bindings = bindingsOf(t)
     for (const m of t.cls.methods) {
-      const signature = `${m.name}(${m.params.map((p) => program.resolveType(p.type, m.owner, m, bindings).base).join()})`
+      const signature = `${m.name}(${signatureOf(program, m, bindings)})`
       let h = handlers.get(signature)
       if (!h) handlers.set(signature, (h = { mapping: null }))
       if (m.hasBody) h.method ??= m

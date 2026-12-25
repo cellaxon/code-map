@@ -1,7 +1,7 @@
 import { isPublishing, Listeners } from './events'
 import type { CallData, Expr } from './model'
 import { chainOperation, chainType, isChain, isPlusClass, isPlusType, isWrapper, plusOperation, plusResult, startsChain, type Plus } from './mybatis-plus'
-import { bindingsOf, libraryType, selfType, type ClassInfo, type MethodInfo, type Program, type RType } from './program'
+import { bindingsOf, libraryType, selfType, signatureOf, type ClassInfo, type MethodInfo, type Program, type RType } from './program'
 
 const JDBC_TYPES = new Set(['JdbcTemplate', 'NamedParameterJdbcTemplate', 'JdbcClient', 'EntityManager', 'SqlSession', 'SqlSessionTemplate'])
 const JDBC_READ = /^(query|find|get|select|createQuery|createNativeQuery)/
@@ -232,8 +232,7 @@ export class Resolver {
       const bindings = bindingsOf(t)
       for (const method of t.cls?.methods ?? []) {
         if (method.name !== call.name || (bodyOnly && !method.hasBody)) continue
-        // Compare parameters after substitution: save(Foo) overrides save(T) of Base<Foo>.
-        const signature = method.params.map((p) => this.program.resolveType(p.type, method.owner, method, bindings).base).join(',')
+        const signature = signatureOf(this.program, method, bindings)
         if (signatures.has(signature)) continue
         signatures.add(signature)
         if (accepts(method, call.argc)) found.push(bindings ? { method, bindings } : { method })

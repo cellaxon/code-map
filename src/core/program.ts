@@ -75,6 +75,13 @@ const unescape = (text: string): string => text.replace(/\\([\s\S])/g, (_, c: st
 /** One literal: by far the most common value, and nothing to look up. */
 const PLAIN = /^(?:"[^"\\]*"|true|false)$/
 
+/** Erased parameters after substitution: save(Foo) overrides save(T) of Base<Foo>, but remove(Long[]) is not remove(Long). */
+export const signatureOf = (program: Program, m: MethodInfo, bindings?: Map<string, RType>): string =>
+  m.params
+    .map((p) => program.resolveType(p.type, m.owner, m, bindings))
+    .map((t) => t.base + '[]'.repeat(t.dims))
+    .join()
+
 export const libraryType = (base: string, args: RType[] = [], dims = 0): RType => ({ base, cls: null, args, dims })
 
 const push = <K, V>(map: Map<K, V[]>, key: K, value: V): void => {
