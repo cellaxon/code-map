@@ -268,7 +268,7 @@ function tableChips(n: Partial<FlowNode>): HTMLElement | false {
   if (n.kind === 'sql' && !n.tables && n.note !== 'sqlNotFound' && shownFlow?.nodes.some((x) => x.id === n.id)) return section(t('ui.tables'), h('div', { className: 'muted small' }, t('ui.tablesUnknown')))
   if (!n.tables?.length) return false
   const chips = n.tables.map((x) => {
-    const state = [x.op && t(`op.${x.op}`), x.uncertain && t('uncertain')].filter(Boolean).join(', ')
+    const state = [x.op && t(`op.${x.op}`), x.uncertain && t('uncertain'), x.along && t('ui.along')].filter(Boolean).join(', ')
     return h('button', { className: 'chip', onclick: () => run(showTable(x.id)) }, x.name, state && h('span', { className: 'muted' }, ` ${state}`))
   })
   return section(t('ui.tables'), h('div', { className: 'chips' }, ...chips))
@@ -282,10 +282,10 @@ async function showTable(id: string): Promise<void> {
   if (!table) return detail.replaceChildren(h('div', { className: 'muted' }, t('ui.tableNoReach')))
   const apis = (op: 'read' | 'write', title: 'ui.tableWrites' | 'ui.tableReads'): HTMLElement | false => {
     const list = table.reach.filter((e) => e.op === op)
-    return list.length > 0 && section(t(title, { count: list.length }), ...list.map((e) => apiRow(e, e.node)))
+    return list.length > 0 && section(t(title, { count: list.length }), ...list.map((e) => apiRow(e, e.node, e.along && t('ui.along'))))
   }
   const uses = table.uses.map((u) =>
-    h('button', { className: 'datum', title: `${u.file}:${u.line}`, onclick: () => run(pick(u)) }, h('span', { className: `op ${u.op}` }, t(`op.${u.op}`)), h('span', { className: 'cut' }, u.label), h('span', { className: 'muted cut' }, `${u.file.slice(u.file.lastIndexOf('/') + 1)}:${u.line}`)),
+    h('button', { className: 'datum', title: `${u.file}:${u.line}`, onclick: () => run(pick(u)) }, h('span', { className: `op ${u.op}` }, t(`op.${u.op}`)), h('span', { className: 'cut' }, u.label), h('span', { className: 'muted cut' }, `${u.along ? `${t('ui.along')} · ` : ''}${u.file.slice(u.file.lastIndexOf('/') + 1)}:${u.line}`)),
   )
   detail.replaceChildren(
     ...[
@@ -331,8 +331,8 @@ function reachList(reach: EndpointRef[]): HTMLElement[] {
 }
 
 /** Leads to the path of an API, with one of its nodes selected. */
-const apiRow = (e: EndpointRef, node?: string): HTMLElement =>
-  h('button', { className: 'row', title: `${e.http} ${e.path}`, onclick: () => run(showEndpoint(e.id, node ? { node } : {})) }, rowTag(e.http), h('span', { className: 'cut' }, e.path))
+const apiRow = (e: EndpointRef, node?: string, remark?: string | false): HTMLElement =>
+  h('button', { className: 'row', title: `${e.http} ${e.path}`, onclick: () => run(showEndpoint(e.id, node ? { node } : {})) }, rowTag(e.http), h('span', { className: 'cut' }, e.path), remark && h('span', { className: 'flags' }, remark))
 
 /** A click: show the details and, in VS Code, open the file beside the map. */
 async function pick(n: TypeRef & Partial<FlowNode>): Promise<void> {

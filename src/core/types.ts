@@ -49,6 +49,8 @@ export interface TableRef {
   op?: 'read' | 'write'
   /** The name is put together while the program runs. */
   uncertain?: boolean
+  /** May change together with the table of an entity, through a relation. */
+  along?: boolean
 }
 
 export interface FlowNode extends TypeRef {
@@ -202,9 +204,9 @@ export interface TableInfo {
   name: string
   uncertain?: boolean
   /** Statements and repository methods; what writes comes first. */
-  uses: (TypeRef & { sub?: string; op: 'read' | 'write' })[]
+  uses: (TypeRef & { sub?: string; op: 'read' | 'write'; along?: boolean })[]
   /** APIs whose path uses the table; what writes comes first. */
-  reach: (EndpointRef & { op: 'read' | 'write'; /** The first of these uses in its path. */ node: string })[]
+  reach: (EndpointRef & { op: 'read' | 'write'; /** Only together with another table. */ along?: boolean; /** The first of these uses in its path. */ node: string })[]
 }
 
 /** Code that is part of some path, found by name. */

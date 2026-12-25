@@ -13,7 +13,7 @@ export interface EntityTable {
   at: { file: string; line: number }
 }
 
-const snakeCase = (name: string): string => name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase()
+export const snakeCase = (name: string): string => name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase()
 const lastPart = (key: string): string => key.slice(key.lastIndexOf('.') + 1)
 
 export class Tables {
@@ -58,15 +58,18 @@ export class Tables {
     return { name: snakeCase(named ? stringValue(named).text : cls.name), assumed: true, at }
   }
 
+  /** The name JPQL and the default names of collection tables use. */
+  entityName(cls: ClassInfo): string {
+    const named = this.annotation(cls, 'Entity')?.args.name?.[0]
+    return named ? stringValue(named).text : cls.name
+  }
+
   /** The entity a JPQL query means by a name. */
   private entityNamed(name: string): ClassInfo | undefined {
     if (!this.entities) {
       this.entities = new Map()
       for (const cls of this.program.classes) {
-        const entity = this.annotation(cls, 'Entity')
-        if (!entity) continue
-        const named = entity.args.name?.[0]
-        this.entities.set(named ? stringValue(named).text : cls.name, cls)
+        if (this.annotation(cls, 'Entity')) this.entities.set(this.entityName(cls), cls)
       }
     }
     return this.entities.get(lastPart(name))
@@ -131,7 +134,7 @@ export class Tables {
 }
 
 /** The class of a field, or of what a collection holds. */
-function entityIn(t: RType | null): ClassInfo | undefined {
+export function entityIn(t: RType | null): ClassInfo | undefined {
   return t?.cls ?? t?.args.at(-1)?.cls ?? undefined
 }
 

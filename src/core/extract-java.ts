@@ -44,6 +44,7 @@ const SCOPES = new Set([
 ])
 /** What the value of a constant can be written as, as far as it is followed. */
 const CONSTANT_VALUE = new Set(['string_literal', 'binary_expression', 'identifier', 'field_access'])
+const RELATIONS = new Set(['OneToMany', 'OneToOne', 'ManyToOne', 'ManyToMany', 'ElementCollection'])
 const UNKNOWN: Expr = { k: 'unknown' }
 /** Methods of JdbcTemplate, JdbcClient and EntityManager whose first argument is SQL. */
 const SQL_CALLS = new Set([
@@ -177,6 +178,11 @@ function declareClass(n: Node, outer: string | undefined, data: JavaFileData): v
   }
   for (const p of paramsOf(n.childForFieldName('parameters'))) cls.fields[p.name] = p.type // record components
   const body = n.childForFieldName('body')
+  const relate = (m: Node, name: string, type: string): void => {
+    const annotations = annotationsOf(m)
+    const kind = annotations.find((a) => RELATIONS.has(a.name))?.name
+    if (kind) (cls.relations ??= []).push({ kind, name, type, annotations, line: lineOf(m) })
+  }
   const members = (body ? kids(body) : []).flatMap((m) => (m.type === 'enum_body_declarations' ? kids(m) : [m]))
   for (const m of members) {
     if (m.type === 'enum_constant') {
@@ -188,11 +194,15 @@ function declareClass(n: Node, outer: string | undefined, data: JavaFileData): v
         if (!field) continue
         const type = declaredType(m.childForFieldName('type'), d)
         cls.fields[field] = type
+        relate(m, field, type)
         const value = d.childForFieldName('value')
         if (value && type === 'String' && (m.type === 'constant_declaration' || hasModifier(m, 'final')) && CONSTANT_VALUE.has(value.type)) cls.constants[field] = value.text
       }
     } else if (['method_declaration', 'constructor_declaration', 'annotation_type_element_declaration'].includes(m.type)) {
-      cls.methods.push(extractMethod(m))
+      const method = extractMethod(m)
+      cls.methods.push(method)
+      const property = /^get([A-Z].*)$/.exec(method.name)?.[1]
+      if (property && method.annotations.some((a) => RELATIONS.has(a.name))) relate(m, property.charAt(0).toLowerCase() + property.slice(1), method.ret)
     } else if (m.type === 'compact_constructor_declaration') {
       cls.methods.push(extractMethod(m))
     } else declareClass(m, fqn, data)

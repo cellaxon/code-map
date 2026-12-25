@@ -5,6 +5,10 @@ export interface SqlTable {
   /** As written, without quotes. What is only known while the program runs stays as "${name}". */
   name: string
   op: 'read' | 'write'
+  /** Changed together with the table of an entity, through a relation. */
+  along?: true
+  /** Where the relation is, for a table that has no class. */
+  at?: { file: string; line: number }
 }
 
 /** Marks the end of one alternative and the start of the next: only one of the two is used. */

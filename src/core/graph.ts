@@ -221,10 +221,10 @@ export class Graph {
     const reach = this.endpoints.flatMap(({ id: endpoint, http, path }) => {
       const members = this.entries.get(endpoint)?.members
       const own = members ? table.users.filter((u) => has(members, u.vertex.index)) : []
-      const first = own.find((u) => u.op === 'write') ?? own[0]
-      return first ? [{ id: endpoint, http, path, op: first.op, node: first.vertex.node.id }] : []
+      const first = own.find((u) => u.op === 'write' && !u.along) ?? own.find((u) => u.op === 'write') ?? own[0]
+      return first ? [{ id: endpoint, http, path, op: first.op, ...(first.along ? { along: true } : {}), node: first.vertex.node.id }] : []
     })
-    const uses = table.users.map(({ vertex: { node: n }, op }) => ({ id: n.id, kind: n.kind, label: n.label, file: n.file, line: n.line, ...(n.sub ? { sub: n.sub } : {}), op }))
+    const uses = table.users.map(({ vertex: { node: n }, op, along }) => ({ id: n.id, kind: n.kind, label: n.label, file: n.file, line: n.line, ...(n.sub ? { sub: n.sub } : {}), op, ...(along ? { along } : {}) }))
     return { id, name: table.name, ...(isDynamic(table.name) ? { uncertain: true } : {}), uses: writeFirst(uses), reach: writeFirst(reach) }
   }
 

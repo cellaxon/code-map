@@ -39,8 +39,8 @@ To start from code instead, right-click a method in a Java file and choose **Sho
 | Message listeners | `@KafkaListener`, `@RabbitListener`, `@JmsListener`, `@SqsListener`, `@PulsarListener` |
 | Events | `publishEvent` to `@EventListener`, `@TransactionalEventListener` and `ApplicationListener` |
 | Calls | Injected beans and their implementations |
-| Data access | MyBatis XML and annotations, Spring Data repositories, `JdbcTemplate`, `EntityManager` |
-| Tables | Names in the SQL and JPQL of the above, and of entities; no columns |
+| Data access | MyBatis XML and annotations, MyBatis-Plus, Spring Data repositories, `JdbcTemplate`, `EntityManager` |
+| Tables | Names in the SQL and JPQL of the above, of entities, and those JPA changes through cascades, join tables and collections; no columns |
 | Not on its own | Filters, aspects, functional routes, Quartz jobs, events published by a library |
 | Not supported | Kotlin and Groovy sources, frameworks other than Spring |
 

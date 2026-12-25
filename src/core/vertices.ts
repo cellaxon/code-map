@@ -1,5 +1,6 @@
 import { selfType, SQL_ANNOTATIONS, type ClassInfo, type MethodInfo, type Program, type RType } from './program'
 import type { LinkRecord } from './records'
+import { Cascades, repositoryChange, type Change } from './cascades'
 import { plusOperation, redeclaredOperation } from './mybatis-plus'
 import { accepts, WRITE_NAME, type ResolvedCall, type Resolver, type Terminal } from './resolver'
 import { isDynamic, type SqlTable } from './sql-tables'
@@ -11,6 +12,9 @@ const WRAPPERS = new Set([
 ])
 /** Parameters bound from something other than the request body or form. */
 const NOT_A_SPEC = new Set(['AuthenticationPrincipal', 'PathVariable', 'RequestHeader', 'CookieValue'])
+
+/** EntityManager methods that change an entity. */
+const ENTITY_CHANGES: Record<string, Change> = { persist: 'persist', merge: 'merge', remove: 'remove' }
 
 export type NodeData = Omit<FlowNode, 'depth'>
 export type EdgeData = Omit<FlowEdge, 'from' | 'to'>
@@ -31,7 +35,7 @@ export interface TableUsers {
   name: string
   /** The entity, or else the first statement that uses the table. */
   at: { file: string; line: number }
-  users: { vertex: Vertex; op: 'read' | 'write' }[]
+  users: { vertex: Vertex; op: 'read' | 'write'; along?: true | undefined }[]
 }
 export type AppliedLink = LinkRecord & { edge: EdgeData }
 
@@ -49,6 +53,7 @@ export class Vertices {
   private useful: Uint8Array = new Uint8Array(0)
   private readonly typeCache = new Map<Vertex, TypeRef[]>()
   private readonly tables: Tables
+  private readonly cascades: Cascades
   /** Every table that is read or written, by node ID. */
   readonly tableUsers = new Map<string, TableUsers>()
   private readonly tableKey: (name: string) => string
@@ -59,6 +64,7 @@ export class Vertices {
     private readonly links: Map<string, AppliedLink[]>,
   ) {
     this.tables = new Tables(program)
+    this.cascades = new Cascades(program, this.tables)
     for (const cls of program.classes) for (const m of cls.methods) if (m.hasBody) this.calls.set(m, resolver.calls(m))
     this.reachesData = this.computeReachesData()
     for (const m of this.calls.keys()) this.expand(m)
@@ -69,11 +75,11 @@ export class Vertices {
 
   private collectTables(): void {
     for (const vertex of this.all) {
-      for (const { name, op } of vertex.uses ?? []) {
+      for (const { name, op, along, at } of vertex.uses ?? []) {
         const id = this.tableId(name, vertex)
         const known = this.tableUsers.get(id)
-        if (known) known.users.push({ vertex, op })
-        else this.tableUsers.set(id, { id, name, at: { file: vertex.node.file, line: vertex.node.line }, users: [{ vertex, op }] })
+        if (known) known.users.push({ vertex, op, along })
+        else this.tableUsers.set(id, { id, name, at: at ?? { file: vertex.node.file, line: vertex.node.line }, users: [{ vertex, op, along }] })
       }
     }
     for (const cls of this.program.classes) {
@@ -95,9 +101,9 @@ export class Vertices {
       const id = this.tableId(node.sub)
       return this.tableUsers.has(id) ? [{ id, name: node.sub }] : undefined
     }
-    return uses?.map(({ name, op }) => {
+    return uses?.map(({ name, op, along }) => {
       const id = this.tableId(name, v)
-      return { id, name: this.tableUsers.get(id)?.name ?? name, op, ...(isDynamic(name) ? { uncertain: true } : {}) }
+      return { id, name: this.tableUsers.get(id)?.name ?? name, op, ...(isDynamic(name) ? { uncertain: true } : {}), ...(along ? { along } : {}) }
     })
   }
 
@@ -276,7 +282,8 @@ export class Vertices {
     }
     if (t.kind === 'jdbc') {
       const table = t.entity && this.tables.ofEntity(t.entity)
-      const uses = table ? [{ name: table.name, op: t.op === 'write' ? ('write' as const) : ('read' as const) }] : t.sql ? this.tables.ofCall(name, t.sql, m.owner) : undefined
+      const change = t.api === 'EntityManager' ? ENTITY_CHANGES[name] : undefined
+      const uses = table && t.entity ? [{ name: table.name, op: t.op === 'write' ? ('write' as const) : ('read' as const) }, ...(change ? this.cascades.along(t.entity, change) : [])] : t.sql ? this.tables.ofCall(name, t.sql, m.owner) : undefined
       const op = table || !uses ? t.op : uses.some((u) => u.op === 'write') ? 'write' : 'read'
       this.connect(from, this.use({ id: `jdbc:${m.id}:${nth}`, kind: 'sql', label: `${t.api}.${name}`, note: 'jdbc', ...here, op }, undefined, uses), edge)
       return
@@ -306,9 +313,10 @@ export class Vertices {
   }
 
   /** A vertex for a method whose SQL follows from the entity it is for. */
-  private onEntity(node: NodeData, cls: ClassInfo, entity: RType | null, op: 'read' | 'write', uses?: SqlTable[]): Vertex {
+  private onEntity(node: NodeData, cls: ClassInfo, entity: RType | null, op: 'read' | 'write', uses?: SqlTable[], change?: Change): Vertex {
     const table = entity?.cls && this.tables.ofEntity(entity.cls)
-    const v = this.use(node, undefined, uses ?? (table ? [{ name: table.name, op }] : undefined))
+    const also = change && entity?.cls ? this.cascades.along(entity.cls, change) : []
+    const v = this.use(node, undefined, uses ?? (table ? [{ name: table.name, op }, ...also] : undefined))
     if (entity?.cls) this.connect(v, this.use(this.classNode(entity.cls, 'entity')), { op })
     else {
       const missing = this.use({ id: `ent?:${cls.id}`, kind: 'entity', label: entity?.base ?? '?', note: 'entityNotFound', file: cls.file, line: cls.line, uncertain: true })
@@ -346,7 +354,8 @@ export class Vertices {
     const note: Note = through ? 'inheritedDefault' : !decl ? 'inheritedMethod' : has('Query') ? 'query' : 'derivedQuery'
     const entity = this.program.repositoryEntity(cls)
     const node: NodeData = { id: `m:${id}`, kind: 'repository', label: `${cls.name}.${name}`, note, file: decl?.owner.file ?? cls.file, line: decl?.line ?? cls.line, op }
-    return this.onEntity(node, cls, entity, op, this.tables.ofQuery(decl, entity?.cls))
+    const change = has('Query') || has('NativeQuery') || through ? undefined : repositoryChange(name)
+    return this.onEntity(node, cls, entity, op, this.tables.ofQuery(decl, entity?.cls), change)
   }
 
   // --- specifications --------------------------------------------------------------------------------------

@@ -73,6 +73,16 @@ export interface MethodData {
   locals: LocalData[]
 }
 
+/** A field or getter that connects an entity to another one, or to a collection with a table of its own. */
+export interface RelationData {
+  /** Name of the annotation: OneToMany, ElementCollection... */
+  kind: string
+  name: string
+  type: string
+  annotations: AnnotationData[]
+  line: number
+}
+
 export type ClassKind = 'class' | 'interface' | 'record' | 'enum' | 'annotation'
 
 export interface ClassData {
@@ -88,6 +98,7 @@ export interface ClassData {
   superclass?: string
   interfaces: string[]
   fields: Record<string, string>
+  relations?: RelationData[]
   /** Source text of the values of String constants. */
   constants: Record<string, string>
   methods: MethodData[]
