@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1
+
+- MyBatis-Plus: the built-in methods of `BaseMapper`, `IService`, `ServiceImpl`, `Model` and `Db`, and chains such as `lambdaQuery()`, lead to the table of their entity, named by `@TableName` or the class. Default methods of a base mapper shared in the project count for the mapper that is called. A prefix set in the configuration is not added, and tables joined in a wrapper are not found.
+- JPA: saving or deleting an entity also shows the tables that may change with it, through `cascade`, `orphanRemoval`, join tables and `@ElementCollection`. They are marked "through a relation".
+- An entity is no longer missing for some interfaces that are read through the class behind them.
+
 ## 0.2.0
 
 - Find the APIs of a table. Search for a table to see the APIs that write it, those that only read it, and the SQL they use. SQL steps on the map show their tables. Names come from MyBatis XML and annotations, `@Query`, `JdbcTemplate`, `EntityManager` and entities; a name that is put together while the program runs is marked as uncertain.
