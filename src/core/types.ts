@@ -25,6 +25,10 @@ export type Note =
   | 'query'
   | 'derivedQuery'
   | 'inheritedMethod'
+  /** A method that comes with MyBatis-Plus. */
+  | 'builtInMethod'
+  /** A default method of an interface that the mapper or repository extends. */
+  | 'inheritedDefault'
   | 'entity'
   | 'assumedTable'
 

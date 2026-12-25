@@ -1,4 +1,5 @@
 import type { AnnotationData, ClassData, JavaFileData, MapperFileData, MethodData, StatementData } from './model'
+import { plusOf, type Plus } from './mybatis-plus'
 import { parseType, simpleTypeName, type TypeText } from './type-text'
 
 export interface MethodInfo extends MethodData {
@@ -104,6 +105,7 @@ export class Program {
   private readonly annotationTypes = new Map<string, ClassInfo[]>()
   private readonly constantArgs = new Map<AnnotationData, AnnotationData>()
   private readonly projectPrefixes: string[]
+  private plusEntities?: Set<ClassInfo>
 
   constructor(files: JavaFileData[], mappers: MapperFileData[]) {
     for (const unit of files) for (const c of unit.classes) this.addClass(c, unit)
@@ -144,7 +146,12 @@ export class Program {
   /** Resolves a class name as the Java compiler would, from the point of view of `from`. */
   resolveName(name: string, from: ClassInfo): Resolved {
     let cache = this.resolveCache.get(from)
-    if (!cache) this.resolveCache.set(from, (cache = new Map()))
+    if (!cache) {
+      this.resolveCache.set(from, (cache = new Map()))
+      // Looking up a name asks for the supertypes. Work them out first: halfway through a lookup, the name that
+      // is being looked up would be missing from their type arguments, and stay missing.
+      this.supertypes(from)
+    }
     const hit = cache.get(name)
     if (hit) return hit
     cache.set(name, { cls: null }) // breaks cycles through inherited nested types
@@ -256,6 +263,30 @@ export class Program {
     const out = [t]
     for (const s of this.supertypes(t.cls)) if (s.cls && !out.some((o) => o.cls === s.cls)) out.push(substitute(s, bindings))
     return out
+  }
+
+  /** What a type inherits from MyBatis-Plus, if anything. */
+  plus(t: RType): Plus | null {
+    return plusOf(this.libraryTypes(t), t.cls ? t : undefined)
+  }
+
+  /** The types without source that a type is or extends, with its type arguments filled in. */
+  libraryTypes(t: RType): RType[] {
+    if (!t.cls) return [t]
+    const bindings = bindingsOf(t)
+    return this.supertypes(t.cls).filter((s) => !s.cls).map((s) => substitute(s, bindings))
+  }
+
+  /** Classes that stand for a table because a mapper or a service of MyBatis-Plus says so. */
+  isPlusEntity(cls: ClassInfo): boolean {
+    if (!this.plusEntities) {
+      this.plusEntities = new Set()
+      for (const c of this.classes) {
+        const entity = this.plus(selfType(c))?.entity?.cls
+        if (entity) this.plusEntities.add(entity)
+      }
+    }
+    return this.plusEntities.has(cls)
   }
 
   implementersOf(cls: ClassInfo): ClassInfo[] {
@@ -407,11 +438,13 @@ export class Program {
     // MapStruct has an annotation of the same name.
     const mapStruct = cls.unit.imports.Mapper === 'org.mapstruct.Mapper' || cls.unit.stars.includes('org.mapstruct')
     if (cls.kind === 'interface' && ((has('Mapper') && !mapStruct) || this.namespaces.has(cls.fqn) || cls.methods.some((m) => m.annotations.some((a) => SQL_ANNOTATIONS[a.name])))) return 'mapper'
+    if (cls.kind === 'interface' && this.plus(selfType(cls))?.kind === 'mapper') return 'mapper'
     if (this.repositoryEntity(cls)) return 'repository'
-    if (has('Entity', 'Table', 'Document', 'MappedSuperclass')) return 'entity'
+    if (has('Entity', 'Table', 'TableName', 'Document', 'MappedSuperclass')) return 'entity'
     if (has('Service')) return 'service'
     if (has('Repository')) return 'dao'
     if (has('Component', 'Configuration')) return 'component'
+    if (this.isPlusEntity(cls)) return 'entity'
     return 'class'
   }
 }

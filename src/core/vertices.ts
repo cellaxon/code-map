@@ -1,5 +1,6 @@
-import { SQL_ANNOTATIONS, type ClassInfo, type MethodInfo, type Program, type RType } from './program'
+import { selfType, SQL_ANNOTATIONS, type ClassInfo, type MethodInfo, type Program, type RType } from './program'
 import type { LinkRecord } from './records'
+import { plusOperation, redeclaredOperation } from './mybatis-plus'
 import { accepts, WRITE_NAME, type ResolvedCall, type Resolver, type Terminal } from './resolver'
 import { isDynamic, type SqlTable } from './sql-tables'
 import { tableKeys, Tables } from './tables'
@@ -139,7 +140,7 @@ export class Vertices {
     const method = this.program.methodById.get(l.to)
     if (!method) return {}
     const role = this.program.role(method.owner)
-    return role === 'mapper' || role === 'repository' ? { terminal: { kind: role, cls: method.owner, decl: method } } : { method }
+    return (role === 'mapper' || role === 'repository') && !method.hasBody ? { terminal: { kind: role, cls: method.owner, decl: method } } : { method }
   }
 
   private computeReachesData(): Set<MethodInfo> {
@@ -280,11 +281,15 @@ export class Vertices {
       this.connect(from, this.use({ id: `jdbc:${m.id}:${nth}`, kind: 'sql', label: `${t.api}.${name}`, note: 'jdbc', ...here, op }, undefined, uses), edge)
       return
     }
+    if (t.kind === 'plus') {
+      this.connect(from, this.plusMethod(t.cls, name, t.entity, t.op), edge)
+      return
+    }
     const { cls, decl } = t
     const id = `${cls.id}#${name}${decl ? decl.id.slice(decl.id.indexOf('(')) : '(?)'}`
     const known = this.byId.get(`m:${id}`)
     if (known) this.connect(from, known, edge)
-    else this.connect(from, t.kind === 'mapper' ? this.mapperMethod(id, cls, name, decl) : this.repositoryMethod(id, cls, name, decl), edge)
+    else this.connect(from, t.kind === 'mapper' ? this.mapperMethod(id, cls, name, decl, t.op) : this.repositoryMethod(id, cls, name, decl, t.op), edge)
   }
 
   /** The XML statement or the annotation that holds the SQL of a mapper method. */
@@ -293,11 +298,35 @@ export class Vertices {
     return statements.get(`${cls.fqn}#${name}`) ?? (decl && statements.get(`${decl.owner.fqn}#${name}`))
   }
 
-  private mapperMethod(id: string, cls: ClassInfo, name: string, decl?: MethodInfo): Vertex {
+  /** A method that is not in the source: it works on the table of one entity. */
+  private plusMethod(cls: ClassInfo, name: string, entity: RType | null, op: 'read' | 'write'): Vertex {
+    const isEntity = this.program.role(cls) === 'entity'
+    const node = { id: `plus:${cls.id}#${name}`, kind: isEntity ? ('sql' as const) : ('service' as const), label: `${cls.name}.${name}`, note: 'builtInMethod' as const, file: cls.file, line: cls.line, op }
+    return this.byId.get(node.id) ?? this.onEntity(node, cls, entity, op)
+  }
+
+  /** A vertex for a method whose SQL follows from the entity it is for. */
+  private onEntity(node: NodeData, cls: ClassInfo, entity: RType | null, op: 'read' | 'write', uses?: SqlTable[]): Vertex {
+    const table = entity?.cls && this.tables.ofEntity(entity.cls)
+    const v = this.use(node, undefined, uses ?? (table ? [{ name: table.name, op }] : undefined))
+    if (entity?.cls) this.connect(v, this.use(this.classNode(entity.cls, 'entity')), { op })
+    else {
+      const missing = this.use({ id: `ent?:${cls.id}`, kind: 'entity', label: entity?.base ?? '?', note: 'entityNotFound', file: cls.file, line: cls.line, uncertain: true })
+      this.connect(v, missing, { uncertain: true, note: 'entityNotFound' })
+    }
+    return v
+  }
+
+  private mapperMethod(id: string, cls: ClassInfo, name: string, decl?: MethodInfo, through?: 'read' | 'write'): Vertex {
     const at = { file: decl?.owner.file ?? cls.file, line: decl?.line ?? cls.line }
+    const annotation = decl?.annotations.find((a) => SQL_ANNOTATIONS[a.name])
+    const plus = !annotation && !this.statement(cls, name, decl) && this.program.plus(selfType(cls))
+    if (plus) {
+      const op = through ?? (decl ? redeclaredOperation(name) : plusOperation(plus.kind, name))
+      if (op) return this.onEntity({ id: `m:${id}`, kind: 'mapper', label: `${cls.name}.${name}`, note: through ? 'inheritedDefault' : 'builtInMethod', ...at, op }, cls, plus.entity, op)
+    }
     const v = this.use({ id: `m:${id}`, kind: 'mapper', label: `${cls.name}.${name}`, sub: cls.unit.pkg, ...at })
     const xml = this.statement(cls, name, decl)
-    const annotation = decl?.annotations.find((a) => SQL_ANNOTATIONS[a.name])
     if (xml) {
       const op = xml.tag === 'select' ? 'read' : 'write'
       this.connect(v, this.use({ id: `sql:${xml.namespace}#${xml.id}`, kind: 'sql', label: `<${xml.tag} id="${xml.id}">`, sub: fileName(xml.file), file: xml.file, line: xml.line, op }, undefined, this.tables.ofStatement(xml)), {})
@@ -311,20 +340,13 @@ export class Vertices {
     return v
   }
 
-  private repositoryMethod(id: string, cls: ClassInfo, name: string, decl?: MethodInfo): Vertex {
+  private repositoryMethod(id: string, cls: ClassInfo, name: string, decl?: MethodInfo, through?: 'read' | 'write'): Vertex {
     const has = (n: string): boolean => decl?.annotations.some((a) => a.name === n) ?? false
-    const op: 'read' | 'write' = has('Modifying') || WRITE_NAME.test(name) ? 'write' : 'read'
-    const note: Note = !decl ? 'inheritedMethod' : has('Query') ? 'query' : 'derivedQuery'
+    const op: 'read' | 'write' = through ?? (has('Modifying') || WRITE_NAME.test(name) ? 'write' : 'read')
+    const note: Note = through ? 'inheritedDefault' : !decl ? 'inheritedMethod' : has('Query') ? 'query' : 'derivedQuery'
     const entity = this.program.repositoryEntity(cls)
-    const table = entity?.cls && this.tables.ofEntity(entity.cls)
-    const uses = this.tables.ofQuery(decl, entity?.cls) ?? (table ? [{ name: table.name, op }] : undefined)
-    const v = this.use({ id: `m:${id}`, kind: 'repository', label: `${cls.name}.${name}`, note, file: decl?.owner.file ?? cls.file, line: decl?.line ?? cls.line, op }, undefined, uses)
-    if (entity?.cls) this.connect(v, this.use(this.classNode(entity.cls, 'entity')), { op })
-    else {
-      const missing = this.use({ id: `ent?:${cls.id}`, kind: 'entity', label: entity?.base ?? '?', note: 'entityNotFound', file: cls.file, line: cls.line, uncertain: true })
-      this.connect(v, missing, { uncertain: true, note: 'entityNotFound' })
-    }
-    return v
+    const node: NodeData = { id: `m:${id}`, kind: 'repository', label: `${cls.name}.${name}`, note, file: decl?.owner.file ?? cls.file, line: decl?.line ?? cls.line, op }
+    return this.onEntity(node, cls, entity, op, this.tables.ofQuery(decl, entity?.cls))
   }
 
   // --- specifications --------------------------------------------------------------------------------------

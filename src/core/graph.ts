@@ -1,7 +1,8 @@
 import type { Handler } from './endpoints'
 import { CodeMapError } from './errors'
 import type { AnnotationData } from './model'
-import type { MethodInfo, Program } from './program'
+import { isWrapper } from './mybatis-plus'
+import { selfType, type ClassInfo, type MethodInfo, type Program } from './program'
 import type { CodeRecord } from './records'
 import type { Resolver } from './resolver'
 import { isDynamic } from './sql-tables'
@@ -306,7 +307,7 @@ export class Graph {
     const names = (list: AnnotationData[]): string[] => list.map((a) => `@${a.name}`)
     const out: EntryCandidate[] = []
     for (const m of vertices.methodsWithBody()) {
-      if (called.has(m) || !vertices.leadsToData(m) || has(this.reached, vertices.method(m).index)) continue
+      if (this.isDataAccess(m.owner) || called.has(m) || !vertices.leadsToData(m) || has(this.reached, vertices.method(m).index)) continue
       const data = [...this.dataBelow(m)]
       out.push({
         id: m.id,
@@ -321,6 +322,13 @@ export class Graph {
       })
     }
     return out
+  }
+
+  /** Its methods are for others to call: what is left over is not an entry point. */
+  private isDataAccess(cls: ClassInfo): boolean {
+    const { program } = this.input
+    const role = program.role(cls)
+    return role === 'mapper' || role === 'repository' || isWrapper(program.libraryTypes(selfType(cls)))
   }
 
   private dataBelow(start: MethodInfo): Set<string> {

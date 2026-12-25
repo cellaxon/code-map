@@ -2,6 +2,7 @@
 import { stringValue } from './endpoints'
 import { includedSql, scriptSql } from './extract-mapper'
 import type { AnnotationData } from './model'
+import { plusTableName } from './mybatis-plus'
 import type { ClassInfo, MethodInfo, Program, RType, Statement } from './program'
 import { distinctTables, isDynamic, tableUses, type SqlTable } from './sql-tables'
 
@@ -38,11 +39,15 @@ export class Tables {
 
   private findEntityTable(cls: ClassInfo): EntityTable | null {
     const at = { file: cls.file, line: cls.line }
+    const plus = this.annotation(cls, 'TableName')
+    const own = plus?.args.value?.[0] ? stringValue(plus.args.value[0]).text : ''
+    const schema = plus?.args.schema?.[0] ? `${stringValue(plus.args.schema[0]).text}.` : ''
+    if (own) return { name: schema + own, at }
     const table = this.annotation(cls, 'Table')
     const written = (table?.args.name ?? table?.args.value)?.[0]
     if (written) return { name: stringValue(written).text, at }
     const entity = this.annotation(cls, 'Entity')
-    if (!table && !entity) return null
+    if (!table && !entity) return plus || this.program.isPlusEntity(cls) ? { name: schema + plusTableName(cls), assumed: true, at } : null
     // Without a table of its own, a subclass shares that of the class it extends, unless told otherwise.
     const parent = this.program.supertypes(cls).find((s) => s.cls && this.annotation(s.cls, 'Entity'))?.cls
     if (!table && parent) {

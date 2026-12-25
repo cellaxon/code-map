@@ -1,11 +1,15 @@
 import { isPublishing, Listeners } from './events'
 import type { CallData, Expr } from './model'
+import { chainOperation, chainType, isChain, isPlusClass, isPlusType, isWrapper, plusOperation, plusResult, startsChain, type Plus } from './mybatis-plus'
 import { bindingsOf, libraryType, selfType, type ClassInfo, type MethodInfo, type Program, type RType } from './program'
 
 const JDBC_TYPES = new Set(['JdbcTemplate', 'NamedParameterJdbcTemplate', 'JdbcClient', 'EntityManager', 'SqlSession', 'SqlSessionTemplate'])
 const JDBC_READ = /^(query|find|get|select|createQuery|createNativeQuery)/
 /** EntityManager methods that take an entity or its class. */
 const ENTITY_CALLS = new Set(['persist', 'merge', 'remove', 'refresh', 'lock', 'find', 'getReference'])
+/** Methods a repository or a mapper can have; the others called in a default method belong to something else. */
+const OBJECT_METHODS = new Set(['getClass', 'hashCode', 'equals', 'toString'])
+const REPOSITORY_METHOD = /^(find|get|query|search|stream|count|exists|read|select|list|page|save|delete|remove|insert|update|flush)(?!Class$)/
 export const WRITE_NAME = /^(save|delete|remove|insert|update|persist|merge|create|add|modify|batchUpdate|execute|flush)/
 
 const CONTAINERS = new Set([
@@ -18,7 +22,7 @@ const TO_ELEMENT = new Set([
 ])
 const TO_SAME = new Set(['filter', 'sorted', 'distinct', 'limit', 'skip', 'peek', 'or', 'takeWhile', 'dropWhile', 'subList', 'onErrorResume', 'switchIfEmpty'])
 const TO_OPTIONAL = new Set(['findFirst', 'findAny', 'min', 'max', 'reduce'])
-const TO_LIST = new Set(['toList', 'getContent', 'reversed'])
+const TO_LIST = new Set(['toList', 'getContent', 'getRecords', 'reversed'])
 const FACTORIES = new Set(['of', 'ofNullable', 'asList', 'ok', 'body', 'just', 'singletonList', 'completedFuture'])
 
 /** What Lombok's builder() returns: every method but build() returns the builder. */
@@ -36,7 +40,10 @@ export type Terminal =
   | { kind: 'jdbc'; api: string; op: 'read' | 'write' | 'unknown'; sql?: string; entity?: ClassInfo }
   /** The type belongs to the project's packages but its source was not found. */
   | { kind: 'missing'; type: string; fqn: string }
-  | { kind: 'mapper' | 'repository'; cls: ClassInfo; decl?: MethodInfo }
+  /** `op` is set for a method with a body that works on the table of `cls` through inherited methods. */
+  | { kind: 'mapper' | 'repository'; cls: ClassInfo; decl?: MethodInfo; op?: 'read' | 'write' }
+  /** A method that a service or an entity of the project inherits from MyBatis-Plus. */
+  | { kind: 'plus'; cls: ClassInfo; entity: RType | null; op: 'read' | 'write' }
 
 export type Doubt = 'multipleImpl' | 'overload' | 'ambiguousClass'
 
@@ -110,6 +117,8 @@ export class Resolver {
       case 'name': {
         const field = this.program.fieldType(m.owner, e.name)
         if (field) return field
+        const mapper = e.name === 'baseMapper' && this.mapperOf(selfType(m.owner))
+        if (mapper) return mapper
         const r = this.program.resolveName(e.name, m.owner)
         if (r.cls || r.fqn) return { ...libraryType(e.name), ...r }
         if (e.name === 'log' && this.program.hasGeneratedLogger(m.owner)) return libraryType('Logger')
@@ -122,6 +131,8 @@ export class Resolver {
           const t = this.program.fieldType(owner.cls, e.name)
           if (t) return t
         }
+        const mapper = owner && e.name === 'baseMapper' && this.mapperOf(owner)
+        if (mapper) return mapper
         if (!dotted) return null
         const r = this.program.resolveName(dotted, m.owner)
         return r.cls ? { ...libraryType(e.name), ...r } : /^[A-Z]/.test(e.name) ? libraryType(e.name) : null
@@ -280,7 +291,11 @@ export class Resolver {
     if (!call.obj) return this.resolveUnqualified(call, m, res)
     const on = this.typeOf(call.obj, m)
     if (!on) return { ...res, unknownReceiver: true }
-    if (call.obj.k === 'super') return this.finish(res, this.matches(on, call, m, true))
+    if (call.obj.k === 'super') {
+      const found = this.matches(on, call, m, true)
+      const plus = !found.length && this.program.plus(on)
+      return plus ? this.inherited(plus, selfType(m.owner), call, res) : this.finish(res, found)
+    }
     return this.resolveOn(on, call, m, res)
   }
 
@@ -289,6 +304,12 @@ export class Resolver {
     for (let c: ClassInfo | undefined = m.owner; c; c = this.program.outerOf(c)) {
       const self = selfType(c)
       if (this.matches(self, call, m).length) return this.resolveOn(self, call, m, res)
+    }
+    for (let c: ClassInfo | undefined = m.owner; c; c = this.program.outerOf(c)) {
+      const self = selfType(c)
+      const plus = this.program.plus(self)
+      if (plus && (plusOperation(plus.kind, call.name) || call.name === 'getBaseMapper' || startsChain(call.name, call.argc))) return this.resolveOn(self, call, m, res)
+      if (REPOSITORY_METHOD.test(call.name) && this.program.role(c) === 'repository') return this.resolveOn(self, call, m, res)
     }
     const { statics, staticStars } = m.owner.unit
     const named = statics[call.name]
@@ -311,7 +332,14 @@ export class Resolver {
         return { ...res, terminal: { kind: 'jdbc', api: on.base, op, ...(sql && !on.base.startsWith('SqlSession') ? { sql } : {}), ...(entity ? { entity } : {}) } }
       }
       if (isPublishing(on.base, call.name)) return { ...res, ...this.publish(call, m) }
-      if (program.isMissing(on)) return { ...res, terminal: { kind: 'missing', type: on.base, fqn: on.fqn ?? on.base } }
+      if (isChain(on)) return this.onChain(on, call, res)
+      if (isPlusClass(on, 'Db')) return this.onDb(call, m, res)
+      if (isPlusClass(on, 'ChainWrappers')) return { ...res, ret: libraryType(chainType(call.name), this.entityArgs(call, m)) }
+      const plus = program.plus(on)
+      if (plus) return this.inherited(plus, on, call, res)
+      if (isPlusClass(on, 'Wrappers')) return { ...res, ret: { ...on, base: 'Wrapper', args: this.entityArgs(call, m) } }
+      if (isWrapper([on])) return { ...res, ret: on }
+      if (!isPlusType(on) && program.isMissing(on)) return { ...res, terminal: { kind: 'missing', type: on.base, fqn: on.fqn ?? on.base } }
       if (on.typeVar) return { ...res, unknownReceiver: true }
       return { ...res, ret: this.libraryResult(on, call, m) }
     }
@@ -320,15 +348,33 @@ export class Resolver {
     const declared = this.matches(on, call, m)
     if (role === 'mapper' || role === 'repository') {
       const [first] = declared
-      const ret = first ? this.returnType(first) : role === 'repository' ? repositoryResult(call.name, program.repositoryEntity(cls)) : null
-      return { ...res, terminal: { kind: role, cls, ...(first ? { decl: first.method } : {}) }, ret }
+      if (!first && (OBJECT_METHODS.has(call.name) || (role === 'mapper' && startsChain(call.name, call.argc)))) return res
+      const ret = first ? this.returnType(first) : role === 'repository' ? repositoryResult(call.name, program.repositoryEntity(cls)) : libraryResultOf(call.name, program.plus(on)?.entity)
+      let op: 'read' | 'write' | undefined
+      if (first?.method.hasBody) {
+        // A default method. One of a generic base works on whatever table the interface that is called has.
+        if (first.method.owner.typeParams.length) op = this.throughSelf(on, first.method)
+        if (!op) return this.finish(res, declared.filter((x) => x.method.hasBody))
+      }
+      return { ...res, terminal: { kind: role, cls, ...(first ? { decl: first.method } : {}), ...(op ? { op } : {}) }, ret }
     }
     if (!declared.length) {
       if ((call.name === 'builder' || call.name === 'toBuilder') && !call.argc && program.hasAnnotation(cls, 'Builder', 'SuperBuilder')) return { ...res, ret: libraryType(BUILDER, [on]) }
+      const plus = program.plus(on)
+      if (plus && (plusOperation(plus.kind, call.name) || call.name === 'getBaseMapper' || startsChain(call.name, call.argc))) {
+        // The project may have its own version of the method in the class behind an interface.
+        const own = cls.kind === 'interface' && program.implementersOf(cls).some((c) => !c.abstract && this.matches(selfType(c), call, m, true).length)
+        return own ? this.dispatch(cls, [], call, m, res) : this.inherited(plus, on, call, res)
+      }
+      if (!/^(get|is)[A-Z]/.test(call.name) && isWrapper(program.libraryTypes(on))) return { ...res, ret: on }
       // Accessors generated by Lombok or a record have no source; the field gives their type.
       const field = accessorField(call.name, call.argc)
       return { ...res, ret: field ? (program.fieldType(cls, field) ?? program.fieldType(cls, call.name)) : null }
     }
+    // A chain of the project's own, built on the wrappers of MyBatis-Plus: its table is in its type.
+    const entity = on.args.find((a) => a.cls && program.role(a.cls) === 'entity')?.cls
+    const op = entity && declared[0]?.method.hasBody && isWrapper(program.libraryTypes(on)) && this.throughSelf(on, declared[0].method)
+    if (op) return { ...res, terminal: { kind: 'jdbc', api: cls.name, op, entity }, ret: this.returnType(declared[0] as Match) }
     if (cls.kind !== 'interface') {
       const concrete = declared.filter((x) => x.method.hasBody)
       if (concrete.length) return this.finish(res, concrete)
@@ -344,6 +390,74 @@ export class Resolver {
     if (!type || type.typeVar || type.candidates || (!type.cls && VAGUE_EVENTS.has(type.base))) return { targets: [], event: { possible: new Set(), unknown: listeners.methods } }
     const { certain, possible } = listeners.of(type, arg?.k === 'type')
     return { targets: [...certain, ...possible], event: { possible: new Set(possible) } }
+  }
+
+  // --- MyBatis-Plus ----------------------------------------------------------------------------------------
+
+  /** The mapper behind a service: `baseMapper` and getBaseMapper(). */
+  private mapperOf(service: RType): RType | null {
+    const plus = this.program.plus(service)
+    if (plus?.kind !== 'service') return null
+    return plus.mapper?.cls ? plus.mapper : libraryType('BaseMapper', plus.entity ? [plus.entity] : [])
+  }
+
+  private inherited(plus: Plus, on: RType, call: CallData, res: ResolvedCall): ResolvedCall {
+    const { entity } = plus
+    if (call.name === 'getBaseMapper') return { ...res, ret: this.mapperOf(on) }
+    if (plus.kind === 'service' && startsChain(call.name, call.argc)) return { ...res, ret: libraryType(chainType(call.name), entity ? [entity] : []) }
+    const op = plusOperation(plus.kind, call.name)
+    if (!op) return res
+    const terminal: Terminal = on.cls ? { kind: 'plus', cls: on.cls, entity, op } : { kind: 'jdbc', api: on.base, op, ...(entity?.cls ? { entity: entity.cls } : {}) }
+    return { ...res, terminal, ret: libraryResultOf(call.name, entity) }
+  }
+
+  /** lambdaQuery().eq(...).list(): only the end of the chain runs a statement. */
+  private onChain(on: RType, call: CallData, res: ResolvedCall): ResolvedCall {
+    const op = chainOperation(call.name)
+    if (!op) return { ...res, ret: on }
+    const [entity] = on.args
+    return { ...res, terminal: { kind: 'jdbc', api: on.base.replace('Wrapper', ''), op, ...(entity?.cls ? { entity: entity.cls } : {}) }, ret: libraryResultOf(call.name, entity) }
+  }
+
+  /** Db.save(user), Db.getById(id, User.class): the static methods take the entity from an argument. */
+  private onDb(call: CallData, m: MethodInfo, res: ResolvedCall): ResolvedCall {
+    const entities = this.entityArgs(call, m)
+    if (startsChain(call.name, 0) && (call.name !== 'update' || (call.argc === 1 && this.typeOf(call.args[0], m)?.base === 'Class'))) return { ...res, ret: libraryType(chainType(call.name), entities) }
+    const op = plusOperation('service', call.name)
+    const entity = entities[0]
+    return op ? { ...res, terminal: { kind: 'jdbc', api: 'Db', op, ...(entity?.cls ? { entity: entity.cls } : {}) }, ret: libraryResultOf(call.name, entity) } : res
+  }
+
+  /** The entity an argument is, holds or stands for: a user, a list of them, User.class, a wrapper or a mapper. */
+  private entityArgs(call: CallData, m: MethodInfo): RType[] {
+    for (const a of call.args) {
+      const t = this.typeOf(a, m)
+      if (!t) continue
+      const found = t.cls && this.program.role(t.cls) === 'mapper' ? this.program.plus(t)?.entity : [t, ...t.args].find((x) => x.cls && this.program.role(x.cls) === 'entity')
+      if (found) return [found]
+    }
+    return []
+  }
+
+  /** What a method of a generic type does to the table of its type argument: through its own methods or a mapper it holds. */
+  private throughSelf(on: RType, start: MethodInfo): 'read' | 'write' | undefined {
+    const seen = new Set([start])
+    let op: 'read' | 'write' | undefined
+    for (const m of seen) {
+      for (const call of m.calls) {
+        const db = call.obj?.k === 'name' && call.obj.name === 'Db'
+        const mapper = !db && call.obj && call.obj.k !== 'this' ? this.typeOf(call.obj, m) : null
+        if (mapper ? !(mapper.cls ? this.program.role(mapper.cls) === 'mapper' : this.program.plus(mapper)?.kind === 'mapper') : call.obj && call.obj.k !== 'this' && !db) continue
+        const own = db ? [] : this.matches(mapper ?? on, call, m)
+        const bodies = own.filter((x) => x.method.hasBody)
+        for (const x of bodies) seen.add(x.method)
+        if (bodies.length) continue
+        const kind = db ? 'service' : this.program.plus(mapper ?? on)?.kind
+        const does = own.length || !kind ? (REPOSITORY_METHOD.test(call.name) ? (WRITE_NAME.test(call.name) ? 'write' : 'read') : undefined) : plusOperation(kind, call.name)
+        if (does && op !== 'write') op = does
+      }
+    }
+    return op
   }
 
   /** The entity of an object, or of its class: find(Order.class, id). */
@@ -408,6 +522,13 @@ function accessorField(name: string, argc: number): string | null {
   if (argc > 0) return null
   const m = /^(?:get|is)([A-Z].*)$/.exec(name)
   return m?.[1] ? m[1].charAt(0).toLowerCase() + m[1].slice(1) : name
+}
+
+/** Result of the methods that come with MyBatis-Plus. */
+function libraryResultOf(name: string, entity: RType | null | undefined): RType | null {
+  const shape = entity && plusResult(name)
+  if (!shape) return null
+  return shape === 'one' ? entity : libraryType(shape === 'list' ? 'List' : shape === 'page' ? 'Page' : 'Optional', [entity])
 }
 
 /** Result of the methods every Spring Data repository inherits. */
