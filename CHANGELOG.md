@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1
+
+- An API is no longer missing from the list when its method differs from another one only in an array, such as `remove(Long)` and `remove(Long[])`.
+- Reading the attributes of an annotation is no longer shown as an uncertain call.
+
 ## 0.3.0
 
 - See what your changes affect. The new Changes tab lists the APIs, jobs and listeners whose path runs through code you have changed: since the last commit, or since your branch left the one you choose. It also shows APIs that are new, moved or removed, the changed methods, SQL and types, and changed files that Code Map does not follow. The changed steps are highlighted on the map. Comments, formatting and code that only moved within a class do not count.

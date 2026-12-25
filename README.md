@@ -63,7 +63,8 @@ count. A constant is followed only within its own class. Changed files that Code
 ![The Gaps tab with entries an agent added, their evidence, and the button to confirm them](https://cellaxon.com/assets/products/code-map/filled-en.png)
 
 Select **Fill in with an agent** in the Gaps tab. It starts Claude Code in a terminal if it is installed, opens the
-VS Code chat, or copies the instructions for another agent. New entries are marked until you confirm them.
+VS Code chat, or copies the instructions for another agent. The first time in a folder, Claude Code asks whether you
+trust it: choose "Yes", as "No, exit" is preselected. New entries are marked until you confirm them.
 
 Additions are saved in `.codemap/links.json` in the folder you opened. Commit it, and the whole team sees the same map
 and can review additions in a pull request. The file holds class and method names, notes, and the line of code each
