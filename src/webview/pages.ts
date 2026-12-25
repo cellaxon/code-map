@@ -9,6 +9,7 @@ export type PageName = 'help' | 'settings'
 const HELP: [title: MessageKey, text: MessageKey][] = [
   ['help.start', 'help.startText'],
   ['help.table', 'help.tableText'],
+  ['help.changes', 'help.changesText'],
   ['help.lines', 'help.linesText'],
   ['help.cursor', 'help.cursorText'],
   ['help.gaps', 'help.gapsText'],

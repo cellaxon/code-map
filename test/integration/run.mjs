@@ -4,7 +4,7 @@
 // CODEMAP_VSCODE: executable to use; otherwise the version in CODEMAP_VSCODE_VERSION (default: stable) is downloaded.
 import * as esbuild from 'esbuild'
 import { downloadAndUnzipVSCode } from '@vscode/test-electron'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -25,6 +25,10 @@ async function run(mode) {
   if (!process.env.CODEMAP_TEST_PROJECT) {
     cpSync(join(root, 'test/fixtures/basic'), project, { recursive: true })
     writeFileSync(join(project, 'pom.xml'), '<project/>\n')
+    const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: project, stdio: 'ignore' })
+    git('init', '-q')
+    git('add', '-A')
+    git('commit', '-q', '-m', 'start')
   }
   mkdirSync(join(dir, 'user/User'), { recursive: true })
   writeFileSync(join(dir, 'user/User/settings.json'), JSON.stringify({ 'security.workspace.trust.startupPrompt': 'never', 'telemetry.telemetryLevel': 'off' }))

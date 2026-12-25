@@ -1,16 +1,20 @@
-import { openGaps, type EndpointInfo, type FoundCode, type ProjectSummary, type RecordInfo } from '../core/types'
+import { openGaps, type EndpointInfo, type FoundCode, type Marks, type ProjectSummary, type RecordInfo } from '../core/types'
 import type { Translate } from '../shared/messages'
+import { ChangesView } from './changes'
 import { h, icon } from './dom'
 import { groupEndpoints } from './groups'
 import type { Host } from './host'
 import { recordTitle, rowTag, shortMethod } from './parts'
 
+type Tab = 'endpoints' | 'changes' | 'gaps'
 /** Which endpoints the list is limited to. */
 type Only = 'all' | 'writes' | 'uncertain'
 
 export interface ListState {
   filter?: string
   only?: Only
+  /** The branch that changes are compared with. */
+  base?: string
 }
 export type CodeItem = FoundCode['items'][number]
 
@@ -18,8 +22,9 @@ export interface ListOptions {
   host: Host
   t: Translate
   saved: ListState
-  onEndpoint: (id: string) => void
-  onCode: (item: CodeItem) => void
+  /** With what has changed in its path, when it was picked for that. */
+  onEndpoint: (id: string, at?: { node?: string; marks: Marks }) => void
+  onCode: (item: CodeItem, marks?: Marks) => void
   onRecord: (r: RecordInfo) => void
   /** Has an agent fill gaps; absent where none can be started. */
   onFill?: () => void
@@ -37,7 +42,7 @@ export class ListView {
   private readonly t: Translate
   private project: ProjectSummary | undefined
   private current: string | undefined
-  private showingGaps = false
+  private showing: Tab = 'endpoints'
   private only: Only
   /** Groups that were opened or closed by hand. */
   private readonly toggled = new Map<string, boolean>()
@@ -46,8 +51,10 @@ export class ListView {
 
   private readonly stats = h('div', { className: 'muted small' })
   private readonly problem = h('div', { className: 'warning small', hidden: true })
-  private readonly endpointsTab = this.tab('endpoints', false)
-  private readonly gapsTab = this.tab('gaps', true)
+  private readonly endpointsTab = this.tab('endpoints')
+  private readonly changesTab = this.tab('changes')
+  private readonly gapsTab = this.tab('gaps')
+  private readonly changes: ChangesView
   private readonly filter: HTMLInputElement
   private readonly chips: HTMLElement
   private readonly list = h('div', { id: 'list' })
@@ -58,35 +65,52 @@ export class ListView {
     this.only = saved.only ?? 'all'
     this.filter = h('input', { id: 'filter', type: 'search', placeholder: t('ui.filter'), value: saved.filter ?? '', oninput: () => (this.search(), o.onChange()) })
     this.filter.setAttribute('aria-label', t('ui.filter'))
-    const tabs = h('div', { className: 'tabs' }, this.endpointsTab, this.gapsTab)
+    const tabs = h('div', { className: 'tabs' }, this.endpointsTab, this.changesTab, this.gapsTab)
     tabs.setAttribute('role', 'tablist')
     const chip = (value: Only, text: string): HTMLElement => h('button', { className: 'filter-chip', value, onclick: () => ((this.only = value), this.renderEndpoints(), o.onChange()) }, text)
     this.chips = h('div', { className: 'filters' }, chip('all', t('ui.all')), chip('writes', t('ui.writes')), chip('uncertain', t('ui.uncertainOnly')))
     const searchBox = h('div', { className: 'search' }, icon('search'), this.filter)
     this.element = h('aside', { id: 'side' }, h('header', {}, this.stats, this.problem, searchBox, tabs, this.chips), this.list)
+    this.changes = new ChangesView({
+      host: o.host,
+      t,
+      base: saved.base ?? '',
+      onEndpoint: o.onEndpoint,
+      onCode: ({ id, kind, label, file, line }, marks) => o.onCode({ id, kind, label, file, line }, marks),
+      onOpen: o.onOpen,
+      onChange: () => (this.renderChangesTab(), o.onChange()),
+    })
     this.listenToKeys()
   }
 
   get state(): ListState {
-    return { filter: this.filter.value, only: this.only }
+    return { filter: this.filter.value, only: this.only, base: this.changes.base }
   }
 
   /** Shows a project, or its new state after an analysis. */
   async show(project: ProjectSummary): Promise<void> {
     this.project = project
     this.renderHeader(project)
-    this.showGaps(this.showingGaps)
+    this.changes.outdate()
+    this.showTab(this.showing)
     if (this.filter.value) await this.findCode()
   }
 
   /** Marks the endpoint whose path is shown. */
   mark(id: string | undefined): void {
     this.current = id
-    if (this.showingGaps) return
+    this.changes.mark(id)
+    if (this.showing !== 'endpoints') return
     // Its group may be closed, for example after going back.
     if (id && !this.rows().some((r) => r.dataset.id === id)) this.renderEndpoints()
     for (const r of this.rows()) r.setAttribute('aria-current', String(r.dataset.id === id))
     this.rows().find((r) => r.dataset.id === id)?.scrollIntoView({ block: 'nearest' })
+  }
+
+  /** Something was committed, or another branch checked out: the code is the same, what it is compared with is not. */
+  compareAgain(): void {
+    this.changes.outdate()
+    if (this.showing === 'changes') this.changes.show()
   }
 
   focusSearch(): void {
@@ -94,8 +118,8 @@ export class ListView {
     this.filter.select()
   }
 
-  private tab(id: string, gaps: boolean): HTMLButtonElement {
-    const button = h('button', { id, className: 'tab', onclick: () => this.showGaps(gaps) })
+  private tab(id: Tab): HTMLButtonElement {
+    const button = h('button', { id, className: 'tab', onclick: () => this.showTab(id) })
     button.setAttribute('role', 'tab')
     return button
   }
@@ -178,7 +202,7 @@ export class ListView {
   }
 
   private search(): void {
-    if (this.showingGaps) this.showGaps(false)
+    if (this.showing !== 'endpoints') this.showTab('endpoints')
     this.toggled.clear()
     if (!this.filter.value.trim()) this.found = { items: [], total: 0 }
     this.renderEndpoints()
@@ -192,7 +216,7 @@ export class ListView {
     const result: FoundCode = text.trim() ? await this.o.host.request('find', { text }) : { items: [], total: 0 }
     if (text !== this.filter.value) return // typed on meanwhile
     this.found = result
-    if (!this.showingGaps) this.renderEndpoints()
+    if (this.showing === 'endpoints') this.renderEndpoints()
   }
 
   private gapItem(label: string, sub: string, file: string, line: number, onclick = () => this.o.onOpen(file, line)): HTMLElement {
@@ -244,14 +268,23 @@ export class ListView {
     )
   }
 
-  private showGaps(show: boolean): void {
-    this.showingGaps = show
-    this.endpointsTab.setAttribute('aria-selected', String(!show))
-    this.gapsTab.setAttribute('aria-selected', String(show))
-    this.chips.hidden = show
-    this.list.scrollTop = 0
-    if (show) this.renderGapList()
-    else this.renderEndpoints()
+  private showTab(tab: Tab): void {
+    const again = tab === this.showing && tab === 'changes'
+    this.showing = tab
+    for (const b of [this.endpointsTab, this.changesTab, this.gapsTab]) b.setAttribute('aria-selected', String(b.id === tab))
+    this.chips.hidden = tab !== 'endpoints'
+    if (!again) this.list.scrollTop = 0
+    if (tab === 'gaps') this.renderGapList()
+    else if (tab === 'endpoints') this.renderEndpoints()
+    else {
+      if (!this.changes.element.isConnected) this.list.replaceChildren(this.changes.element)
+      this.changes.show()
+    }
+  }
+
+  private renderChangesTab(): void {
+    const { impact } = this.changes
+    this.changesTab.replaceChildren(this.t('ui.changes'), ...(impact ? [h('span', { className: 'count' }, String(impact.apis.length + impact.removed.length))] : []))
   }
 
   private renderHeader(project: ProjectSummary): void {
@@ -259,6 +292,8 @@ export class ListView {
     this.stats.replaceChildren(h('b', {}, project.name), ` ${this.t('ui.stats', { classes: s.javaClasses, mappers: s.mapperXml })}`)
     const count = (n: number): HTMLElement => h('span', { className: 'count' }, String(n))
     this.endpointsTab.replaceChildren(this.t('ui.endpoints'), count(s.endpoints))
+    this.renderChangesTab()
+    this.changesTab.title = this.t('changes.tab')
     this.gapsTab.replaceChildren(this.t('ui.gaps'), count(openGaps(g)))
     this.gapsTab.title = this.t('gaps.detail', { candidates: g.entryCandidates.length, uncertain: g.uncertain.length, records: g.broken.length + g.stale.length, files: g.files.length })
     this.problem.hidden = !project.storeProblem

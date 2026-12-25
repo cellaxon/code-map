@@ -2,10 +2,13 @@ import { join, relative, sep } from 'node:path'
 import * as vscode from 'vscode'
 import type { Progress } from '../core/types'
 import { affectsMap, Coalescer, Debounce, type ChangeKind } from './changes'
+import { gitFolderOf, repositoryOf } from './settings'
 import { WorkerClient } from './worker-client'
 import type { Overview, WorkerMethod, WorkerRequests } from './worker-protocol'
 
 const QUIET_MS = 1500
+/** Written by a commit, a checkout and a reset, but not when Git only looks. */
+const GIT_FILES = '{HEAD,ORIG_HEAD,COMMIT_EDITMSG}'
 
 /** The map of one workspace folder, kept up to date while the window is open. */
 export class Project implements vscode.Disposable {
@@ -18,7 +21,10 @@ export class Project implements vscode.Disposable {
   readonly onDidChange = this.changed.event
   private readonly progressed = new vscode.EventEmitter<Progress>()
   readonly onDidProgress = this.progressed.event
-  private readonly disposables: vscode.Disposable[] = [this.changed, this.progressed]
+  private readonly moved = new vscode.EventEmitter<void>()
+  /** Something was committed, or another branch is checked out. */
+  readonly onDidMove = this.moved.event
+  private readonly disposables: vscode.Disposable[] = [this.changed, this.progressed, this.moved]
   private readonly refreshes = new Coalescer<boolean>(
     async (full) => {
       const started = performance.now()
@@ -92,6 +98,12 @@ export class Project implements vscode.Disposable {
       if (affectsMap(this.relative(uri), kind)) quiet.hit()
     }
     this.disposables.push(watcher, quiet, watcher.onDidCreate(seen('create')), watcher.onDidChange(seen('change')), watcher.onDidDelete(seen('delete')))
+    const repository = repositoryOf(this.folder.uri.fsPath)
+    const git = repository && gitFolderOf(repository)
+    if (!git) return
+    const moved = new Debounce(QUIET_MS, () => this.moved.fire())
+    const head = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(git), GIT_FILES))
+    this.disposables.push(head, moved, head.onDidCreate(() => moved.hit()), head.onDidChange(() => moved.hit()))
   }
 
   dispose(): void {

@@ -1,5 +1,5 @@
-import { existsSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { existsSync, readFileSync, statSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import * as vscode from 'vscode'
 import { STORE_FILE } from '../core/records'
 import type { Requests, SettingsInfo } from '../shared/protocol'
@@ -11,6 +11,18 @@ export function repositoryOf(folder: string): string | undefined {
   for (let dir = folder; ; dir = dirname(dir)) {
     if (existsSync(join(dir, '.git'))) return dir
     if (dirname(dir) === dir) return undefined
+  }
+}
+
+/** Where Git keeps the state of a repository. In a submodule or worktree, .git is a file that names it. */
+export function gitFolderOf(repository: string): string | undefined {
+  const git = join(repository, '.git')
+  try {
+    if (statSync(git).isDirectory()) return git
+    const named = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(git, 'utf8'))?.[1]
+    return named && resolve(repository, named)
+  } catch {
+    return undefined
   }
 }
 

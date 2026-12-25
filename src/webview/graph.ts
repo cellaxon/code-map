@@ -1,6 +1,6 @@
 import cytoscape, { type Core, type ElementDefinition, type EventObject, type NodeSingular, type StylesheetJson } from 'cytoscape'
 import dagre from 'cytoscape-dagre'
-import type { Flow, FlowEdge, FlowNode, NodeKind } from '../core/types'
+import type { Flow, FlowEdge, FlowNode, Marks, NodeKind } from '../core/types'
 import type { Translate } from '../shared/messages'
 
 cytoscape.use(dagre)
@@ -102,8 +102,8 @@ export class GraphView {
     this.panWithMiddleButton(o.container)
   }
 
-  show(id: string, flow: Flow, view?: View): void {
-    const elements = this.elements(flow)
+  show(id: string, flow: Flow, marks?: Marks, view?: View): void {
+    const elements = this.elements(flow, marks)
     this.key = id
     this.cy.batch(() => {
       this.cy.elements().remove()
@@ -243,8 +243,9 @@ export class GraphView {
     this.positions.set(`${this.direction} ${this.key}`, Object.fromEntries(this.cy.nodes().map((n) => [n.id(), { ...n.position() }])))
   }
 
-  private elements(flow: Flow): ElementDefinition[] {
+  private elements(flow: Flow, marks: Marks = { changed: [], near: [] }): ElementDefinition[] {
     const { t } = this.o
+    const [changed, near] = [new Set(marks.changed), new Set(marks.near)]
     const fit = fitter(getComputedStyle(document.body).fontFamily)
     const called = new Set(flow.edges.filter((e) => !e.io).map((e) => e.to))
     // A type that is both the request body and a stored entity keeps one position: drop its request edge.
@@ -252,10 +253,10 @@ export class GraphView {
     return [
       ...flow.nodes.map((n): ElementDefinition => {
         const remark = n.note || n.kind === 'sql' ? describe(t, n) : ''
-        const second = [n.io ? t(`io.${n.io}`) : t(`kind.${n.kind}`), n.op && n.op !== 'unknown' && t(`op.${n.op}`), remark].filter(Boolean).join(' · ')
+        const second = [changed.has(n.id) && t('changes.code.changed'), n.io ? t(`io.${n.io}`) : t(`kind.${n.kind}`), n.op && n.op !== 'unknown' && t(`op.${n.op}`), remark].filter(Boolean).join(' · ')
         return {
           group: 'nodes',
-          data: { id: n.id, kind: n.kind, op: n.op, uncertain: !!n.uncertain, stale: !!n.stale, added: !!n.source, text: `${fit(n.label)}\n${fit(second)}`, node: n },
+          data: { id: n.id, kind: n.kind, op: n.op, uncertain: !!n.uncertain, stale: !!n.stale, added: !!n.source, changed: changed.has(n.id), near: near.has(n.id), text: `${fit(n.label)}\n${fit(second)}`, node: n },
         }
       }),
       ...edges.map(
@@ -303,6 +304,9 @@ export class GraphView {
       { selector: 'node[?uncertain]', style: { 'border-style': 'dashed', 'border-width': 1.5, 'border-color': css('--doubt') } },
       { selector: 'node[?added]', style: { 'border-width': 2, 'border-color': css('--accent') } },
       { selector: 'node[?stale]', style: { 'border-color': css('--doubt') } },
+      // A halo: the border already tells other things.
+      { selector: 'node[?changed]', style: { 'underlay-color': css('--changed'), 'underlay-opacity': 0.75, 'underlay-padding': 4, 'underlay-shape': 'round-rectangle' } },
+      { selector: 'node[?near]', style: { 'underlay-color': css('--changed'), 'underlay-opacity': 0.3, 'underlay-padding': 4, 'underlay-shape': 'round-rectangle' } },
       { selector: 'node:selected', style: { 'border-width': 2.5, 'border-style': 'solid', 'border-color': css('--accent') } },
       { selector: 'node:active, edge:active', style: { 'overlay-opacity': 0 } },
       {
@@ -327,6 +331,8 @@ export class GraphView {
       { selector: 'edge[?confirmed]', style: { width: 1.6 } },
       { selector: 'edge[?stale]', style: { 'line-style': 'dashed', ...line('--doubt') } },
       { selector: '.dim', style: { opacity: 0.22 } },
+      // The underlay would show through a faded node, and these are what one looks for.
+      { selector: 'node.dim[?changed], node.dim[?near]', style: { opacity: 1 } },
     ] as StylesheetJson
   }
 

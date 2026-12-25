@@ -268,7 +268,10 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     }),
     vscode.window.onDidChangeActiveTextEditor(() => cursorMoved.hit()),
     registerMcpServers(buildFolders, mcpChanged.event, dist, version, locale),
-    vscode.workspace.onDidGrantWorkspaceTrust(() => mcpChanged.fire()),
+    vscode.workspace.onDidGrantWorkspaceTrust(() => {
+      mcpChanged.fire()
+      sidebar.send({ event: 'repository' })
+    }),
     vscode.workspace.onDidChangeWorkspaceFolders(({ removed }) => {
       for (const f of removed) {
         const key = f.uri.toString()

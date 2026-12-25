@@ -1,4 +1,4 @@
-import { type EndpointRef, type Flow, type FlowEdge, type FlowNode, type ProjectSummary, type RecordInfo, type TypeRef } from '../core/types'
+import { type EndpointRef, type Flow, type FlowEdge, type FlowNode, type Marks, type ProjectSummary, type RecordInfo, type TypeRef } from '../core/types'
 import { errorText, toLocale, translator } from '../shared/messages'
 import { h, icon, iconButton } from './dom'
 import { describe, GraphView, type Direction, type View } from './graph'
@@ -33,6 +33,8 @@ let current = saved.endpoint
 let selected: string | undefined
 const flows = new Map<string, Promise<Flow>>()
 let shownFlow: Flow | undefined
+/** Changed code, once an API was picked among those it affects. */
+let marks: Marks | undefined
 
 // --- page ----------------------------------------------------------------------------------------------
 
@@ -77,8 +79,8 @@ const list = host.preview
       host,
       t,
       saved,
-      onEndpoint: (id) => run(showEndpoint(id)),
-      onCode: (item) => run(showNode(item)),
+      onEndpoint: (id, at) => run(showTarget({ endpoint: id, ...at })),
+      onCode: (item, marks) => run(showTarget({ code: item, ...(marks ? { marks } : {}) })),
       onRecord: (r) => detail.replaceChildren(recordBox(r)),
       onOpen: (file, line) => run(openAt(file, line)),
       onHover: (id) => void loadFlow(id).catch(() => undefined),
@@ -159,7 +161,12 @@ async function travel(step: number): Promise<void> {
 
 function renderLegend(flow: Flow): void {
   legend.replaceChildren(
-    ...[flow.edges.some((e) => e.uncertain) && h('span', { className: 'line doubt' }, t('ui.legend.uncertain')), flow.edges.some((e) => e.source) && h('span', { className: 'line added' }, t('ui.legend.added'))].filter((x): x is HTMLElement => !!x),
+    ...[
+      flow.nodes.some((n) => marks?.changed.includes(n.id)) && h('span', { className: 'line changed' }, t('ui.legend.changed')),
+      flow.nodes.some((n) => marks?.near.includes(n.id)) && h('span', { className: 'line near' }, t('ui.legend.near')),
+      flow.edges.some((e) => e.uncertain) && h('span', { className: 'line doubt' }, t('ui.legend.uncertain')),
+      flow.edges.some((e) => e.source) && h('span', { className: 'line added' }, t('ui.legend.added')),
+    ].filter((x): x is HTMLElement => !!x),
   )
 }
 
@@ -174,7 +181,7 @@ async function showEndpoint(id: string, options: { node?: string; view?: View } 
   shownFlow = flow
   heading.replaceChildren(httpTag(endpoint.http), ` ${endpoint.path}`)
   renderLegend(flow)
-  graph.show(id, flow, options.view)
+  graph.show(id, flow, marks, options.view)
   const node = flow.nodes.find((n) => n.id === options.node) ?? flow.nodes.find((n) => n.kind === 'controller') ?? flow.nodes[0]
   visit({ endpoint: id, ...(node ? { node: node.id } : {}) })
   if (node) {
@@ -361,6 +368,7 @@ async function showFirst(): Promise<void> {
 
 /** Shows what was picked in the side bar or in the editor. */
 async function showTarget(target: ShowTarget): Promise<void> {
+  if ('endpoint' in target) marks = target.marks
   if ('endpoint' in target) return showEndpoint(target.endpoint, target.node ? { node: target.node } : {})
   // The details are all there is to see of these.
   if (layout.closed) arrange({ closed: false })

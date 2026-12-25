@@ -30,11 +30,11 @@ const list = new ListView({
   host,
   t,
   saved: (host.loadState() ?? {}) as ListState,
-  onEndpoint: (id) => {
+  onEndpoint: (id, at) => {
     list.mark(id)
-    run(show({ endpoint: id }))
+    run(show({ endpoint: id, ...at }))
   },
-  onCode: (code) => run(show({ code })),
+  onCode: (code, marks) => run(show({ code, ...(marks ? { marks } : {}) })),
   // One after the other: the file opens beside the map.
   onRecord: (r) => run(show({ record: r.id }).then(() => host.request('open', { file: r.file, line: r.line }))),
   onFill: () => run(host.request('fill', {})),
@@ -65,6 +65,7 @@ async function reload(): Promise<void> {
 
 host.onEvent((e) => {
   if (e.event === 'changed') run(reload())
+  else if (e.event === 'repository') list.compareAgain()
   else if (e.event === 'current') list.mark(e.endpoint)
   else if (e.event === 'method') showMethod(e.method)
   else if (e.event === 'page') run(pages.open(e.page))

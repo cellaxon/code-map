@@ -1,11 +1,13 @@
 // Runs inside the extension host of a real VS Code; see run.mjs.
 import * as assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import * as vscode from 'vscode'
 import type { TestApi } from '../../src/extension/extension'
 import { PageLink } from '../../src/extension/page-link'
 import type { Project } from '../../src/extension/project'
+import type { Impact } from '../../src/core/types'
 import type { RequestMessage, SettingsInfo } from '../../src/shared/protocol'
 
 const report = (line: string): void => appendFileSync(process.env.CODEMAP_TEST_REPORT ?? 'report.txt', `${line}\n`)
@@ -129,7 +131,7 @@ const trusted: Record<string, () => Promise<void>> = {
     let fails = true
     const changed = new vscode.EventEmitter<void>()
     const page = { html: '', cspSource: '', options: {}, asWebviewUri: (u: vscode.Uri) => u, onDidReceiveMessage: () => ({ dispose: () => undefined }), postMessage: async (m: object) => sent.push(m) }
-    const stub = { folder: project.folder, onDidChange: changed.event, onDidProgress: project.onDidProgress, request: async () => (fails ? Promise.reject(new Error('no')) : {}) }
+    const stub = { folder: project.folder, onDidChange: changed.event, onDidMove: project.onDidMove, onDidProgress: project.onDidProgress, request: async () => (fails ? Promise.reject(new Error('no')) : {}) }
     const known = only(api.panels.values()).link as unknown as { context: never }
     const link = new PageLink(page as unknown as vscode.Webview, 'main', stub as unknown as Project, known.context)
     await link.receive({ id: 1, method: 'project', params: {} })
@@ -168,6 +170,26 @@ const trusted: Record<string, () => Promise<void>> = {
     rmSync(folder, { recursive: true })
     await until('the endpoint to go', () => project.overview?.endpoints === before)
   },
+  'tells which APIs a change affects, and notices a commit': async () => {
+    const api = await start()
+    const [, project] = only(api.projects)
+    const { link, answers } = answersOf(api.sidebar.link)
+    const file = join(root(), JAVA, 'OrderService.java')
+    const before = readFileSync(file, 'utf8')
+    writeFileSync(file, before.replace('orderMapper.selectOrder(id)', 'orderMapper.selectOrder(id + 1)'))
+    await link.receive({ id: -1, method: 'impact', params: { base: '' } })
+    const impact = answers.at(-1) as Impact
+    assert.deepEqual(impact.code.map((c) => c.label), ['OrderService.find'])
+    assert.deepEqual(impact.apis.map((e) => `${e.http} ${e.path}`), ['GET /orders/{id}'])
+    let moved = 0
+    const listener = project.onDidMove(() => moved++)
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qam', 'x'], { cwd: root() })
+    await until('the commit to be noticed', () => moved)
+    listener.dispose()
+    await link.receive({ id: -2, method: 'impact', params: { base: '' } })
+    assert.deepEqual((answers.at(-1) as Impact).code, [])
+    writeFileSync(file, before)
+  },
   'tells how many files have been read': async () => {
     const api = await start()
     const [, project] = only(api.projects)
@@ -201,7 +223,7 @@ const trusted: Record<string, () => Promise<void>> = {
     // The servers become known some time after activation, and starting an unknown one does nothing.
     const retry = setInterval(() => void startServers(), 1000)
     const name = await until('the tools', () => mcpTools().find((n) => n.endsWith('list_endpoints'))).finally(() => clearInterval(retry))
-    assert.equal(mcpTools().length, 7)
+    assert.equal(mcpTools().length, 8)
     const result = await vscode.lm.invokeTool(name, { input: {}, toolInvocationToken: undefined })
     const text = result.content.map((c) => (c instanceof vscode.LanguageModelTextPart ? c.value : '')).join('')
     assert.match(text, /\/orders/)
@@ -222,6 +244,11 @@ const untrusted: Record<string, () => Promise<void>> = {
     await until('the overview', () => project.overview)
     await Promise.race([startServers(), new Promise((r) => setTimeout(r, 5000))])
     assert.deepEqual(mcpTools(), [])
+    await vscode.commands.executeCommand('codemap.openMap')
+    const link = await until('the list', () => api.sidebar.link)
+    const { answers } = answersOf(link)
+    await link.receive({ id: -1, method: 'impact', params: { base: '' } })
+    assert.deepEqual(answers, [])
   },
 }
 
