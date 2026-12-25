@@ -34,7 +34,7 @@ const BOXED: Record<string, string> = {
 }
 const SCALARS = new Set([...NUMERIC, 'boolean', 'String'])
 const VAGUE_EVENTS = new Set(['Object', 'ApplicationEvent', 'Serializable'])
-const SUPERTYPES_OF_ANYTHING = new Set(['Object', 'Serializable', 'Comparable', 'Cloneable'])
+export const SUPERTYPES_OF_ANYTHING = new Set(['Object', 'Serializable', 'Comparable', 'Cloneable'])
 
 export type Terminal =
   | { kind: 'jdbc'; api: string; op: 'read' | 'write' | 'unknown'; sql?: string; entity?: ClassInfo }
@@ -59,6 +59,8 @@ export interface ResolvedCall {
   noImpl?: boolean
   /** The receiver's type could not be inferred, so the call leads nowhere on the map. */
   unknownReceiver?: boolean
+  /** With an unknown receiver: a library made it without being given anything of the project, so its class is one of the library's. */
+  fromLibrary?: boolean
   /** An event is published, and the targets are its listeners. */
   event?: {
     /** Listeners that hear only some of the events this may be. */
@@ -277,10 +279,28 @@ export class Resolver {
     return UNSURE
   }
 
-  private returnType(x: Match): RType | null {
+  private returnType(x: Match, call: CallData, m: MethodInfo): RType | null {
     const { method } = x
     if (method.name === '<init>' || !method.ret || method.ret === 'void') return null
-    return this.program.resolveType(method.ret, method.owner, method, x.bindings)
+    const bindings = method.typeParams.length ? this.inferred(x, call, m) : x.bindings
+    return this.program.resolveType(method.ret, method.owner, method, bindings)
+  }
+
+  /** Adds the type parameters of a generic method, as the arguments give them: T of `<T> T proxyOf(T target)`. */
+  private inferred({ method, bindings }: Match, call: CallData, m: MethodInfo): Map<string, RType> {
+    const out = new Map(bindings)
+    for (const p of method.typeParams) out.delete(p)
+    const known = new Map(out)
+    const bind = (param: RType, arg: RType): void => {
+      if (param.typeVar && method.typeParams.includes(param.base)) {
+        if (!out.has(param.base) && arg.dims >= param.dims) out.set(param.base, { ...arg, dims: arg.dims - param.dims })
+      } else if (param.base === arg.base && param.args.length === arg.args.length) param.args.forEach((p, i) => bind(p, arg.args[i] as RType))
+    }
+    method.params.forEach((p, i) => {
+      const arg = p.varargs ? null : this.typeOf(call.args[i], m)
+      if (arg) bind(this.program.resolveType(p.type, method.owner, method, known), arg)
+    })
+    return out
   }
 
   // --- calls -------------------------------------------------------------------------------------------
@@ -289,13 +309,34 @@ export class Resolver {
     const res: ResolvedCall = { name: call.name, line: call.line, targets: [], ret: null }
     if (!call.obj) return this.resolveUnqualified(call, m, res)
     const on = this.typeOf(call.obj, m)
-    if (!on) return { ...res, unknownReceiver: true }
+    if (!on) return { ...res, unknownReceiver: true, ...(this.isFromLibrary(call.obj, m) ? { fromLibrary: true } : {}) }
     if (call.obj.k === 'super') {
       const found = this.matches(on, call, m, true)
       const plus = !found.length && this.program.plus(on)
-      return plus ? this.inherited(plus, selfType(m.owner), call, res) : this.finish(res, found)
+      return plus ? this.inherited(plus, selfType(m.owner), call, res) : this.finish(res, found, call, m)
     }
     return this.resolveOn(on, call, m, res)
+  }
+
+  /** The result of a library call that no argument or type argument ties to the project. */
+  private isFromLibrary(e: Expr | undefined, m: MethodInfo): boolean {
+    if (e?.k === 'local') {
+      const local = m.locals[e.i]
+      return !!local && !local.type && this.isFromLibrary(local.init, m)
+    }
+    const call = e?.k === 'call' ? m.calls[e.i] : undefined
+    if (!call?.obj) return false
+    const on = this.typeOf(call.obj, m)
+    // Without its full name, a class may just as well be one of the project that was not found.
+    if (on ? !on.fqn || this.isOfProject(on) : !this.isFromLibrary(call.obj, m)) return false
+    return call.args.every((a) => {
+      const t = this.typeOf(a, m)
+      return t ? !this.isOfProject(t) : this.isFromLibrary(a, m)
+    })
+  }
+
+  private isOfProject(t: RType): boolean {
+    return !!t.cls || !!t.typeVar || this.program.isMissing(t) || t.args.some((a) => this.isOfProject(a))
   }
 
   /** foo(): a method of this class, of an enclosing class, or a static import. */
@@ -348,12 +389,12 @@ export class Resolver {
     if (role === 'mapper' || role === 'repository') {
       const [first] = declared
       if (!first && (OBJECT_METHODS.has(call.name) || (role === 'mapper' && startsChain(call.name, call.argc)))) return res
-      const ret = first ? this.returnType(first) : role === 'repository' ? repositoryResult(call.name, program.repositoryEntity(cls)) : libraryResultOf(call.name, program.plus(on)?.entity)
+      const ret = first ? this.returnType(first, call, m) : role === 'repository' ? repositoryResult(call.name, program.repositoryEntity(cls)) : libraryResultOf(call.name, program.plus(on)?.entity)
       let op: 'read' | 'write' | undefined
       if (first?.method.hasBody) {
         // A default method. One of a generic base works on whatever table the interface that is called has.
         if (first.method.owner.typeParams.length) op = this.throughSelf(on, first.method)
-        if (!op) return this.finish(res, declared.filter((x) => x.method.hasBody))
+        if (!op) return this.finish(res, declared.filter((x) => x.method.hasBody), call, m)
       }
       return { ...res, terminal: { kind: role, cls, ...(first ? { decl: first.method } : {}), ...(op ? { op } : {}) }, ret }
     }
@@ -373,10 +414,10 @@ export class Resolver {
     // A chain of the project's own, built on the wrappers of MyBatis-Plus: its table is in its type.
     const entity = on.args.find((a) => a.cls && program.role(a.cls) === 'entity')?.cls
     const op = entity && declared[0]?.method.hasBody && isWrapper(program.libraryTypes(on)) && this.throughSelf(on, declared[0].method)
-    if (op) return { ...res, terminal: { kind: 'jdbc', api: cls.name, op, entity }, ret: this.returnType(declared[0] as Match) }
+    if (op) return { ...res, terminal: { kind: 'jdbc', api: cls.name, op, entity }, ret: this.returnType(declared[0] as Match, call, m) }
     if (cls.kind !== 'interface') {
       const concrete = declared.filter((x) => x.method.hasBody)
-      if (concrete.length) return this.finish(res, concrete)
+      if (concrete.length) return this.finish(res, concrete, call, m)
     }
     return this.dispatch(cls, declared, call, m, res)
   }
@@ -467,7 +508,7 @@ export class Resolver {
 
   /** An interface or abstract method: look for implementations. */
   private dispatch(cls: ClassInfo, declared: Match[], call: CallData, m: MethodInfo, res: ResolvedCall): ResolvedCall {
-    const ret = declared[0] ? this.returnType(declared[0]) : null
+    const ret = declared[0] ? this.returnType(declared[0], call, m) : null
     const all = this.program.implementersOf(cls)
     const concrete = all.filter((c) => !c.abstract)
     const targets = new Map<MethodInfo, Match>()
@@ -482,13 +523,26 @@ export class Resolver {
       const doubt = res.doubt ?? (several ? 'multipleImpl' : overload ? 'overload' : undefined)
       return { ...res, targets: [...targets.keys()], ret, ...(doubt ? { doubt } : {}) }
     }
-    const done = this.finish(res, declared)
-    return declared.some((x) => x.method.hasBody) ? done : { ...done, noImpl: true }
+    const done = this.finish(res, declared, call, m)
+    return declared.some((x) => x.method.hasBody) || [cls, ...concrete].some((c) => this.extendsLibrary(c)) ? done : { ...done, noImpl: true }
   }
 
-  private finish(res: ResolvedCall, found: Match[]): ResolvedCall {
+  /** The class may inherit an implementation from a library. What MyBatis-Plus adds is known, and works on data. */
+  private extendsLibrary(cls: ClassInfo): boolean {
+    const seen = new Set<ClassInfo>()
+    for (let c: ClassInfo | undefined = cls; c && !seen.has(c); ) {
+      seen.add(c)
+      const t = this.superType(c)
+      if (!t) return false
+      if (!t.cls) return !this.program.isMissing(t) && !this.program.plus(selfType(cls))
+      c = t.cls
+    }
+    return false
+  }
+
+  private finish(res: ResolvedCall, found: Match[], call: CallData, m: MethodInfo): ResolvedCall {
     const doubt = res.doubt ?? (found.length > 1 ? 'overload' : undefined)
-    return { ...res, targets: found.map((x) => x.method), ret: found[0] ? this.returnType(found[0]) : null, ...(doubt ? { doubt } : {}) }
+    return { ...res, targets: found.map((x) => x.method), ret: found[0] ? this.returnType(found[0], call, m) : null, ...(doubt ? { doubt } : {}) }
   }
 }
 

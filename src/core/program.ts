@@ -509,9 +509,14 @@ function commonLength(a: string[], b: string[]): number {
   return i
 }
 
+/** Packages that a project may add a class to, to replace one of the library. */
+const LIBRARY_PACKAGES = /^(?:java|javax|jakarta|org\.springframework|org\.apache|org\.hibernate|org\.mybatis|com\.baomidou)(?:\.|$)/
+
 /** The project's own package roots, to tell "ours but not parsed" from library types. */
 function projectPrefixes(classes: ClassInfo[]): string[] {
-  const packages = [...new Set(classes.map((c) => c.unit.pkg).filter(Boolean))].map((p) => p.split('.'))
+  const names = [...new Set(classes.map((c) => c.unit.pkg).filter(Boolean))]
+  const own = names.filter((p) => !LIBRARY_PACKAGES.test(p))
+  const packages = (own.length ? own : names).map((p) => p.split('.'))
   const [first] = packages
   if (!first) return []
   const common = packages.reduce((prefix, p) => prefix.slice(0, commonLength(prefix, p)), first)

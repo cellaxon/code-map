@@ -1,8 +1,8 @@
 import { selfType, SQL_ANNOTATIONS, type ClassInfo, type MethodInfo, type Program, type RType } from './program'
 import type { LinkRecord } from './records'
 import { Cascades, repositoryChange, type Change } from './cascades'
-import { plusOperation, redeclaredOperation } from './mybatis-plus'
-import { accepts, WRITE_NAME, type ResolvedCall, type Resolver, type Terminal } from './resolver'
+import { isPlusType, plusOperation, redeclaredOperation } from './mybatis-plus'
+import { accepts, SUPERTYPES_OF_ANYTHING, WRITE_NAME, type ResolvedCall, type Resolver, type Terminal } from './resolver'
 import { isDynamic, type SqlTable } from './sql-tables'
 import { tableKeys, Tables } from './tables'
 import type { FlowEdge, FlowNode, Note, TableRef, TypeRef } from './types'
@@ -12,6 +12,15 @@ const WRAPPERS = new Set([
 ])
 /** Parameters bound from something other than the request body or form. */
 const NOT_A_SPEC = new Set(['AuthenticationPrincipal', 'PathVariable', 'RequestHeader', 'CookieValue'])
+
+/** What is called on an object that only holds data. */
+const ACCESSOR = /^(?!getInstance$|getBean$)(?:(?:get|is|has)[A-Z]\w*|values|name|ordinal|hashCode|toString)$/
+const CHANGE = /^(?:set[A-Z]\w*|equals)$/
+/** Shows that a class is built from its parts or written out as bytes, as those generated from a schema are. */
+const BUILDS = /^(?:builder|newBuilder|toBuilder|parseFrom|toByteArray|toByteString)$/
+const OF_BUILT = /^(?:get[A-Z]\w*|contains[A-Z]\w*|valueOf|forNumber|getDefaultInstance)$/
+const DATA_HOLDERS = new Set(['class', 'entity'])
+const WORKER = /(?:Service|Client|Repository|Mapper|Dao|DAO|Manager|Facade|Gateway|Provider|Handler|Helper|Utils?|Api|Proxy|Adapter|Factory|Processor|Executor|Template)(?:Impl)?$/
 
 /** EntityManager methods that change an entity. */
 const ENTITY_CHANGES: Record<string, Change> = { persist: 'persist', merge: 'merge', remove: 'remove' }
@@ -50,6 +59,8 @@ export class Vertices {
   private readonly byId = new Map<string, Vertex>()
   private readonly calls = new Map<MethodInfo, ResolvedCall[]>()
   private readonly reachesData: Set<MethodInfo>
+  /** Classes without source that only hold data, such as those generated from a schema, by full name. */
+  private readonly dataTypes: Set<string>
   private useful: Uint8Array = new Uint8Array(0)
   private readonly typeCache = new Map<Vertex, TypeRef[]>()
   private readonly tables: Tables
@@ -67,6 +78,7 @@ export class Vertices {
     this.cascades = new Cascades(program, this.tables)
     for (const cls of program.classes) for (const m of cls.methods) if (m.hasBody) this.calls.set(m, resolver.calls(m))
     this.reachesData = this.computeReachesData()
+    this.dataTypes = this.computeDataTypes()
     for (const m of this.calls.keys()) this.expand(m)
     this.useful = this.computeUseful()
     this.tableKey = tableKeys(this.all.flatMap((v) => (v.uses ?? []).map((u) => u.name)))
@@ -165,6 +177,40 @@ export class Vertices {
     return seen
   }
 
+  /** Judged by the whole project: one call of another kind, or one bean that holds the class in a field, and it may do work. */
+  private computeDataTypes(): Set<string> {
+    const used = new Map<string, { type: string; calls: { name: string; argc: number }[] }>()
+    for (const [m, calls] of this.calls) {
+      calls.forEach(({ terminal, name }, i) => {
+        if (terminal?.kind !== 'missing') return
+        const use = used.get(terminal.fqn) ?? { type: terminal.type, calls: [] }
+        use.calls.push({ name, argc: m.calls[i]?.argc ?? 0 })
+        used.set(terminal.fqn, use)
+      })
+    }
+    const held = new Set<string>()
+    if (used.size) {
+      for (const cls of this.program.classes) {
+        if (DATA_HOLDERS.has(this.program.role(cls))) continue
+        for (const type of Object.values(cls.fields)) {
+          const { fqn } = this.program.resolveType(type, cls)
+          if (fqn) held.add(fqn)
+        }
+      }
+    }
+    const isData = (fqn: string, type: string, calls: { name: string; argc: number }[]): boolean => {
+      if (type === 'Builder' || type.endsWith('.Builder')) return true
+      const built = calls.some((c) => BUILDS.test(c.name))
+      return (
+        !WORKER.test(type) &&
+        (built || !held.has(fqn)) &&
+        // A method reference has -1 arguments.
+        calls.every(({ name, argc }) => (argc < 1 && ACCESSOR.test(name)) || (argc < 2 && CHANGE.test(name)) || (built && (BUILDS.test(name) || (argc < 2 && OF_BUILT.test(name)))))
+      )
+    }
+    return new Set([...used].filter(([fqn, { type, calls }]) => isData(fqn, type, calls)).map(([fqn]) => fqn))
+  }
+
   private computeUseful(): Uint8Array {
     const incoming: number[][] = this.all.map(() => [])
     for (const v of this.all) for (const a of v.out) incoming[a.to]?.push(v.index)
@@ -228,7 +274,7 @@ export class Vertices {
         this.connect(from, to, { line: call.line, ...remark })
         if (call.noImpl) this.flag(to, 'noImpl')
       }
-      if (call.terminal) this.attach(from, m, call.terminal, call.name, { line: call.line, ...doubt }, call.terminal.kind === 'jdbc' ? jdbc++ : 0)
+      if (call.terminal && !(call.terminal.kind === 'missing' && this.dataTypes.has(call.terminal.fqn))) this.attach(from, m, call.terminal, call.name, { line: call.line, ...doubt }, call.terminal.kind === 'jdbc' ? jdbc++ : 0)
       const suspects = this.suspects(call, m, i)
       if (!suspects.length) return
       const id = `unknown:${m.id}:${unknown++}`
@@ -266,11 +312,16 @@ export class Vertices {
     if (!c.unknownReceiver) return []
     const argc = m.calls[index]?.argc ?? -1
     const hits = (this.program.methodsByName.get(c.name) ?? []).filter((x) => {
-      if (!accepts(x, argc)) return false
+      if (!accepts(x, argc) || (c.fromLibrary && !this.isKnownToLibraries(x.owner))) return false
       const role = this.program.role(x.owner)
       return role === 'mapper' || role === 'repository' || this.reachesData.has(x)
     })
     return [...new Set(hits.map((x) => `${x.owner.name}.${x.name}`))]
+  }
+
+  /** A library can only hand out the project's own object under a type of the library that its class has. */
+  private isKnownToLibraries(cls: ClassInfo): boolean {
+    return this.program.libraryTypes(selfType(cls)).some((t) => !SUPERTYPES_OF_ANYTHING.has(t.base) && !isPlusType(t))
   }
 
   private attach(from: Vertex, m: MethodInfo, t: Terminal, name: string, edge: EdgeData, nth: number): void {
