@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.2
+
+- The Gaps tab lists far fewer things that cannot matter: reading, setting and building data classes without source, such as those generated from a schema, and calls on what a library returns. In one large project the uncertain items went from 2,595 to 1,105.
+- Follow calls on what a generic method passes on, such as `proxyOf(this).load()`.
+- A library is no longer taken for part of the project because the project replaces one of its classes.
+
 ## 0.3.1
 
 - An API is no longer missing from the list when its method differs from another one only in an array, such as `remove(Long)` and `remove(Long[])`.
