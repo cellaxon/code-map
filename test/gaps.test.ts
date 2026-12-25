@@ -35,3 +35,16 @@ it('reports files it could not read in full, and still uses what it can', async 
   expect(a.classesNamed('B')[0]?.methods.map((m) => m.name)).toEqual(['run'])
   expect(a.classesNamed('Ok')).toHaveLength(1)
 })
+
+it('does not take the attributes of an annotation for calls', async () => {
+  const java = `package a;
+@RestController class C {
+  private Items items;
+  @GetMapping("/x") void x(Audit audit) { if (audit.title().isEmpty()) items.all(); }
+}
+@interface Audit { String title() default ""; }
+@Mapper interface Items { @Select("select 1 from item") int all(); }`
+  const a = await analyzeAt(tempProject({ 'src/a/C.java': java }).root)
+  expect(a.graph.gaps.uncertain).toEqual([])
+  expect(a.flow(a.summary.endpoints[0]?.id ?? '').nodes.map((n) => n.label)).not.toContain('Audit.title')
+})

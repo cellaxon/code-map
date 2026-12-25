@@ -222,7 +222,7 @@ export class Vertices {
     this.calls.get(m)?.forEach((call, i) => {
       const doubt = call.doubt ? { uncertain: true, note: call.doubt } : {}
       for (const t of call.targets) {
-        if (t === m) continue
+        if (t === m || t.owner.kind === 'annotation') continue // reading an attribute calls nothing
         const to = this.method(t)
         const remark = call.event ? (call.event.possible.has(t) ? { uncertain: true, note: 'eventSubtype' as const } : { note: 'event' as const }) : doubt
         this.connect(from, to, { line: call.line, ...remark })
