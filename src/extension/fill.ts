@@ -1,8 +1,9 @@
 // Starts an agent that fills in what the analysis could not follow.
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
-import { delimiter, join } from 'node:path'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import * as vscode from 'vscode'
+import { findProgram } from '../core/find-program'
 import type { Locale, Translate } from '../shared/messages'
 import { CMD, NOT_FROM_HERE } from '../shared/windows'
 import { mcpServer } from './mcp-provider'
@@ -10,12 +11,6 @@ import { mcpServer } from './mcp-provider'
 const SERVER = 'code-map'
 /** All but removing records: that stays a question to the user. */
 const ALLOWED = ['list_endpoints', 'trace_endpoint', 'find_usages', 'list_gaps', 'add_entry_point', 'add_link'].map((tool) => `mcp__${SERVER}__${tool}`)
-
-function findProgram(name: string): string | undefined {
-  const names = process.platform === 'win32' ? [`${name}.exe`, `${name}.cmd`] : [name]
-  const folders = (process.env.PATH ?? '').split(delimiter).filter(Boolean)
-  return folders.flatMap((f) => names.map((n) => join(f, n))).find((file) => existsSync(file))
-}
 
 export interface FillContext {
   dist: string

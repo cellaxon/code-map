@@ -15,7 +15,7 @@ import { ALTERNATIVE } from './sql-tables'
 /** Without a prototype: looking up a Java name such as "toString" must not find a method of Object. */
 const nameTable = <T = string>(): Record<string, T> => Object.create(null) as Record<string, T>
 
-const CLASS_KIND: Record<string, ClassKind> = {
+export const CLASS_KIND: Record<string, ClassKind> = {
   class_declaration: 'class',
   interface_declaration: 'interface',
   record_declaration: 'record',
@@ -54,21 +54,24 @@ const STRING_TYPES = new Set(['String', 'var', 'StringBuilder', 'StringBuffer'])
 /** Text put together from more than this is not SQL that could be told apart. */
 const MAX_TEXT = 50_000
 
-const kids = (n: Node): Node[] => n.namedChildren.filter((c): c is Node => c !== null)
-const lineOf = (n: Node): number => n.startPosition.row + 1
-const isComment = (n: Node): boolean => n.type === 'line_comment' || n.type === 'block_comment'
+export const kids = (n: Node): Node[] => n.namedChildren.filter((c): c is Node => c !== null)
+export const lineOf = (n: Node): number => n.startPosition.row + 1
+export const isComment = (n: Node): boolean => n.type === 'line_comment' || n.type === 'block_comment'
 
-export function extractJava(parser: Parser, file: string, source: string): JavaFileData {
+/** Hands the syntax tree of a source to `read`, which must not keep any of its nodes. */
+export function parseJava<T>(parser: Parser, source: string, read: (root: Node) => T): T {
   const tree = parser.parse(source)
   if (!tree) throw new Error('parser returned no tree')
   try {
-    return extractFile(tree.rootNode, file)
+    return read(tree.rootNode)
   } finally {
     tree.delete()
   }
 }
 
-function extractFile(root: Node, file: string): JavaFileData {
+export const extractJava = (parser: Parser, file: string, source: string): JavaFileData => parseJava(parser, source, (root) => extractFile(root, file))
+
+export function extractFile(root: Node, file: string): JavaFileData {
   const data: JavaFileData = { file, pkg: '', imports: nameTable(), stars: [], statics: nameTable(), staticStars: [], classes: [] }
   const top = kids(root)
   for (const n of top) {
@@ -104,8 +107,8 @@ function annotationValues(v: Node): string[] {
   return v.type === 'element_value_array_initializer' ? kids(v).filter((c) => !isComment(c)).map((c) => c.text) : [v.text]
 }
 
-const isAnnotation = (n: Node): boolean => n.type === 'annotation' || n.type === 'marker_annotation'
-const annotationName = (a: Node): string => a.childForFieldName('name')?.text.split('.').pop() ?? ''
+export const isAnnotation = (n: Node): boolean => n.type === 'annotation' || n.type === 'marker_annotation'
+export const annotationName = (a: Node): string => a.childForFieldName('name')?.text.split('.').pop() ?? ''
 
 /** The annotations inside a container such as @Schedules({@Scheduled(...), @Scheduled(...)}). */
 function repeated(a: Node): Node[] {
@@ -209,7 +212,7 @@ function declareClass(n: Node, outer: string | undefined, data: JavaFileData): v
   }
 }
 
-function paramsOf(list: Node | null): ParamData[] {
+export function paramsOf(list: Node | null): ParamData[] {
   const out: ParamData[] = []
   for (const p of list ? kids(list) : []) {
     if (p.type === 'spread_parameter') {

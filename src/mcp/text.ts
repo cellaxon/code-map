@@ -8,6 +8,9 @@ const en = {
   traceEndpoint:
     'The call path of one endpoint: controller → service → mapper or repository → where it is specified (mapper XML statement, entity, request and response DTO). Every line has file:line. endpoint looks like "GET /articles/{slug}", or is a part of a line of list_endpoints.',
   findUsages: 'Finds the endpoints that pass through a class, method, mapper statement id, entity, DTO or file (the impact of a change), and those that read or write a database table. name is a part of the name.',
+  findImpact:
+    'Finds the endpoints that the changed code affects: the uncommitted changes, or with base everything that differs from where the current branch left that branch. Lists affected, new, moved and removed endpoints, the changed methods, SQL and types, and changed files that are not followed. Comments and formatting do not count. Use it before a commit or for a review, then trace_endpoint for details.',
+  argBase: 'Branch or commit to compare with, for example "origin/main". Without it the last commit',
   listGaps:
     'What the map does not know: methods that lead to data access but that no known entry point reaches (possibly filters, validators, GraphQL, event listeners), uncertain connections, and records that are broken or need another look. Read the code first, then fill the gaps with add_entry_point or add_link.',
   addEntryPoint:
@@ -45,6 +48,12 @@ const en = {
   hStale: '## Records to check again: {count} (the evidence changed after they were recorded)',
   hFiles: '## Files not read in full: {count}',
   hUnused: '## SQL statements that nothing calls: {count}',
+  hAffected: '## Affected endpoints: {count}',
+  hRemoved: '## Removed endpoints: {count}',
+  hChanged: '## Changed code: {count}',
+  hOthers: '## Changed files that are not followed: {count}',
+  moreLines: '... and {count} more',
+  noChanges: 'There are no uncommitted changes. Pass base to compare with a branch.',
   noGaps: 'No known gaps.',
   recorded: 'Recorded',
   evidence: 'evidence',
@@ -59,6 +68,9 @@ const ko: McpText = {
   traceEndpoint:
     '엔드포인트 하나의 호출 경로: 컨트롤러 → 서비스 → Mapper/Repository → 명세 파일(Mapper XML 구문, 엔티티, 요청·응답 DTO). 줄마다 file:line. endpoint는 "GET /articles/{slug}" 형식 또는 list_endpoints 줄의 일부.',
   findUsages: '클래스·메서드·Mapper 구문 id·엔티티·DTO·파일 이름으로 그것을 거치는 엔드포인트를, 테이블 이름으로 그 테이블을 읽거나 쓰는 엔드포인트를 찾는다(변경 영향 범위). name은 부분 문자열.',
+  findImpact:
+    '바뀐 코드가 영향을 주는 엔드포인트를 찾는다. 기본은 커밋하지 않은 변경이고, base를 주면 현재 브랜치가 그 브랜치에서 갈라진 뒤의 모든 변경이다. 영향받는·새로 생긴·주소가 바뀐·없어진 엔드포인트와 바뀐 메서드·SQL·타입, 따라가지 못한 파일을 보여 준다. 주석과 서식은 세지 않는다. 커밋 전이나 리뷰할 때 쓰고, 자세한 경로는 trace_endpoint로 본다.',
+  argBase: '비교할 브랜치나 커밋. 예: "origin/main". 없으면 마지막 커밋',
   listGaps:
     '지도의 빈 곳 목록. 정적 분석이 스스로 찾은 것: 데이터 접근 코드에 닿지만 알려진 진입점에서 닿지 않는 메서드(필터·검증기·GraphQL·이벤트 리스너일 가능성), 불확실한 연결, 깨지거나 재확인이 필요한 기록. 코드를 읽어 확인한 뒤 add_entry_point나 add_link로 채운다.',
   addEntryPoint:
@@ -95,6 +107,12 @@ const ko: McpText = {
   hStale: '## 재확인 필요 {count}개 (기록한 뒤 근거가 바뀜)',
   hFiles: '## 다 읽지 못한 파일 {count}개',
   hUnused: '## 호출하는 곳이 없는 SQL 구문 {count}개',
+  hAffected: '## 영향받는 엔드포인트 {count}개',
+  hRemoved: '## 없어진 엔드포인트 {count}개',
+  hChanged: '## 바뀐 코드 {count}개',
+  hOthers: '## 바뀌었지만 따라가지 못한 파일 {count}개',
+  moreLines: '... 외 {count}개',
+  noChanges: '커밋하지 않은 변경이 없습니다. 브랜치와 비교하려면 base를 주세요.',
   noGaps: '알려진 빈 곳이 없습니다.',
   recorded: '기록함',
   evidence: '근거',

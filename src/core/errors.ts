@@ -18,6 +18,11 @@ export type ErrorCode =
   | 'storeBusy'
   | 'unknownEndpoint'
   | 'unknownFile'
+  | 'gitMissing'
+  | 'gitNoRepository'
+  | 'gitNoRef'
+  | 'gitNoBase'
+  | 'gitFailed'
 
 /** An error meant for the user or the agent; the text for each code lives in shared/messages.ts. */
 export class CodeMapError extends Error {

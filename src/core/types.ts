@@ -209,6 +209,47 @@ export interface TableInfo {
   reach: (EndpointRef & { op: 'read' | 'write'; /** Only together with another table. */ along?: boolean; /** The first of these uses in its path. */ node: string })[]
 }
 
+/** Code that differs from an earlier version. */
+export interface ChangedCode extends TypeRef {
+  /** The ID is empty when no node of the map stands for it. */
+  id: string
+  change: 'added' | 'changed' | 'removed'
+  /** Names of the fields, when it is about those of a class. */
+  detail?: string
+  /** How many APIs it affects. */
+  apis: number
+}
+export interface AffectedApi extends EndpointRef {
+  writes: boolean
+  /** moved: it is called in another way than before, see `was`. */
+  state?: 'added' | 'moved'
+  was?: string
+  /** Affected only if an uncertain connection holds. */
+  uncertain?: boolean
+  /** The changes on its path, as indices into the list of changed code. */
+  by: number[]
+  /** The first of them in its path. */
+  node?: string
+}
+/** Nodes to mark on the map. */
+export interface Marks {
+  changed: string[]
+  /** They call changed code that has no node of its own. */
+  near: string[]
+}
+export interface Impact {
+  /** The branch it is compared with, or empty for the last commit. */
+  base: string
+  /** Branches to choose from. */
+  bases: string[]
+  apis: AffectedApi[]
+  removed: EndpointRef[]
+  code: ChangedCode[]
+  /** Changed files that are not analysed. */
+  others: string[]
+  marks: Marks
+}
+
 /** Code that is part of some path, found by name. */
 export interface FoundCode {
   /** At most as many as asked for, best matches first. */

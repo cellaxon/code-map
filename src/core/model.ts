@@ -133,4 +133,16 @@ export interface MapperFileData {
   statements: StatementData[]
   /** Reusable parts, <sql id="...">, by ID. */
   fragments: [id: string, sql: string][]
+  elements: MapperElement[]
+}
+
+/** A statement, a reusable part or a result map: what can change and what else that touches. */
+export interface MapperElement {
+  /** Kind and full ID, such as "map:shop.OrderMapper.order". */
+  key: string
+  tag: string
+  id: string
+  line: number
+  /** Keys of the elements it uses. */
+  uses: string[]
 }

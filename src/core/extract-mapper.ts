@@ -1,9 +1,12 @@
-import type { MapperFileData, StatementData } from './model'
+import type { MapperElement, MapperFileData, StatementData } from './model'
 import { ALTERNATIVE } from './sql-tables'
 
 const ATTRS = String.raw`((?:"[^"]*"|'[^']*'|[^>"'])*)`
 const MAPPER = new RegExp(String.raw`<mapper\b${ATTRS}>`)
 const STATEMENT = new RegExp(String.raw`<(select|insert|update|delete|sql)\b${ATTRS}>`, 'g')
+const ELEMENT = new RegExp(String.raw`<(select|insert|update|delete|sql|resultMap|parameterMap)\b${ATTRS}>`, 'g')
+/** Attributes that name another element, and its kind. */
+const USES: [name: string, kind: string][] = [['refid', 'sql'], ['resultMap', 'map'], ['extends', 'map'], ['parameterMap', 'map'], ['select', 'statement']]
 const EMPTY_INCLUDE = new RegExp(String.raw`<include\b((?:"[^"]*"|'[^']*'|[^>"'/])*)/>`, 'g')
 const INCLUDE = new RegExp(String.raw`<include\b${ATTRS}>([\s\S]*?)</include\s*>`, 'g')
 const PROPERTY = new RegExp(String.raw`<property\b${ATTRS}>`, 'g')
@@ -77,5 +80,38 @@ export function extractMapper(file: string, source: string): MapperFileData | nu
     if (tag === 'sql') fragments.push([id, sql])
     else statements.push({ id, tag: tag as StatementData['tag'], line, sql })
   }
-  return { file, namespace, statements, fragments }
+  return { file, namespace, statements, fragments, elements: elementsOf(text, namespace).map(({ from: _, to: __, ...e }) => e) }
+}
+
+const kindOf = (tag: string): string => (tag === 'sql' ? 'sql' : tag.endsWith('Map') ? 'map' : 'statement')
+
+/** `text` must be readable; the offsets are the same as in the source. */
+function elementsOf(text: string, namespace: string): (MapperElement & { from: number; to: number })[] {
+  const out: (MapperElement & { from: number; to: number })[] = []
+  let line = 1
+  let at = 0
+  const full = (id: string): string => (id.includes('.') ? id : `${namespace}.${id}`)
+  for (const m of text.matchAll(ELEMENT)) {
+    for (; at < m.index; at++) if (text.charCodeAt(at) === 10) line++
+    const [all, tag = '', attrs = ''] = m
+    const id = attribute(attrs, 'id')
+    if (!id) continue
+    const from = m.index
+    const close = attrs.trimEnd().endsWith('/') ? from + all.length : text.indexOf(`</${tag}`, from)
+    const to = close < 0 ? text.length : close
+    const uses = new Set<string>()
+    for (const [, , , inner = ''] of text.slice(from, to).matchAll(TAG)) {
+      for (const [name, kind] of USES) for (const used of (attribute(inner, name) ?? '').split(',')) if (used.trim()) uses.add(`${kind}:${full(used.trim())}`)
+    }
+    out.push({ key: `${kindOf(tag)}:${namespace}.${id}`, tag, id, line, uses: [...uses], from, to })
+  }
+  return out
+}
+
+/** The elements of a mapper file with their source, without comments and line breaks; none when it is not a mapper. */
+export function mapperParts(source: string): (Pick<MapperElement, 'key' | 'tag' | 'id' | 'line'> & { text: string })[] {
+  const text = readable(source)
+  const namespace = attribute(MAPPER.exec(text)?.[1] ?? '', 'namespace')
+  if (!namespace) return []
+  return elementsOf(text, namespace).map(({ key, tag, id, line, from, to }) => ({ key, tag, id, line, text: source.slice(from, to).replace(/<!--[\s\S]*?-->/g, ' ').replace(/\s+/g, ' ').trim() }))
 }

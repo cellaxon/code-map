@@ -51,6 +51,7 @@ it('answers the handshake before the project is analysed', async () => {
     'list_endpoints',
     'trace_endpoint',
     'find_usages',
+    'find_impact',
     'list_gaps',
     'add_entry_point',
     'add_link',

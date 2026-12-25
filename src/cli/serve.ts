@@ -60,7 +60,7 @@ export function startServer(o: ServeOptions): Promise<string> {
       if (method === 'open') {
         const { file, line } = knownFile(analysis, params)
         o.open(join(o.session.root, file), line)
-      } else result = answer(analysis, method, params)
+      } else result = await answer(analysis, method, params)
       send(200, 'application/json', JSON.stringify({ result }))
     } catch (e) {
       send(200, 'application/json', JSON.stringify({ error: errorText(t, e) }))

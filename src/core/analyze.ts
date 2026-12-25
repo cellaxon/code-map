@@ -11,7 +11,8 @@ import { Resolver } from './resolver'
 import { listSources, loadSource, readAhead, readSource, splitLines, type SourceFile, type SourceText } from './source-files'
 import { createJavaParser } from './syntax'
 import { findTriggers } from './triggers'
-import type { EndpointRef, FileProblem, Flow, FoundCode, MethodHit, Progress, ProjectSummary, TableInfo, TypeRef } from './types'
+import { impactOf } from './impact'
+import type { EndpointRef, FileProblem, Flow, FoundCode, Impact, MethodHit, Progress, ProjectSummary, TableInfo, TypeRef } from './types'
 
 export interface AnalyzeOptions {
   /** Folder that holds web-tree-sitter.wasm and tree-sitter-java.wasm. */
@@ -144,7 +145,7 @@ export async function analyze(root: string, options: AnalyzeOptions): Promise<An
   const handlers = found.filter((h) => !h.entryType || !recorded.has(`${h.entryType}:${h.method.id}`))
   const graph = new Graph({ program, resolver: new Resolver(program), handlers, records, files: problems, ...(options.maxDepth === undefined ? {} : { maxDepth: options.maxDepth }) })
   const timings = { filesRead, extractMs: extracted - started, graphMs: performance.now() - extracted }
-  return new Analysis(root, sources, files, program, records, graph, timings, problem)
+  return new Analysis(root, options.wasmDir, sources, files, program, records, graph, timings, problem)
 }
 
 /** Matches records against the current code: follows moved lines, marks what needs another look. */
@@ -178,6 +179,7 @@ export class Analysis {
 
   constructor(
     readonly root: string,
+    readonly wasmDir: string,
     readonly sources: SourceFile[],
     private readonly files: Set<string>,
     readonly program: Program,
@@ -215,6 +217,11 @@ export class Analysis {
 
   table(id: string): TableInfo | null {
     return this.graph.table(id)
+  }
+
+  /** What the code changed since the last commit, or since it left a branch, affects. */
+  impact(base: string): Promise<Impact> {
+    return impactOf(this, base)
   }
 
   /** Finds services, mappers, SQL, tables and types by name or file. */

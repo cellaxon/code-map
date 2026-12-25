@@ -1,5 +1,5 @@
 // Messages between the map view and whatever hosts it: the extension, or the CLI's local server.
-import type { EndpointRef, Flow, FoundCode, Progress, ProjectSummary, TableInfo } from '../core/types'
+import type { EndpointRef, Flow, FoundCode, Impact, Marks, Progress, ProjectSummary, TableInfo } from '../core/types'
 import type { Layout } from './layout'
 
 export interface SourceExcerpt {
@@ -9,10 +9,10 @@ export interface SourceExcerpt {
 }
 
 export type ShowTarget =
-  /** An endpoint, optionally with one node of its path selected. */
-  | { endpoint: string; node?: string }
+  /** An endpoint, optionally with one node of its path selected and changed code marked. */
+  | { endpoint: string; node?: string; marks?: Marks }
   /** A class, mapper, statement or type found by name. */
-  | { code: FoundCode['items'][number] }
+  | { code: FoundCode['items'][number]; marks?: Marks }
   /** What an agent or a person added, by its ID. */
   | { record: string }
 
@@ -36,6 +36,8 @@ export interface Requests {
   reach: { params: { node: string }; result: EndpointRef[] }
   /** Who reads and writes a table, by its node ID; null when it is gone. */
   table: { params: { id: string }; result: TableInfo | null }
+  /** What changed code affects, compared with a branch or, without one, with the last commit. */
+  impact: { params: { base: string }; result: Impact }
   find: { params: { text: string }; result: FoundCode }
   open: { params: { file: string; line: number }; result: null }
   confirm: { params: { id: string }; result: null }
@@ -63,7 +65,7 @@ export type Method = keyof Requests
 export const VIEW_METHODS = ['show', 'shown', 'list', 'fill', 'method', 'settings', 'reveal', 'layout'] as const satisfies Method[]
 export type ViewMethod = (typeof VIEW_METHODS)[number]
 /** Requests about the project, which every host answers. */
-export const METHODS: readonly Exclude<Method, ViewMethod>[] = ['project', 'flow', 'reach', 'table', 'find', 'open', 'confirm', 'source']
+export const METHODS: readonly Exclude<Method, ViewMethod>[] = ['project', 'flow', 'reach', 'table', 'impact', 'find', 'open', 'confirm', 'source']
 
 export interface RequestMessage {
   id: number
@@ -77,6 +79,8 @@ export type HostEvent =
   | { event: 'progress'; progress: Progress }
   /** The map was recomputed. */
   | { event: 'changed' }
+  /** Something was committed, or another branch is checked out. */
+  | { event: 'repository' }
   | { event: 'show'; target: ShowTarget }
   /** The map tab now shows this endpoint; without one, it was closed. */
   | { event: 'current'; endpoint?: string }

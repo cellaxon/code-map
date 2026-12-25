@@ -107,7 +107,10 @@ export class Program {
   private readonly projectPrefixes: string[]
   private plusEntities?: Set<ClassInfo>
 
-  constructor(files: JavaFileData[], mappers: MapperFileData[]) {
+  constructor(
+    files: JavaFileData[],
+    readonly mappers: MapperFileData[],
+  ) {
     for (const unit of files) for (const c of unit.classes) this.addClass(c, unit)
     for (const same of this.byFqn.values()) if (same.length > 1) this.duplicates.push(same)
     for (const m of mappers) {

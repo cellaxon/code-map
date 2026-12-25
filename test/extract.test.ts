@@ -58,6 +58,10 @@ describe('mapper extraction', () => {
     expect(extractMapper('M.xml', xml)).toEqual({
       file: 'M.xml',
       namespace: 'a.M',
+      elements: [
+        { key: 'statement:a.M.one', tag: 'select', id: 'one', line: 5, uses: [] },
+        { key: 'statement:a.M.two', tag: 'delete', id: 'two', line: 8, uses: [] },
+      ],
       statements: [
         { id: 'one', tag: 'select', line: 5, sql: expect.stringMatching(/^select 1 /) },
         { id: 'two', tag: 'delete', line: 8, sql: '' },

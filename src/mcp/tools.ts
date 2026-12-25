@@ -11,7 +11,7 @@ export interface Tool {
   description: string
   inputSchema: { type: 'object'; properties: Record<string, unknown>; required?: string[] }
   annotations: { readOnlyHint: boolean; destructiveHint?: boolean }
-  run: (analysis: Analysis, args: Record<string, unknown>) => string
+  run: (analysis: Analysis, args: Record<string, unknown>) => string | Promise<string>
 }
 
 const text = (v: unknown): string => (typeof v === 'string' ? v : v === undefined || v === null ? '' : String(v))
@@ -22,6 +22,8 @@ const short = (methodId: string): string => {
 }
 const MAX_USAGES = 40
 const MAX_TRACES = 3
+/** APIs, and changes, listed by find_impact. */
+const MAX_IMPACT = 100
 /** Lines per section of list_gaps: large projects have hundreds, more than an agent can take in at once. */
 const MAX_GAPS = 40
 
@@ -132,6 +134,31 @@ export function createTools(locale: Locale): Tool[] {
             return [`[${tag(n)}] ${n.label}  ${n.file}:${n.line}`, ...apis].join('\n')
           })
         if (found.length > MAX_USAGES) out.push(fill(m.more, { count: found.length - MAX_USAGES }))
+        return `${out.join('\n')}\n\n${coverage(a)}`
+      },
+    },
+    {
+      name: 'find_impact',
+      description: m.findImpact,
+      inputSchema: { type: 'object', properties: { base: string(m.argBase) } },
+      annotations: { readOnlyHint: true },
+      run: async (a, args) => {
+        const { apis, removed, code, others, base } = await a.impact(text(args.base).trim())
+        const section = (heading: string, lines: string[]): string[] =>
+          lines.length ? [fill(heading, { count: lines.length }), ...lines.slice(0, MAX_IMPACT), ...(lines.length > MAX_IMPACT ? [fill(m.moreLines, { count: lines.length - MAX_IMPACT })] : [])] : []
+        const apiLine = (e: (typeof apis)[number]): string => {
+          const states = [e.state && t(`changes.${e.state}`), e.was && t('changes.was', { api: e.was }), e.writes && m.writes, e.uncertain && t('uncertain')].filter(Boolean)
+          const names = [...new Set(e.by.flatMap((i) => code[i]?.label ?? []))]
+          return `- ${e.http} ${e.path}${states.length ? `  [${states.join(', ')}]` : ''}${names.length ? `  <- ${names.slice(0, 8).join(', ')}${names.length > 8 ? ', ...' : ''}` : ''}`
+        }
+        const out = [
+          ...section(m.hAffected, apis.map(apiLine)),
+          ...section(m.hRemoved, removed.map((e) => `- ${e.http} ${e.path}`)),
+          ...section(m.hChanged, code.map((c) => `- [${c.kind}, ${t(`changes.code.${c.change}`)}] ${c.label}${c.detail ? ` (${c.detail})` : ''}  ${c.file}:${c.line}  APIs: ${c.apis}`)),
+          ...section(m.hOthers, others.map((f) => `- ${f}`)),
+        ]
+        if (!out.length) return base ? t('changes.noneSince') : m.noChanges
+        if (!apis.length && code.length) out.unshift(t('changes.noApis'))
         return `${out.join('\n')}\n\n${coverage(a)}`
       },
     },

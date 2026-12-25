@@ -37,7 +37,7 @@ export function serveMcp({ session, locale, version, input, output }: ServerOpti
     const tool = tools.find((x) => x.name === params?.name)
     if (!tool) return fail(id, -32602, `unknown tool: ${String(params?.name)}`)
     try {
-      const text = tool.run(await session.current(), params?.arguments ?? {})
+      const text = await tool.run(await session.current(), params?.arguments ?? {})
       reply({ id, result: { content: [{ type: 'text', text }] } })
     } catch (e) {
       reply({ id, result: { isError: true, content: [{ type: 'text', text: errorText(t, e) }] } })

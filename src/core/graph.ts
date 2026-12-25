@@ -6,7 +6,7 @@ import { selfType, type ClassInfo, type MethodInfo, type Program } from './progr
 import type { CodeRecord } from './records'
 import type { Resolver } from './resolver'
 import { isDynamic } from './sql-tables'
-import type { EndpointInfo, EntryCandidate, FileProblem, Flow, FlowEdge, FlowNode, Gaps, RecordStatus, TableInfo, TypeRef, UncertainItem, UnusedStatement } from './types'
+import type { EndpointInfo, EntryCandidate, FileProblem, Flow, FlowEdge, FlowNode, Gaps, Marks, RecordStatus, TableInfo, TypeRef, UncertainItem, UnusedStatement } from './types'
 import { Vertices, type AppliedLink, type Arc, type EdgeData, type Vertex } from './vertices'
 
 /** Paths are short; this only guards against a chain that would make a drawing useless. */
@@ -53,6 +53,7 @@ export class Graph {
   private readonly reached: Uint32Array
   private readonly cut = new Set<Vertex>()
   private typeUsers?: Map<string, { type: TypeRef; users: Vertex[] }>
+  private callers?: { from: Vertex; uncertain: boolean }[][]
 
   constructor(private readonly input: GraphInput) {
     this.maxDepth = input.maxDepth ?? DEFAULT_MAX_DEPTH
@@ -206,11 +207,67 @@ export class Graph {
   reach(node: string): EndpointInfo[] {
     const using = this.vertices.tableUsers.get(node)?.users.map((u) => u.vertex) ?? []
     const own = this.vertices.get(node)
+    // Helpers are left out of the paths, but what calls them is known.
+    if (own && !this.vertices.isUseful(own.index)) {
+      const { reached } = this.impact([{ nodes: [node], near: [] }])
+      return this.endpoints.filter((e) => reached.has(e.id))
+    }
     const vertices = [...using, ...(own ? [own] : []), ...(this.typesInUse().get(node)?.users ?? [])]
     return this.endpoints.filter((info) => {
       const members = this.entries.get(info.id)?.members
       return members && vertices.some((v) => has(members, v.index))
     })
+  }
+
+  /** Whether anything on the map, or a helper left out of it, has this ID. */
+  has(node: string): boolean {
+    return !!this.vertices.get(node) || this.typesInUse().has(node)
+  }
+
+  /**
+   * The endpoints from which a node of a group, or a method that it affects (`near`), can be reached, also through
+   * helpers that are left out of the paths. A type leads only to those that are sure to handle it.
+   */
+  impact(groups: { nodes: string[]; near: string[] }[]): { reached: Map<string, { by: number[]; uncertain: boolean; node?: string }>; marks: Marks } {
+    const reached = new Map<string, { by: number[]; uncertain: boolean; node?: string }>()
+    const changed = new Set<Vertex>()
+    const near = new Set<Vertex>()
+    groups.forEach((group, i) => {
+      const find = (ids: string[]): Vertex[] => ids.flatMap((id) => this.vertices.get(id) ?? [])
+      const [own, affected] = [find(group.nodes), find(group.near)]
+      const sources = [...own, ...affected, ...group.nodes.flatMap((id) => this.typesInUse().get(id)?.users ?? [])]
+      if (!sources.length) return
+      const shown = own.filter((v) => this.vertices.isUseful(v.index))
+      const calling = this.above([...own.filter((v) => !this.vertices.isUseful(v.index)), ...affected], true, (v) => this.vertices.isUseful(v.index))
+      for (const v of shown) changed.add(v)
+      for (const v of calling) if (this.vertices.isUseful(v.index)) near.add(v)
+      const [certain, all] = [this.above(sources, false), this.above(own, true)]
+      for (const e of this.entries.values()) {
+        const starts = [...e.starts.map((s) => s.vertex), ...e.requests, ...e.responses]
+        const uncertain = !starts.some((v) => certain.has(v))
+        if (uncertain && !starts.some((v) => all.has(v))) continue
+        const known = reached.get(e.info.id)
+        const node = known?.node ?? [...shown, ...calling, ...sources].find((v) => has(e.members, v.index))?.node.id
+        reached.set(e.info.id, { by: [...(known?.by ?? []), i], uncertain: uncertain && (known?.uncertain ?? true), ...(node ? { node } : {}) })
+      }
+    })
+    const ids = (list: Iterable<Vertex>): string[] => [...list].map((v) => v.node.id)
+    return { reached, marks: { changed: ids(changed), near: ids([...near].filter((v) => !changed.has(v))) } }
+  }
+
+  /** Some vertices and all from which they can be reached, but not beyond one at which to stop. */
+  private above(start: Vertex[], alsoUncertain: boolean, stop?: (v: Vertex) => boolean): Set<Vertex> {
+    if (!this.callers) {
+      const callers: { from: Vertex; uncertain: boolean }[][] = this.vertices.all.map(() => [])
+      for (const from of this.vertices.all) for (const { to, edge } of from.out) callers[to]?.push({ from, uncertain: !!edge.uncertain })
+      this.callers = callers
+    }
+    const seen = new Set(start)
+    for (const v of seen) {
+      if (stop?.(v)) continue
+      for (const { from, uncertain } of this.callers[v.index] ?? []) if (alsoUncertain || !uncertain) seen.add(from)
+    }
+    return seen
   }
 
   /** Who uses a table. An API that passes an entity along, without reading or saving it, does not. */

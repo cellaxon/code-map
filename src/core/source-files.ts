@@ -75,7 +75,7 @@ export interface SourceText {
 }
 
 /** Decodes as UTF-8. Other encodings still give usable code, only their non-ASCII text is garbled. */
-function decode(bytes: Uint8Array): SourceText {
+export function decode(bytes: Uint8Array): SourceText {
   try {
     return { text: strict.decode(bytes), utf8: true }
   } catch {
