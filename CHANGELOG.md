@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+
+- See what your changes affect. The new Changes tab lists the APIs, jobs and listeners whose path runs through code you have changed: since the last commit, or since your branch left the one you choose. It also shows APIs that are new, moved or removed, the changed methods, SQL and types, and changed files that Code Map does not follow. The changed steps are highlighted on the map. Comments, formatting and code that only moved within a class do not count.
+- Agents can ask the same with the new tool `find_impact`.
+- The details of a helper method that is left out of the paths, and the method at the cursor, now lead to the APIs that use it.
+
 ## 0.2.1
 
 - MyBatis-Plus: the built-in methods of `BaseMapper`, `IService`, `ServiceImpl`, `Model` and `Db`, and chains such as `lambdaQuery()`, lead to the table of their entity, named by `@TableName` or the class. Default methods of a base mapper shared in the project count for the mapper that is called. A prefix set in the configuration is not added, and tables joined in a wrapper are not found.

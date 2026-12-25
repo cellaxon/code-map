@@ -12,7 +12,8 @@ Pick an API of your Java Spring project and see the code it runs through, from t
 
 - **Follow an API to its data.** See the controller, services, MyBatis mappers or Spring Data repositories, and the SQL, entities and DTOs behind each endpoint. Click any step to open its code.
 - **See what runs without a request.** Scheduled jobs and message listeners are in the same list, with the code and SQL behind them.
-- **Check what a change affects.** Pick a mapper, a query or the method at the cursor to see which APIs, jobs and listeners use it.
+- **See what your changes affect.** The Changes tab lists the APIs that run through code you have changed, before you commit or for a whole branch.
+- **Check before you change.** Pick a mapper, a query or the method at the cursor to see which APIs, jobs and listeners use it.
 - **Find the APIs of a table.** Search for a table to see which APIs write it, which only read it, and the SQL they use.
 - **Fill in what analysis cannot see.** Have a coding agent add filters, aspects and uncertain calls. You check the evidence and confirm.
 - **Share it with your team.** Additions are kept in one file that you commit with your code.
@@ -47,6 +48,16 @@ To start from code instead, right-click a method in a Java file and choose **Sho
 Code Map reads the source without running it, so the map can be incomplete. It shows where: uncertain connections are
 dashed, and the **Gaps** tab lists what it could not follow.
 
+## See what your changes affect
+
+Open the **Changes** tab. It compares your files with the last commit, or with the point where your branch left the
+branch you choose, and lists the affected APIs with the changed code behind each. Pick one to see the changed steps
+highlighted on the map. New, moved and removed APIs are listed too.
+
+Methods, SQL statements, result maps, fields and data types are compared one by one, so comments and formatting do not
+count. A constant is followed only within its own class. Changed files that Code Map does not read, such as
+`application.yml`, are listed at the end. This needs Git, a project in a Git repository, and a trusted folder.
+
 ## Fill in gaps with an agent
 
 ![The Gaps tab with entries an agent added, their evidence, and the button to confirm them](https://cellaxon.com/assets/products/code-map/filled-en.png)
@@ -61,11 +72,12 @@ entry is based on.
 ## Privacy
 
 - Your code is analysed on your computer. The extension makes no network requests and needs no account.
+- The Changes tab runs Git on your computer to read earlier versions of your files. It changes nothing in the repository.
 - An agent you start reads your code under its own terms and may send it to its provider.
 - The extension notes on your computer when you open a file from the map, look up a method or confirm an entry: the time,
   the action and a short hash that stands for the project, no names or paths. It is never sent. You can delete the file,
   `usage.jsonl` in the extension's storage folder, at any time.
-- In a folder you do not trust, the map works, but no agent and no other editor is started.
+- In a folder you do not trust, the map works, but changes are not compared, and no agent and no other editor is started.
 
 ## Settings
 
@@ -83,7 +95,7 @@ In VS Code the MCP server is registered by the extension. Other agents need Node
 claude mcp add code-map -- node <extension folder>/dist/mcp.cjs <project folder>
 ```
 
-Tools: `list_endpoints`, `trace_endpoint`, `find_usages`, `list_gaps`, `add_entry_point`, `add_link`, `remove_annotation`.
+Tools: `list_endpoints`, `trace_endpoint`, `find_usages`, `find_impact`, `list_gaps`, `add_entry_point`, `add_link`, `remove_annotation`.
 
 ## Questions and problems
 
