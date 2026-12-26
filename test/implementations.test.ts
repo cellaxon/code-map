@@ -161,3 +161,27 @@ class Registry { static Sender pick(String kind) { return null; } }`
   addLink(before, { fromClass: 'C', fromMethod: 'go', toClass: 'MailSender', toMethod: 'send', line: before.summary.gaps.uncertain[0]?.line ?? 0, note: '' })
   expect(uncertain(await analyzeAt(root))).toEqual([{ label: 'C.one → MailSender.send, SmsSender.send', more: 1 }, { label: 'C.two → MailSender.stop, SmsSender.stop', more: 0 }])
 })
+
+it('takes every implementation when the object comes out of a collection', async () => {
+  const senders = [TWO, sender('MailSender', '@Service'), sender('SmsSender', '@Service')]
+  const by = async (body: string, members = ''): Promise<string[]> => {
+    const a = await analyze('import java.util.*;', ...senders, `@RestController class C { List<Sender> all; Map<String, Sender> byName; Sender[] array; Sender one; ${members} @GetMapping("/go") void go(String name) { ${body} } }`)
+    expect(uncertain(a).length > 0).toBe(called(a).some((c) => c.endsWith('?')))
+    return called(a).filter((c) => c.includes('Sender.'))
+  }
+  const every = ['MailSender.send', 'SmsSender.send']
+  expect(await by('for (Sender s : all) s.send();')).toEqual(every)
+  expect(await by('for (var s : byName.values()) s.send();')).toEqual(every)
+  expect(await by('array[0].send();')).toEqual(every)
+  expect(await by('all.forEach(s -> s.send());')).toEqual(every)
+  expect(await by('all.forEach(Sender::send);')).toEqual(every)
+  expect(await by('byName.get(name).send();')).toEqual(every)
+  expect(await by('Sender s = all.stream().filter(x -> x != null).findFirst().orElseThrow(); s.send();')).toEqual(every)
+  expect(await by('all.stream().findFirst().ifPresent(s -> s.send());')).toEqual(every)
+  expect(await by('var some = all.stream().filter(x -> x != null).toList(); some.getFirst().send();')).toEqual(every)
+  expect(await by('find(name).send();', 'Sender find(String name) { Sender s = byName.get(name); if (s == null) throw new IllegalStateException(); return s; }')).toEqual(every)
+  // One bean, whichever it is.
+  expect(await by('one.send();')).toEqual(BOTH)
+  expect(await by('Optional.of(one).get().send();')).toEqual(BOTH)
+  expect(await by('pick().send();', 'Sender pick() { all.forEach(x -> { return; }); return one; }')).toEqual(BOTH)
+})

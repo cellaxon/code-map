@@ -27,7 +27,7 @@ export interface LocalData {
   /** Declared type; empty when it has to be inferred. */
   type: string
   init?: Expr
-  /** Loop variable declared with var: the iterated expression. */
+  /** Loop variable: the iterated expression. */
   each?: Expr
   /** Untyped lambda parameter: the call the lambda is passed to and the parameter position. */
   lambda?: { call: number; pos: number }
@@ -75,6 +75,8 @@ export interface MethodData {
   name: string
   params: ParamData[]
   typeParams: string[]
+  /** What a type parameter has to extend: the first type of its bound. */
+  bounds?: Record<string, string>
   ret: string
   annotations: AnnotationData[]
   /** Line of the method name. */
@@ -86,6 +88,8 @@ export interface MethodData {
   calls: CallData[]
   /** The first params.length entries are the parameters. */
   locals: LocalData[]
+  /** What it returns, one for each return statement that says something. */
+  returns?: Expr[]
   inPlace?: InPlace
 }
 
@@ -110,6 +114,7 @@ export interface ClassData {
   abstract: boolean
   line: number
   typeParams: string[]
+  bounds?: Record<string, string>
   annotations: AnnotationData[]
   superclass?: string
   interfaces: string[]

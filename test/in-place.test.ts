@@ -129,3 +129,25 @@ it('follows constructors', async () => {
   // A class without source, or a library's, is only created here.
   expect(seen(await analyzeAt(tempProject({ 'src/a/b/C.java': ['package a.b;', 'import a.b.gen.Row;', ITEMS, go('new Row(text); new ArrayList<>(); items.all();')].join('\n') }).root))).toEqual({ nodes: ['Items.all'], gaps: [] })
 })
+
+it('knows what a type parameter extends, and which overload a method reference means', async () => {
+  const run = async (body: string, members: string, ...more: string[]): Promise<unknown> => seen(await analyze(ORDER, ...more, go(body, members)))
+  const found = { nodes: ['C.each', 'Items.all', 'Order.run'], gaps: [] }
+  expect(await run('each(new Order());', '<T extends Order & Named> void each(T one) { one.run(); }')).toEqual(found)
+  expect(await run('new Each<Order>().each(null);', '', 'class Each<T extends Order> { void each(T one) { one.run(); } }')).toEqual({ ...found, nodes: ['Each.each', ...found.nodes.slice(1)] })
+  expect(await run('each(1);', '<T> void each(T one) { one.run(); }')).toMatchObject({ gaps: ['?.run (unknownReceiver)'] })
+
+  const views = 'record Line(String id) { } class Views { static Items items; static String of(Order o) { items.all(); return ""; } static String of(Line l) { return ""; } static String of(Line l, int i) { return ""; } }'
+  expect(await run('orders.stream().map(Views::of).toList(); lines.forEach(Views::of);', 'List<Order> orders; List<Line> lines;', views)).toEqual({ nodes: ['Items.all', 'Views.of'], gaps: [] })
+  expect(await run('things.stream().map(Views::of).toList();', 'Things things;', views)).toMatchObject({ gaps: ['C.go → Views.of (overload)'] })
+})
+
+it('knows what a lambda returns', async () => {
+  const run = async (body: string, members = ''): Promise<unknown> => seen(await analyze(ORDER, 'interface Work<R> { R work() throws Exception; }', go(body, `Order order; List<Order> orders; ${members}`)))
+  const found = { nodes: ['Items.all', 'Order.run'], gaps: [] }
+  expect(await run('orders.stream().map(o -> { if (o == null) { return null; } var x = o; return x; }).forEach(o -> o.run());')).toEqual(found)
+  expect(await run('orders.stream().map(o -> { log(o); return o; }).toList().get(0).run();')).toEqual(found)
+  const helper = { ...found, nodes: ['C.in', ...found.nodes] }
+  expect(await run('in(() -> order).run();', '<T> T in(Supplier<T> s) { items.all(); return s.get(); }')).toEqual(helper)
+  expect(await run('in(() -> { return order; }).run();', '<T> T in(Work<T> s) { items.all(); return s.work(); }')).toEqual(helper)
+})

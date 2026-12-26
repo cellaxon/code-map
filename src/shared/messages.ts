@@ -25,6 +25,7 @@ const en = {
   // remarks
   'note.pathConstant': 'part of the path is a constant',
   'note.multipleImpl': 'several implementations',
+  'note.anyImpl': 'one or more of several, chosen while running',
   'note.overload': 'one of several overloads',
   'note.ambiguousClass': 'several classes have this name',
   'note.noImpl': 'no implementation found',
@@ -280,6 +281,7 @@ const ko: Record<MessageKey, string> = {
   'io.response': '응답',
   'note.pathConstant': '경로 일부가 상수',
   'note.multipleImpl': '구현이 여러 개',
+  'note.anyImpl': '여러 구현 중에서 실행할 때 고름',
   'note.overload': '오버로드 가운데 하나',
   'note.ambiguousClass': '이름이 같은 클래스가 여러 개',
   'note.noImpl': '구현 클래스를 찾지 못함',

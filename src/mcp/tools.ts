@@ -68,7 +68,7 @@ export function createTools(locale: Locale): Tool[] {
       const n = byId.get(id)
       if (!n) return
       const again = seen.has(id)
-      const doubt = via?.uncertain && !n.uncertain ? `,${t('uncertain')}${via.note ? `: ${t(`note.${via.note}`)}` : ''}` : via?.note === 'event' ? `,${t('note.event')}` : ''
+      const doubt = via?.uncertain && !n.uncertain ? `,${t('uncertain')}${via.note ? `: ${t(`note.${via.note}`)}` : ''}` : via?.note === 'event' || via?.note === 'anyImpl' ? `,${t(`note.${via.note}`)}` : ''
       const added = via?.source && !n.source ? `,${via.confirmed ? m.addedConfirmed : m.added}${via.via ? `: ${via.via}` : ''}${via.stale ? `,${t('stale')}` : ''}` : ''
       lines.push(`${'  '.repeat(indent)}[${tag(n)}${doubt}${added}] ${n.label}  ${n.file}:${n.line}${remark(n)}${again ? `  ${m.sameAsAbove}` : ''}`)
       if (again) return

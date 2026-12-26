@@ -9,6 +9,8 @@ export type RecordStatus = 'ok' | 'stale' | 'broken'
 export type Note =
   | 'pathConstant'
   | 'multipleImpl'
+  /** Certain: the object comes out of a collection, which may hold any implementation. */
+  | 'anyImpl'
   | 'overload'
   | 'ambiguousClass'
   | 'noImpl'

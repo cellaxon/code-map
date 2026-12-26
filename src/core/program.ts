@@ -250,6 +250,15 @@ export class Program {
     return { base: t.base, args, dims: t.dims, ...wildcard, ...this.resolveName(t.name, from) }
   }
 
+  /** The type that a type parameter of a method, or of a class around it, has to extend. */
+  boundOf(name: string, m: MethodInfo): RType | null {
+    if (m.typeParams.includes(name)) return m.bounds?.[name] ? this.resolveType(m.bounds[name], m.owner, m) : null
+    for (let c: ClassInfo | undefined = m.owner; c; c = this.outerOf(c)) {
+      if (c.typeParams.includes(name)) return c.bounds?.[name] ? this.resolveType(c.bounds[name], c) : null
+    }
+    return null
+  }
+
   /** A type we expected to have the source of: imported from the project's own packages. */
   isMissing(t: RType): boolean {
     return !t.cls && !!t.fqn && this.projectPrefixes.some((p) => t.fqn?.startsWith(`${p}.`))

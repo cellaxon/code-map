@@ -303,7 +303,7 @@ export class Vertices {
     let jdbc = 0
     let unknown = 0
     this.calls.get(m)?.forEach((call, i) => {
-      const doubt = call.doubt ? { uncertain: true, note: call.doubt } : {}
+      const doubt = call.doubt ? { uncertain: true, note: call.doubt } : call.any ? { note: 'anyImpl' as const } : {}
       for (const t of call.targets) {
         if (t === m || t.owner.kind === 'annotation') continue // reading an attribute calls nothing
         const to = this.method(t)

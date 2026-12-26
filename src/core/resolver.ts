@@ -17,6 +17,8 @@ const CONTAINERS = new Set([
   'Stream', 'Optional', 'Page', 'Slice', 'Flux', 'Mono', 'ResponseEntity', 'HttpEntity', 'CompletableFuture', 'Future', 'Supplier', 'ObjectProvider',
   'Callable', 'AtomicReference', 'ThreadLocal', 'WeakReference', 'SoftReference',
 ])
+/** Containers of at most one element. */
+const SINGLE = new Set(['Optional', 'Mono', 'ResponseEntity', 'HttpEntity', 'CompletableFuture', 'Future', 'Supplier', 'ObjectProvider', 'Callable', 'AtomicReference', 'ThreadLocal', 'WeakReference', 'SoftReference'])
 const MAPS = new Set(['Map', 'HashMap', 'LinkedHashMap', 'TreeMap', 'SortedMap', 'ConcurrentHashMap', 'ConcurrentMap', 'EnumMap'])
 const TO_ELEMENT = new Set([
   'get', 'getFirst', 'getLast', 'orElse', 'orElseGet', 'orElseThrow', 'next', 'getBody', 'remove', 'poll', 'pop', 'join', 'block', 'getIfAvailable', 'getObject', 'call', 'peekFirst', 'peekLast', 'element',
@@ -42,6 +44,8 @@ const BY_CLASS: Record<string, string> = Object.assign(Object.create(null) as Re
 /** Factories that run what they are given, and hold its result. */
 const RUNS = new Set(['supplyAsync', 'fromCallable', 'fromSupplier', 'withInitial'])
 const FUNCTIONS = new Set(['Function', 'BiFunction', 'UnaryOperator', 'BinaryOperator'])
+/** Interfaces of libraries whose last type argument is what they return. */
+const RETURNING = new Set([...FUNCTIONS, 'Supplier', 'Callable', 'TransactionCallback', 'PrivilegedAction'])
 /** What the parameters of a lambda given to one of these are depends on the call around it. */
 const WITHIN_CALL = new Set(['Collectors', 'Comparator'])
 const TYPE_TOKENS = new Set(['Class', 'TypeReference', 'ParameterizedTypeReference', 'TypeToken', 'TypeRef'])
@@ -76,6 +80,8 @@ export interface ResolvedCall {
   terminal?: Terminal
   /** Set when the target is a guess among several. */
   doubt?: Doubt
+  /** The object comes out of a collection, so every implementation can be meant: which one is decided while the program runs. */
+  any?: true
   /** With several implementations, and Spring puts one of them into a field: whoever knows which one knows it for every call on such a field. */
   choice?: { key: string; methods: Map<ClassInfo, MethodInfo[]> }
   /** Only the declaration in this interface or class was found, no implementation. */
@@ -341,9 +347,10 @@ export class Resolver {
 
   private narrow(found: Match[], call: CallData, m: MethodInfo): Match[] {
     if (found.length < 2) return found
+    if (call.argc < 0) return this.narrowReference(found, call, m)
     const exact = found.filter((x) => x.method.params.length === call.argc)
     let pool = exact.length ? exact : found
-    if (pool.length < 2 || call.argc < 0) return pool
+    if (pool.length < 2) return pool
     const args = call.args.map((a) => this.typeOf(a, m))
     const paramOf = (x: Match, i: number): RType | null => {
       const p = x.method.params[i]
@@ -359,6 +366,28 @@ export class Resolver {
     const total = (s: { fits: number[] }): number => s.fits.reduce((a, b) => a + b, 0)
     const best = Math.max(...scored.map(total))
     return scored.filter((s) => total(s) === best).map((s) => s.x)
+  }
+
+  /** list.stream().map(Orders::toView): the elements of the list tell which toView is meant. */
+  private narrowReference(found: Match[], call: CallData, m: MethodInfo): Match[] {
+    const on = this.givenTo(call, m)
+    const element = on && !on.cls && !MAPS.has(on.base) ? elementOf(on) : null
+    if (!element) return found
+    const scored = found.map((x) => {
+      const [p] = x.method.params
+      // Without a parameter it is called on the element itself.
+      const param = p ? this.program.resolveType(p.type, x.method.owner, x.method, x.bindings) : selfType(x.method.owner)
+      return { x, fit: x.method.params.length > 1 ? NO : this.fit(element, param) }
+    })
+    const best = Math.max(...scored.map((s) => s.fit))
+    return best > UNSURE ? scored.filter((s) => s.fit === best).map((s) => s.x) : found
+  }
+
+  /** What the method that is given a method reference is called on. */
+  private givenTo(ref: CallData, m: MethodInfo): RType | null {
+    const at = m.calls.indexOf(ref)
+    const around = m.calls.findIndex((c) => c.args.some((a) => a.k === 'ref' && a.i === at))
+    return around < 0 ? null : this.elementsFor(around, m)
   }
 
   /** How well an argument fits a parameter; NO only when it certainly does not. */
@@ -393,10 +422,26 @@ export class Resolver {
       } else if (param.base === arg.base && param.args.length === arg.args.length) param.args.forEach((p, i) => bind(p, arg.args[i] as RType))
     }
     method.params.forEach((p, i) => {
+      const given = call.args[i]
+      if (given?.k === 'lambda' || given?.k === 'ref') {
+        // <T> T read(Supplier<T> from): what the lambda returns.
+        const param = this.program.resolveType(p.type, method.owner, method, known)
+        const result = this.returnedBy(param)
+        const made = result?.typeVar && this.resultOf(given, null, m)
+        if (result && made) bind(result, made)
+        return
+      }
       const arg = p.varargs ? null : this.typeOf(call.args[i], m)
       if (arg) bind(this.program.resolveType(p.type, method.owner, method, known), arg)
     })
     return out
+  }
+
+  /** The type argument of a functional interface that says what it returns. */
+  private returnedBy(t: RType): RType | null {
+    if (!t.cls) return RETURNING.has(t.base) ? orNull(t.args.at(-1)) : null
+    const [only, more] = t.cls.kind === 'interface' ? t.cls.methods.filter((x) => !x.hasBody) : []
+    return only && !more && only.ret !== 'void' ? this.program.resolveType(only.ret, t.cls, only, bindingsOf(t)) : null
   }
 
   // --- calls -------------------------------------------------------------------------------------------
@@ -408,6 +453,8 @@ export class Resolver {
     if (!on && call.name === '<init>') return res
     if (!on) return { ...res, ret: this.byClass(call, m), unknownReceiver: true, ...(this.isFromLibrary(call.obj, m) ? { fromLibrary: true } : {}) }
     if (call.name === '<init>') return this.construct(on, call, m, res)
+    const bound = on.typeVar && !on.dims ? this.program.boundOf(on.base, m) : null
+    if (bound) return this.resolveOn(bound, call, m, res)
     if (call.obj.k === 'super') {
       const found = this.matches(on, call, m, true)
       const plus = !found.length && this.program.plus(on)
@@ -639,6 +686,7 @@ export class Resolver {
       const targets = [...new Set([...methods.values()].flat())]
       for (const x of declared) this.notePassed(x.method, call)
       const several = open || new Set(targets.map((t) => t.owner)).size > 1
+      if (several && !res.doubt && !overload && (call.argc < 0 ? this.isForElements(call, m) : this.isOneOfMany(call.obj, m))) return { ...res, targets, ret, any: true }
       const doubt = res.doubt ?? (several ? 'multipleImpl' : overload ? 'overload' : undefined)
       // The type arguments decide between the implementations of a generic interface, so there one answer is not enough.
       const choice = doubt === 'multipleImpl' && field?.name && !cls.typeParams.length ? { key: `${cls.id} ${field.name} ${sourceRoot(m.owner.unit)}`, methods } : undefined
@@ -681,6 +729,36 @@ export class Resolver {
     if (!first || fitting.length === classes.length) return { fitting: classes }
     const args = argsOf(first)
     return { fitting, open: fitting.length === 1 && (!args.length || args.some((a) => a.typeVar)) }
+  }
+
+  /** An element of a list, a map or an array: from a loop, a stream or a lookup, here or in the method that returns it. */
+  private isOneOfMany(e: Expr | undefined, m: MethodInfo, seen = new Set<unknown>()): boolean {
+    if (!e || seen.has(e) || seen.size > 50) return false
+    seen.add(e)
+    /** One of the elements of the first, or what the one element of an Optional is. */
+    const from = (container: Expr | undefined): boolean => isMany(container ? this.typeOf(container, m) : null) || this.isOneOfMany(container, m, seen)
+    if (e.k === 'elem') return from(e.of)
+    if (e.k === 'either') return e.of.some((x) => this.isOneOfMany(x, m, seen))
+    if (e.k === 'local') {
+      const local = m.locals[e.i]
+      if (local?.each) return from(local.each)
+      if (local?.lambda) return isMany(this.elementsFor(local.lambda.call, m)) || this.isOneOfMany(m.calls[local.lambda.call]?.obj, m, seen)
+      return this.isOneOfMany(local?.init, m, seen)
+    }
+    const call = e.k === 'call' ? m.calls[e.i] : undefined
+    if (!call || e.k !== 'call') return false
+    const { targets } = this.call(m, e.i)
+    if (targets.length) return targets.some((t) => t.returns?.some((r) => this.isOneOfMany(r, t, seen)))
+    if (HELPERS.has(this.typeOf(call.obj, m)?.base ?? '') && TO_ARGUMENT.test(call.name)) return this.isOneOfMany(call.args[0], m, seen)
+    // Of a list of lists, the inner one is not what is looked for: its elements have another type.
+    return from(call.obj)
+  }
+
+  /** Sender::send, given to a method that calls it for each element. */
+  private isForElements(ref: CallData, m: MethodInfo): boolean {
+    const at = m.calls.indexOf(ref)
+    const around = m.calls.findIndex((c) => c.args.some((a) => a.k === 'ref' && a.i === at))
+    return around >= 0 && (isMany(this.elementsFor(around, m)) || this.isOneOfMany(m.calls[around]?.obj, m))
   }
 
   /** The field a receiver is read from, directly or with a getter, when Spring fills it. */
@@ -741,6 +819,8 @@ function elementOf(t: RType | null): RType | null {
   if (t.dims) return { ...t, dims: t.dims - 1 }
   return !t.cls && CONTAINERS.has(t.base) ? orNull(t.args[0]) : null
 }
+
+const isMany = (t: RType | null): boolean => !!t && (t.dims > 0 || (!t.cls && (MAPS.has(t.base) || (CONTAINERS.has(t.base) && !SINGLE.has(t.base)))))
 
 function dottedName(e: Expr): string | null {
   if (e.k === 'name') return e.name

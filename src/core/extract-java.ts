@@ -184,6 +184,18 @@ function noteGiven(call: Node, type: string, out: InPlace): void {
 
 const orNothing = (inPlace: InPlace): { inPlace?: InPlace } => (inPlace.types.length || inPlace.given.length ? { inPlace } : {})
 
+/** <T extends Order & Named>: Order. */
+function boundsOf(node: Node): { bounds?: Record<string, string> } {
+  const bounds = nameTable()
+  const list = kids(node).find((c) => c.type === 'type_parameters')
+  for (const p of list ? kids(list) : []) {
+    const name = kids(p).find((c) => c.type.endsWith('identifier'))?.text
+    const [first] = kids(p).find((c) => c.type === 'type_bound')?.namedChildren ?? []
+    if (name && first) bounds[name] = first.text
+  }
+  return Object.keys(bounds).length ? { bounds } : {}
+}
+
 /** Declared type of a variable, including array dimensions written after the name. */
 const declaredType = (type: Node | null, declarator: Node): string =>
   (type?.text ?? '') + (declarator.childForFieldName('dimensions')?.text.replace(/\s+/g, '') ?? '')
@@ -201,6 +213,7 @@ function declareClass(n: Node, outer: string | undefined, data: JavaFileData): v
     abstract: hasModifier(n, 'abstract'),
     line: lineOf(n.childForFieldName('name') ?? n),
     typeParams: typeParamsOf(n),
+    ...boundsOf(n),
     annotations: annotationsOf(n),
     interfaces: [],
     fields: {},
@@ -274,19 +287,19 @@ function extractMethod(m: Node): MethodData {
   const body = m.childForFieldName('body')
   const params = paramsOf(m.childForFieldName('parameters'))
   const ret = m.childForFieldName('type')?.text ?? ''
-  const { calls, locals, inPlace } = new BodyExtractor(params, ret).run(body)
+  const { inPlace, ...inside } = new BodyExtractor(params, ret).run(body)
   return {
     name: m.type.includes('constructor') ? '<init>' : (name?.text ?? ''),
     params,
     typeParams: typeParamsOf(m),
+    ...boundsOf(m),
     ret,
     annotations: annotationsOf(m),
     line: lineOf(name ?? m),
     start: lineOf(m),
     endLine: m.endPosition.row + 1,
     hasBody: body !== null,
-    calls,
-    locals,
+    ...inside,
     ...orNothing(inPlace),
   }
 }
@@ -299,6 +312,8 @@ class BodyExtractor {
   /** What a variable holds, as the source of an expression: by its index. */
   private readonly texts = new Map<number, string>()
   private readonly inPlace: InPlace = { types: [], given: [] }
+  /** Of the method, or of the lambda or anonymous class around the current node. */
+  private returns: Expr[] = []
 
   /** `ret` is what the method returns, which changes inside a lambda or an anonymous class. */
   constructor(params: ParamData[], private ret: string) {
@@ -306,18 +321,20 @@ class BodyExtractor {
     this.scopes = [new Map(params.map((p, i) => [p.name, i]))]
   }
 
-  run(body: Node | null): { calls: CallData[]; locals: LocalData[]; inPlace: InPlace } {
+  run(body: Node | null): Pick<MethodData, 'calls' | 'locals' | 'returns'> & { inPlace: InPlace } {
     if (body) this.visit(body)
-    return { calls: this.calls, locals: this.locals, inPlace: this.inPlace }
+    return { calls: this.calls, locals: this.locals, ...(this.returns.length ? { returns: this.returns } : {}), inPlace: this.inPlace }
   }
 
-  private returning(ret: string, read: () => Expr): Expr {
-    const outer = this.ret
+  /** Reads a body that has return statements of its own, and gives what the first of them returns. */
+  private returning(ret: string, read: () => Expr): { body: Expr; returned: Expr | undefined } {
+    const outer = [this.ret, this.returns] as const
     this.ret = ret
+    this.returns = []
     try {
-      return read()
+      return { body: read(), returned: this.returns[0] }
     } finally {
-      this.ret = outer
+      ;[this.ret, this.returns] = outer
     }
   }
 
@@ -446,7 +463,9 @@ class BodyExtractor {
       case 'return_statement': {
         const [value] = kids(n).filter((c) => !isComment(c))
         if (isFunction(value)) noteInPlace(value, this.ret, this.inPlace)
-        return this.visitAll(n)
+        const result = value ? this.visit(value) : UNKNOWN
+        if (result.k !== 'unknown') this.returns.push(result)
+        return UNKNOWN
       }
       case 'ternary_expression': {
         this.visitField(n, 'condition')
@@ -469,7 +488,7 @@ class BodyExtractor {
           if (isFunction(d.childForFieldName('value'))) noteInPlace(d.childForFieldName('value'), type, this.inPlace)
           const value = STRING_TYPES.has(type) ? d.childForFieldName('value') : null
           const text = value && this.textOf(value)
-          this.declare(type === 'var' ? { name, type: '', init } : { name, type })
+          this.declare({ name, type: type === 'var' ? '' : type, init })
           if (text) this.setText(this.locals.length - 1, text)
         }
         return UNKNOWN
@@ -477,7 +496,7 @@ class BodyExtractor {
         const each = this.visitField(n, 'value')
         const type = n.childForFieldName('type')?.text ?? ''
         const name = n.childForFieldName('name')?.text ?? ''
-        this.declare(type === 'var' ? { name, type: '', each } : { name, type })
+        this.declare({ name, type: type === 'var' ? '' : type, each })
         return this.visitField(n, 'body')
       }
       case 'resource': {
@@ -504,7 +523,7 @@ class BodyExtractor {
       // Methods of an anonymous class are read as part of the enclosing method.
       case 'method_declaration':
         for (const p of paramsOf(n.childForFieldName('parameters'))) this.declare({ name: p.name, type: p.type })
-        return this.returning(n.childForFieldName('type')?.text ?? '', () => this.visitField(n, 'body'))
+        return this.returning(n.childForFieldName('type')?.text ?? '', () => this.visitField(n, 'body')).body
       case 'binary_expression':
         this.visitAll(n)
         return /^(==|!=|<|>|<=|>=|&&|\|\|)$/.test(n.childForFieldName('operator')?.type ?? '') ? { k: 'type', type: 'boolean' } : UNKNOWN
@@ -575,7 +594,9 @@ class BodyExtractor {
       names.forEach((p, pos) => this.declare({ name: p.text, type: '', ...(call === undefined ? {} : { lambda: { call, pos } }) }))
     }
     const body = n.childForFieldName('body')
-    const result = body ? this.returning('', () => this.visit(body)) : UNKNOWN
-    return body && body.type !== 'block' ? { k: 'lambda', body: result } : { k: 'lambda' }
+    if (!body) return { k: 'lambda' }
+    const inner = this.returning('', () => this.visit(body))
+    const result = body.type === 'block' ? inner.returned : inner.body
+    return result ? { k: 'lambda', body: result } : { k: 'lambda' }
   }
 }
