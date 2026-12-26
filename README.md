@@ -7,6 +7,7 @@ Pick an API of your Java Spring project and see the code it runs through, from t
 **[Help with screenshots](https://cellaxon.com/products/code-map/)** · **[한국어 도움말](https://cellaxon.com/ko/products/code-map/)**
 
 > This is a preview. It has been tested on Windows; macOS, Linux, WSL and remote folders have not been fully tested yet.
+> Virtual workspaces such as `vscode.dev` are not supported.
 
 ## What you can do
 
@@ -19,7 +20,7 @@ Pick an API of your Java Spring project and see the code it runs through, from t
 - **Fill in what analysis cannot see.** Have a coding agent add filters, aspects and uncertain calls. You check the evidence and confirm.
 - **Put a path into a pull request.** Copy it as a Mermaid diagram, which GitHub and GitLab draw.
 - **Share it with your team.** Additions are kept in one file that you commit with your code.
-- **Let agents ask the map.** Coding agents can look up the same paths through the included MCP server.
+- **Let agents query the map.** Coding agents can look up the same paths through the included MCP server.
 
 The interface is in English and Korean and follows the display language of VS Code.
 
@@ -27,12 +28,13 @@ The interface is in English and Korean and follows the display language of VS Co
 
 You need VS Code 1.101 or later and a folder with a Maven or Gradle project. You do not have to build the project.
 
-1. Open the project folder and select **Code Map** in the activity bar. The analysis runs in the background and shows its progress.
-2. Pick an API in the list. Its path opens in a tab.
-3. Click a step of the path to open its code beside the map.
+1. Install **CELLAXON Code Map** from the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=cellaxon.cellaxon-code-map) or [Open VSX](https://open-vsx.org/extension/cellaxon/cellaxon-code-map).
+2. Open the project folder and select **Code Map** in the Activity Bar. The analysis runs in the background and shows its progress.
+3. Pick an API in the list. Its path opens in a tab.
+4. Click a step of the path to open its code beside the map.
 
-To start from code instead, click **Show in Code Map** above a method that handles an API, or right-click any method in a
-Java file.
+To start from code instead, click **Show in Code Map** above a method that handles an API, a schedule or a
+message, or right-click any method in a Java file.
 
 ## What it follows
 
@@ -78,25 +80,26 @@ and can review additions in a pull request. The file holds class and method name
 entry is based on.
 
 Where there is nothing to add, for example a method that nobody calls any more, the agent says so with its reason. The
-place is not counted as a gap until its code changes. Everyone who shares the file needs 0.4.0 or later then: earlier
+place is not counted as a gap until its code changes. Everyone who shares the file then needs 0.4.0 or later; earlier
 versions show the map, but report an invalid entry and do not save additions.
 
 ## Privacy
 
-- Your code is analysed on your computer. The extension makes no network requests and needs no account.
+- Your code is analyzed on your computer. The extension makes no network requests and needs no account.
 - The Changes tab runs Git on your computer to read earlier versions of your files. It changes nothing in the repository.
 - An agent you start reads your code under its own terms and may send it to its provider.
 - The extension notes on your computer when you open a file from the map, look up a method or confirm an entry: the time,
   the action and a short hash that stands for the project, no names or paths. It is never sent. You can delete the file,
   `usage.jsonl` in the extension's storage folder, at any time.
-- In a folder you do not trust, the map works, but changes are not compared, and no agent and no other editor is started.
+- In a folder you do not trust, the map works, but changes are not compared, the MCP server is not offered to agents in
+  VS Code, and no agent and no other editor is started.
 
 ## Settings
 
 | Setting | What it does |
 |---|---|
 | `codemap.openWith` | Where code opens: `vscode` (default) or `idea` for IntelliJ IDEA |
-| `codemap.ideaPath` | Full path of the IntelliJ IDEA executable, needed for `idea` |
+| `codemap.ideaPath` | Full path of the IntelliJ IDEA executable, for example `idea64.exe`, needed for `idea`; `.cmd` and `.bat` scripts do not work |
 | `codemap.codeLens` | Shows a link to the map above each method that handles an API, a schedule or a message (on by default) |
 
 ## Agents outside VS Code
@@ -112,5 +115,9 @@ Tools: `list_endpoints`, `trace_endpoint`, `find_usages`, `find_impact`, `list_g
 
 ## Questions and problems
 
-See [troubleshooting](https://cellaxon.com/products/code-map/#troubleshooting) or [contact us](https://cellaxon.com/products/code-map/#privacy).
+See [troubleshooting](https://cellaxon.com/products/code-map/#troubleshooting) first. Then open a [GitHub issue](https://github.com/cellaxon/code-map/issues), which is public, or email contact@cellaxon.com.
 Please do not send confidential source code.
+
+## License
+
+CELLAXON Code Map is released under the [MIT License](https://github.com/cellaxon/code-map/blob/main/LICENSE). The components it includes are listed, with their own licenses, in [THIRD-PARTY-NOTICES.md](https://github.com/cellaxon/code-map/blob/main/THIRD-PARTY-NOTICES.md).
