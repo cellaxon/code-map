@@ -84,10 +84,11 @@ export class Vertices {
     private readonly program: Program,
     private readonly resolver: Resolver,
     private readonly links: Map<string, AppliedLink[]>,
+    starts: { method: MethodInfo; controller: ClassInfo }[],
   ) {
     this.tables = new Tables(program)
     this.cascades = new Cascades(program, this.tables)
-    this.versions = new Versions(program, resolver)
+    this.versions = new Versions(program, resolver, starts)
     this.calls = this.versions.calls
     this.reachesData = this.computeReachesData()
     this.dataTypes = this.computeDataTypes()

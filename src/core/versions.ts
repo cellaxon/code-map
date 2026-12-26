@@ -16,9 +16,12 @@ export class Versions {
   constructor(
     private readonly program: Program,
     private readonly resolver: Resolver,
+    /** Where paths start: nobody calls these, so their versions are not found on the way. */
+    starts: { method: MethodInfo; controller: ClassInfo }[],
   ) {
     for (const cls of program.classes) for (const m of cls.methods) if (m.hasBody) this.calls.set(m, resolver.calls(m))
     this.varying = this.findVarying()
+    for (const { method, controller } of starts) this.of(method, controller)
     // Goes on with the versions that are added on the way.
     for (const [m, calls] of this.calls) this.calls.set(m, calls.map((c) => this.settle(c)))
   }

@@ -30,6 +30,15 @@ it('follows an inherited method as the class of the object runs it', async () =>
   expect(a.summary.gaps.entryCandidates).toEqual([])
 })
 
+it('follows a handler that controllers inherit as each of them runs it', async () => {
+  const a = await analyze(`abstract class Base { @GetMapping("/list") int list() { return find(); } abstract int find(); }
+@RestController @RequestMapping("/orders") class OrderApi extends Base { Orders orders; int find() { return orders.find(); } }
+@RestController @RequestMapping("/users") class UserApi extends Base { Users users; int find() { return users.find(); } }`, 'class Unused { }')
+  expect(seen(a, '/orders/list')).toEqual({ nodes: ['OrderApi.find', 'Orders.find'], gaps: [] })
+  expect(seen(a, '/users/list').nodes).toEqual(['UserApi.find', 'Users.find'])
+  expect(a.summary.gaps.entryCandidates).toEqual([])
+})
+
 it('shows the versions of a method as one node', async () => {
   const a = await analyze(TASKS, API)
   const { nodes, edges } = a.flow(id(a, '/both'))

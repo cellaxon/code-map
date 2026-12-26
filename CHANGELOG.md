@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- Fixed, new in 0.4.0: the path of an API ended at its handler when the handler comes from a base controller and calls a method that each controller fills in.
+
 ## 0.4.0
 
 - See where a path leaves the application: requests to other services with `@FeignClient`, `@HttpExchange`, `RestTemplate`, `RestClient`, `WebClient` and other HTTP clients, and messages sent to Kafka, RabbitMQ, JMS and others, with the address or topic as far as the source tells it.

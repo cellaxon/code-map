@@ -65,7 +65,7 @@ export class Graph {
       if (list) list.push(link)
       else links.set(r.from, [link])
     }
-    this.vertices = new Vertices(input.program, input.resolver, links)
+    this.vertices = new Vertices(input.program, input.resolver, links, input.handlers)
     this.addEntries()
     const words = (this.vertices.all.length >> 5) + 1
     this.reached = new Uint32Array(words)
