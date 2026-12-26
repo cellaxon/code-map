@@ -16,6 +16,7 @@ const COLOR: Record<NodeKind, string> = {
   mapper: '--data',
   repository: '--data',
   sql: '--sql',
+  external: '--external',
   dto: '--dto',
   entity: '--dto',
   table: '--dto',
@@ -381,5 +382,6 @@ export function describe(t: Translate, n: FlowNode): string {
   if (n.note === 'entity') return n.sub ? t('table', { name: n.sub }) : t('note.entity')
   if (n.note === 'assumedTable') return `${t('table', { name: n.sub ?? '' })} (${t('note.assumedTable')})`
   if (n.kind === 'sql' && n.tables?.length) return n.tables.map((x) => x.name).join(', ')
+  if (n.kind === 'external' && n.sub) return n.sub
   return n.note ? t(`note.${n.note}`) : (n.sub ?? '')
 }

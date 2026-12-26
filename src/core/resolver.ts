@@ -1,6 +1,7 @@
 import { isPublishing, Listeners } from './events'
 import type { CallData, Expr } from './model'
 import { chainOperation, chainType, isChain, isPlusClass, isPlusType, isWrapper, plusOperation, plusResult, startsChain, type Plus } from './mybatis-plus'
+import { FLUENT_CLIENTS, FLUENT_METHOD, httpMethodIn, REQUEST, sender, type Way } from './outgoing'
 import { bindingsOf, libraryType, REPOSITORY_BASES, selfType, signatureOf, sourceRoot, SUPERTYPES_OF_ANYTHING, type ClassInfo, type Injection, type MethodInfo, type Program, type RType } from './program'
 
 const JDBC_TYPES = new Set(['JdbcTemplate', 'NamedParameterJdbcTemplate', 'JdbcClient', 'EntityManager', 'SqlSession', 'SqlSessionTemplate'])
@@ -67,6 +68,10 @@ export type Terminal =
   | { kind: 'missing'; type: string; fqn: string }
   /** `op` is set for a method with a body that works on the table of `cls` through inherited methods. */
   | { kind: 'mapper' | 'repository'; cls: ClassInfo; decl?: MethodInfo; op?: 'read' | 'write' }
+  /** A request to another service, or a message. `to` is the source of the address or the name of the queue. */
+  | { kind: 'external'; api: string; way: Way; to?: string; http?: string }
+  /** A method of an interface that Spring implements with such requests. */
+  | { kind: 'client'; cls: ClassInfo; decl: MethodInfo }
   /** A method that a service or an entity of the project inherits from MyBatis-Plus. */
   | { kind: 'plus'; cls: ClassInfo; entity: RType | null; op: 'read' | 'write' }
 
@@ -557,6 +562,8 @@ export class Resolver {
         const op = WRITE_NAME.test(call.name) ? 'write' : 'read'
         return { ...res, terminal: { kind: 'jdbc', api: on.base, op, builtIn: true, ...(entity?.cls ? { entity: entity.cls } : {}) }, ret: repositoryResult(call.name, orNull(entity)) }
       }
+      const sends = this.sends(on, call, m)
+      if (sends) return { ...res, ...sends }
       if (isPublishing(on.base, call.name)) return { ...res, ...this.publish(call, m) }
       if (isChain(on)) return this.onChain(on, call, res)
       if (isPlusClass(on, 'Db')) return this.onDb(call, m, res)
@@ -584,6 +591,10 @@ export class Resolver {
       }
       return { ...res, terminal: { kind: role, cls, ...(first ? { decl: first.method } : {}), ...(op ? { op } : {}) }, ret }
     }
+    if (role === 'external') {
+      const [first] = declared
+      if (first && !first.method.hasBody) return { ...res, terminal: { kind: 'client', cls, decl: first.method }, ret: this.returnType(first, call, m) }
+    }
     if (!declared.length) {
       if ((call.name === 'builder' || call.name === 'toBuilder') && !call.argc && program.hasAnnotation(cls, 'Builder', 'SuperBuilder')) return { ...res, ret: libraryType(BUILDER, [on]) }
       const plus = program.plus(on)
@@ -606,6 +617,24 @@ export class Resolver {
       if (concrete.length) return this.finish(res, concrete, call, m, cls)
     }
     return this.dispatch(on, cls, declared, call, m, res)
+  }
+
+  /** Calls of HTTP clients and messaging templates. */
+  private sends(on: RType, call: CallData, m: MethodInfo): Pick<ResolvedCall, 'terminal' | 'ret'> | null {
+    const { name, to } = call
+    if (FLUENT_CLIENTS.has(on.base)) {
+      if (name === 'create' || name === 'build') return { ret: on }
+      return FLUENT_METHOD.test(name) ? { ret: { ...on, base: REQUEST, args: [libraryType(on.base), libraryType(name === 'method' ? (httpMethodIn(call) ?? '') : name.toUpperCase())] } } : null
+    }
+    if (on.base === REQUEST) {
+      const [client, http] = on.args
+      if (name === 'uri') return { ret: on, terminal: { kind: 'external', api: client?.base ?? '', way: 'httpCall', ...(http?.base ? { http: http.base } : {}), ...(to?.text ? { to: to.text } : {}) } }
+      return { ret: /^(?:body\w+|toEntity\w*|exchange\w*)$/.test(name) || (name === 'body' && this.byClass(call, m)) ? this.byClass(call, m) : on }
+    }
+    const sends = sender(on.base, name)
+    if (!sends) return null
+    const http = sends.way === 'httpCall' ? (sends.http ?? httpMethodIn(call) ?? to?.http) : undefined
+    return { ret: orNull(this.libraryResult(on, call, m)), terminal: { kind: 'external', api: on.base, way: sends.way, ...(http ? { http } : {}), ...(to?.text ? { to: to.text } : {}) } }
   }
 
   private publish(call: CallData, m: MethodInfo): Pick<ResolvedCall, 'targets' | 'event'> {

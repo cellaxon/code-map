@@ -6,7 +6,7 @@ const en = {
     'Code Map traces the HTTP endpoints, scheduled methods and message listeners of a Java Spring backend down to their SQL statements and entities. Start with list_endpoints or find_usages, then trace_endpoint. Every line carries file:line, so go straight to the code.',
   listEndpoints: 'HTTP endpoints of the Spring project, then its scheduled methods (SCHEDULER), message listeners (LISTENER) and what runs at the start (STARTUP). filter is a part of the path or handler name. Each line says whether the path writes data and whether a connection is uncertain.',
   traceEndpoint:
-    'The call path of one endpoint: controller → service → mapper or repository → where it is specified (mapper XML statement, entity, request and response DTO). Every line has file:line. endpoint looks like "GET /articles/{slug}", or is a part of a line of list_endpoints.',
+    'The call path of one endpoint: controller → service → mapper or repository → where it is specified (mapper XML statement, entity, request and response DTO). Requests to other services and messages are ends of the path as well: [external], with the address or queue as far as the code tells it. Every line has file:line. endpoint looks like "GET /articles/{slug}", or is a part of a line of list_endpoints.',
   findUsages: 'Finds the endpoints that pass through a class, method, mapper statement id, entity, DTO or file (the impact of a change), and those that read or write a database table. name is a part of the name.',
   findImpact:
     'Finds the endpoints that the changed code affects: the uncommitted changes, or with base everything that differs from where the current branch left that branch. Lists affected, new, moved and removed endpoints, the changed methods, SQL and types, and changed files that are not followed. Comments and formatting do not count. Use it before a commit or for a review, then trace_endpoint for details.',
@@ -72,7 +72,7 @@ const ko: McpText = {
     'Code Map은 Java Spring 백엔드의 HTTP 엔드포인트, 스케줄러, 메시지 리스너가 어떤 SQL 구문과 엔티티까지 닿는지 잇는다. list_endpoints나 find_usages로 시작해 trace_endpoint로 경로를 본다. 줄마다 file:line이 있으니 바로 코드로 가면 된다.',
   listEndpoints: 'Spring 프로젝트의 HTTP 엔드포인트와 스케줄러(SCHEDULER), 메시지 리스너(LISTENER), 시작할 때 실행되는 코드(STARTUP) 목록. filter는 경로·핸들러 이름의 부분 문자열. 각 줄에 쓰기 여부와 불확실한 연결 여부를 표시한다.',
   traceEndpoint:
-    '엔드포인트 하나의 호출 경로: 컨트롤러 → 서비스 → Mapper/Repository → 명세 파일(Mapper XML 구문, 엔티티, 요청·응답 DTO). 줄마다 file:line. endpoint는 "GET /articles/{slug}" 형식 또는 list_endpoints 줄의 일부.',
+    '엔드포인트 하나의 호출 경로: 컨트롤러 → 서비스 → Mapper/Repository → 명세 파일(Mapper XML 구문, 엔티티, 요청·응답 DTO). 다른 서비스 호출과 메시지 발송도 경로의 끝으로 나온다: [external], 코드에서 알 수 있는 만큼의 주소나 큐 이름과 함께. 줄마다 file:line. endpoint는 "GET /articles/{slug}" 형식 또는 list_endpoints 줄의 일부.',
   findUsages: '클래스·메서드·Mapper 구문 id·엔티티·DTO·파일 이름으로 그것을 거치는 엔드포인트를, 테이블 이름으로 그 테이블을 읽거나 쓰는 엔드포인트를 찾는다(변경 영향 범위). name은 부분 문자열.',
   findImpact:
     '바뀐 코드가 영향을 주는 엔드포인트를 찾는다. 기본은 커밋하지 않은 변경이고, base를 주면 현재 브랜치가 그 브랜치에서 갈라진 뒤의 모든 변경이다. 영향받는·새로 생긴·주소가 바뀐·없어진 엔드포인트와 바뀐 메서드·SQL·타입, 따라가지 못한 파일을 보여 준다. 주석과 서식은 세지 않는다. 커밋 전이나 리뷰할 때 쓰고, 자세한 경로는 trace_endpoint로 본다.',

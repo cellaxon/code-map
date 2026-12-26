@@ -26,7 +26,7 @@ it('takes the type of a library result from the class it is asked for', async ()
   expect(await run('var order = mapper.convertValue(text, new TypeReference<Order>() {}); order.run();', 'ObjectMapper mapper;')).toEqual(found)
   expect(await run('context.getBean(Order.class).run();', 'ApplicationContext context;')).toEqual(found)
   expect(await run('for (var o : context.getBeansOfType(Order.class).values()) o.run();', 'ApplicationContext context;')).toEqual(found)
-  expect(await run('rest.getForEntity(text, Order.class).getBody().run();', 'RestTemplate rest;')).toEqual(found)
+  expect(await run('rest.getForEntity(text, Order.class).getBody().run();', 'RestTemplate rest;')).toEqual({ ...found, nodes: [...found.nodes, 'RestTemplate.getForEntity'] })
   expect(await run('JSON.parseArray(text, Order.class).forEach(o -> o.run());')).toEqual(found)
   expect(await run('Beans.getBean(Order.class).run();', 'static class Beans extends SpringUtil { }')).toEqual(found)
   // A helper of the project that passes the class on.

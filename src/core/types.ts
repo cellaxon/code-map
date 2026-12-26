@@ -1,7 +1,7 @@
 // The map as it is sent to the webview, the MCP tools and the CLI. Plain data only: the webview
 // imports these types, so nothing here may depend on Node.
 
-export type NodeKind = 'endpoint' | 'controller' | 'service' | 'component' | 'class' | 'dao' | 'mapper' | 'repository' | 'sql' | 'dto' | 'entity' | 'table' | 'unknown'
+export type NodeKind = 'endpoint' | 'controller' | 'service' | 'component' | 'class' | 'dao' | 'mapper' | 'repository' | 'sql' | 'external' | 'dto' | 'entity' | 'table' | 'unknown'
 export type Operation = 'read' | 'write' | 'unknown'
 export type RecordStatus = 'ok' | 'stale' | 'broken'
 
@@ -24,6 +24,10 @@ export type Note =
   | 'sqlNotFound'
   | 'entityNotFound'
   | 'jdbc'
+  /** Certain: a request to another service. */
+  | 'httpCall'
+  /** Certain: something is sent that another program receives. */
+  | 'message'
   | 'query'
   | 'derivedQuery'
   | 'inheritedMethod'
@@ -57,7 +61,7 @@ export interface TableRef {
 
 export interface FlowNode extends TypeRef {
   depth: number
-  /** Package, file, table name or candidate names, depending on the kind. */
+  /** Package, file, table name, candidate names or, of a call to another service, what is asked for. */
   sub?: string
   note?: Note
   op?: Operation

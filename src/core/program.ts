@@ -1,5 +1,6 @@
 import type { AnnotationData, ClassData, InPlace, JavaFileData, MapperFileData, MethodData, StatementData } from './model'
 import { plusOf, type Plus } from './mybatis-plus'
+import { isClient } from './outgoing'
 import { parseType, simpleTypeName, type TypeText } from './type-text'
 
 export interface MethodInfo extends MethodData {
@@ -53,7 +54,7 @@ export interface Statement extends StatementData {
   namespace: string
 }
 
-export type Role = 'controller' | 'mapper' | 'repository' | 'entity' | 'service' | 'dao' | 'component' | 'class'
+export type Role = 'external' | 'controller' | 'mapper' | 'repository' | 'entity' | 'service' | 'dao' | 'component' | 'class'
 
 export const SQL_ANNOTATIONS: Record<string, 'read' | 'write'> = {
   Select: 'read',
@@ -599,6 +600,7 @@ export class Program {
   private computeRole(cls: ClassInfo): Role {
     const has = (...names: string[]): boolean => this.hasAnnotation(cls, ...names)
     if (has('RestController', 'Controller')) return 'controller'
+    if (isClient(cls, this.effectiveAnnotations(cls.annotations, cls)) && (has('FeignClient') || !this.implementersOf(cls).length)) return 'external'
     if (cls.kind === 'interface' && ((has('Mapper') && !isConverter(cls)) || this.namespaces.has(cls.fqn) || cls.methods.some((m) => m.annotations.some((a) => SQL_ANNOTATIONS[a.name])))) return 'mapper'
     if (cls.kind === 'interface' && this.plus(selfType(cls))?.kind === 'mapper') return 'mapper'
     if (this.repositoryEntity(cls)) return 'repository'

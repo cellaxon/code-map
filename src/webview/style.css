@@ -15,14 +15,14 @@
   --active-text: var(--vscode-list-activeSelectionForeground, #14305f);
   --input: var(--vscode-input-background, #f4f5f7);
   --code: var(--vscode-textCodeBlock-background, #f4f5f7);
-  --endpoint: #2563eb; --controller: #6d4fd8; --service: #0f766e; --data: #b45309; --sql: #be3455; --dto: #64748b; --unknown: #71717a;
+  --endpoint: #2563eb; --controller: #6d4fd8; --service: #0f766e; --data: #b45309; --sql: #be3455; --external: #0e7490; --dto: #64748b; --unknown: #71717a;
   --get: #0f766e; --post: #1d4ed8; --put: #9a4a08; --delete: #b32647;
   --doubt: #b45309; --changed: #facc15;
   --radius: 6px;
 }
 body.vscode-dark, body.vscode-high-contrast:not(.vscode-high-contrast-light) {
   --node-line: var(--vscode-contrastBorder, #4a4f57); --edge: #737b86;
-  --endpoint: #7aa7ff; --controller: #a899ff; --service: #4cc9b4; --data: #eaa65c; --sql: #f3859b; --dto: #a3b1c4; --unknown: #a1a1aa;
+  --endpoint: #7aa7ff; --controller: #a899ff; --service: #4cc9b4; --data: #eaa65c; --sql: #f3859b; --external: #67c7e6; --dto: #a3b1c4; --unknown: #a1a1aa;
   --get: #4cc9b4; --post: #8ab4ff; --put: #eaa65c; --delete: #f3859b;
   --doubt: #eaa65c;
 }
@@ -33,7 +33,7 @@ body.standalone { color-scheme: light; }
     --bg: #111317; --panel: #17191e; --node: #1e2127; --line: #282c34; --node-line: #3f4550; --edge: #6d7683;
     --text: #e6e9ee; --muted: #9ba4b1; --accent: #6ea0ff; --link: #8ab4ff;
     --hover: #20242b; --active: #22355a; --active-text: #ffffff; --input: #20242b; --code: #111317;
-    --endpoint: #7aa7ff; --controller: #a899ff; --service: #4cc9b4; --data: #eaa65c; --sql: #f3859b; --dto: #a3b1c4; --unknown: #a1a1aa;
+    --endpoint: #7aa7ff; --controller: #a899ff; --service: #4cc9b4; --data: #eaa65c; --sql: #f3859b; --external: #67c7e6; --dto: #a3b1c4; --unknown: #a1a1aa;
     --get: #4cc9b4; --post: #8ab4ff; --put: #eaa65c; --delete: #f3859b;
     --doubt: #eaa65c;
   }
@@ -156,7 +156,7 @@ h1 { font-size: 1.25em; }
 .node-head { display: grid; gap: 3px; justify-items: start; }
 .node-head h2 { font-size: 1.15em; }
 .kind { font-size: .85em; font-weight: 600; color: var(--service); }
-.kind.endpoint { color: var(--endpoint); } .kind.controller { color: var(--controller); } .kind.sql { color: var(--sql); }
+.kind.endpoint { color: var(--endpoint); } .kind.controller { color: var(--controller); } .kind.sql { color: var(--sql); } .kind.external { color: var(--external); }
 .kind:is(.dao, .mapper, .repository) { color: var(--data); } .kind:is(.dto, .entity, .table) { color: var(--dto); } .kind.unknown { color: var(--unknown); }
 .file { display: flex; gap: 8px; align-items: center; margin: -8px -6px; padding: 5px 6px; border-radius: var(--radius); color: var(--link); font-size: .92em; }
 .block { display: grid; gap: 2px; }

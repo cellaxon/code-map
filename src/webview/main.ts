@@ -248,7 +248,7 @@ function dataBelow(start: string): FlowNode[] {
   const seen = new Set([start])
   for (const id of seen) for (const e of shownFlow.edges) if (e.from === id && !e.io) seen.add(e.to)
   seen.delete(start)
-  return shownFlow.nodes.filter((n) => seen.has(n.id) && (n.kind === 'sql' || n.kind === 'entity'))
+  return shownFlow.nodes.filter((n) => seen.has(n.id) && (n.kind === 'sql' || n.kind === 'entity' || n.kind === 'external'))
 }
 
 const section = (title: string, ...content: HTMLElement[]): HTMLElement => h('div', { className: 'block' }, h('h3', {}, title), ...content)

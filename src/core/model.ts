@@ -38,6 +38,8 @@ export interface CallData {
   name: string
   /** Source of the first argument of a call that may run SQL, with local variables replaced by what they hold. */
   sql?: string
+  /** Of a call that may send something: the source of the address or the name of the queue, and the HTTP method. */
+  to?: { text?: string; http?: string }
   /** Number of arguments, or -1 for a method reference. */
   argc: number
   obj?: Expr

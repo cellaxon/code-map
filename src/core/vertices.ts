@@ -2,6 +2,7 @@ import { selfType, SQL_ANNOTATIONS, SUPERTYPES_OF_ANYTHING, type ClassInfo, type
 import type { LinkRecord } from './records'
 import { Cascades, repositoryChange, type Change } from './cascades'
 import { isPlusType, plusOperation, redeclaredOperation } from './mybatis-plus'
+import { clientRequest, targetText } from './outgoing'
 import { accepts, WRITE_NAME, type ResolvedCall, type Resolver, type Terminal } from './resolver'
 import { isDynamic, type SqlTable } from './sql-tables'
 import { tableKeys, Tables } from './tables'
@@ -25,6 +26,9 @@ const WORKER = /(?:Service|Client|Repository|Mapper|Dao|DAO|Manager|Facade|Gatew
 
 /** EntityManager methods that change an entity. */
 const ENTITY_CHANGES: Record<string, Change> = { persist: 'persist', merge: 'merge', remove: 'remove' }
+
+type DataAccess = Exclude<Terminal, { kind: 'missing' | 'external' | 'client' }>
+const isData = (t: Terminal): t is DataAccess => t.kind !== 'missing' && t.kind !== 'external' && t.kind !== 'client'
 
 export type NodeData = Omit<FlowNode, 'depth'>
 export type EdgeData = Omit<FlowEdge, 'from' | 'to'>
@@ -166,9 +170,9 @@ export class Vertices {
   }
 
   /** Data access that happens directly in a method. */
-  terminals(m: MethodInfo): { terminal: Terminal; name: string }[] {
-    const out: { terminal: Terminal; name: string }[] = []
-    for (const c of this.calls.get(m) ?? []) if (c.terminal && c.terminal.kind !== 'missing') out.push({ terminal: c.terminal, name: c.name })
+  terminals(m: MethodInfo): { terminal: DataAccess; name: string }[] {
+    const out: { terminal: DataAccess; name: string }[] = []
+    for (const c of this.calls.get(m) ?? []) if (c.terminal && isData(c.terminal)) out.push({ terminal: c.terminal, name: c.name })
     for (const l of this.links.get(m.id) ?? []) {
       const { terminal } = this.linkTarget(l)
       if (terminal) out.push({ terminal, name: terminal.decl.name })
@@ -277,6 +281,8 @@ export class Vertices {
     const id = `m:${m.id}`
     const known = this.byMethod.get(m) ?? (m.self ? undefined : this.byId.get(id))
     if (known) return known
+    // Someone has recorded a call of it.
+    if (!m.hasBody && this.program.role(m.owner) === 'external') return this.client(m.owner, m)
     const node: NodeData = { id, kind: this.program.role(m.owner), label: `${m.owner.name}.${m.name === '<init>' ? 'new' : m.name}`, sub: m.owner.unit.pkg, file: m.owner.file, line: m.line }
     if (!m.self) return this.use(node, m)
     const v: Vertex = { index: this.all.length, node, out: [], method: m }
@@ -325,7 +331,7 @@ export class Vertices {
 
   private expand(m: MethodInfo): void {
     const from = this.method(m)
-    let jdbc = 0
+    let ends = 0
     this.calls.get(m)?.forEach((call, i) => {
       const doubt = call.doubt ? { uncertain: true, note: call.doubt } : call.any ? { note: 'anyImpl' as const } : {}
       for (const t of call.targets) {
@@ -337,7 +343,7 @@ export class Vertices {
       }
       const answer = this.isSettled(m, call) ? undefined : this.answerTo(call)
       for (const t of answer?.methods ?? []) this.connect(from, this.method(t), { ...answer?.edge, line: call.line })
-      if (call.terminal && !(call.terminal.kind === 'missing' && this.dataTypes.has(call.terminal.fqn))) this.attach(from, m, call.terminal, call.name, { line: call.line, ...doubt }, call.terminal.kind === 'jdbc' ? jdbc++ : 0)
+      if (call.terminal && !(call.terminal.kind === 'missing' && this.dataTypes.has(call.terminal.fqn))) this.attach(from, m, call.terminal, call.name, { line: call.line, ...doubt }, call.terminal.kind === 'jdbc' || call.terminal.kind === 'external' ? ends++ : 0)
       const suspects = this.suspects(call, m, i)
       if (!suspects.length) return
       const id = `unknown:${m.id}:${i}`
@@ -406,11 +412,24 @@ export class Vertices {
       this.connect(from, this.plusMethod(t.cls, name, t.entity, t.op), edge)
       return
     }
+    if (t.kind === 'external') {
+      const target = t.to ? targetText(this.program, t.to, m.owner) : ''
+      const sub = [t.http, target].filter(Boolean).join(' ')
+      this.connect(from, this.use({ id: `ext:${m.id}:${nth}${m.self ? `@${m.self.id}` : ''}`, kind: 'external', label: `${t.api}.${name}`, note: t.way, ...(sub ? { sub } : {}), ...here }), edge)
+      return
+    }
+    if (t.kind === 'client') return this.connect(from, this.client(t.cls, t.decl), edge)
     const { cls, decl } = t
     const id = `${cls.id}#${name}${decl ? decl.id.slice(decl.id.indexOf('(')) : '(?)'}`
     const known = this.byId.get(`m:${id}`)
     if (known) this.connect(from, known, edge)
     else this.connect(from, t.kind === 'mapper' ? this.mapperMethod(id, cls, name, decl, t.op) : this.repositoryMethod(id, cls, name, decl, t.op), edge)
+  }
+
+  /** A method that calls another service, under the name of the interface that says which one. */
+  private client(cls: ClassInfo, decl: MethodInfo): Vertex {
+    const id = `m:${cls.id}${decl.id.slice(decl.id.indexOf('#'))}`
+    return this.byId.get(id) ?? this.use({ id, kind: 'external', label: `${cls.name}.${decl.name}`, note: 'httpCall', sub: clientRequest(this.program, cls, decl), file: decl.owner.file, line: decl.line })
   }
 
   /** The XML statement or the annotation that holds the SQL of a mapper method. */

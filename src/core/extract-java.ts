@@ -51,6 +51,14 @@ const UNKNOWN: Expr = { k: 'unknown' }
 const SQL_CALLS = new Set([
   'query', 'queryForObject', 'queryForList', 'queryForMap', 'queryForRowSet', 'queryForStream', 'update', 'batchUpdate', 'execute', 'sql', 'createQuery', 'createNativeQuery',
 ])
+/** Methods of HTTP clients and messaging templates that send something: what the first argument says is kept. */
+const SENDING = /^(?:(?:get|post|patch)For(?:Object|Entity|Location)|headForHeaders|optionsForAllow|exchange|execute|put|delete|uri|newCall|send\w*|(?:sync|async)Send\w*|convert\w*Send\w*)$/
+/** These names mean many other things as well. */
+const VAGUE = new Set(['put', 'delete', 'execute'])
+const URL_LIKE = /ur[il]|https?:|\/[\w{$]|host|endpoint/i
+/** Types of variables that hold an address or a request. */
+const URL_TYPES = new Set(['URI', 'URL', 'UriComponents', 'UriComponentsBuilder', 'UriBuilder'])
+const REQUEST_TYPES = /^(?:Http(?:Get|Post|Put|Delete|Patch|Head|Request(?:\.Builder)?|UriRequest(?:Base)?|RequestBase)|Request(?:\.Builder)?|(?:RequestEntity|ProducerRecord)\b.*|var)$/
 const STRING_TYPES = new Set(['String', 'var', 'StringBuilder', 'StringBuffer'])
 /** Text put together from more than this is not SQL that could be told apart. */
 const MAX_TEXT = 50_000
@@ -312,6 +320,8 @@ class BodyExtractor {
   private readonly scopes: Map<string, number>[]
   /** What a variable holds, as the source of an expression: by its index. */
   private readonly texts = new Map<number, string>()
+  /** Requests that variables hold, by their index. */
+  private readonly requests = new Map<number, NonNullable<CallData['to']>>()
   private readonly inPlace: InPlace = { types: [], given: [] }
   /** Of the method, or of the lambda or anonymous class around the current node. */
   private returns: Expr[] = []
@@ -379,6 +389,65 @@ class BodyExtractor {
       }
     }
     return '"${...}"'
+  }
+
+  /** The address in an expression, however it is put together. */
+  private urlOf(n: Node | null | undefined): string {
+    const first = n && kids(n.childForFieldName('arguments') ?? n).find((a) => !isComment(a))
+    if (n?.type === 'lambda_expression') return this.urlOf(n.childForFieldName('body'))
+    if (n?.type === 'object_creation_expression') return /^(?:java\.net\.)?UR[IL]$/.test(n.childForFieldName('type')?.text ?? '') ? this.urlOf(first) : this.textOf(n)
+    if (n?.type !== 'method_invocation') return this.textOf(n)
+    const name = n.childForFieldName('name')?.text ?? ''
+    const obj = n.childForFieldName('object')
+    // Of a class, or of the builder that a lambda is given.
+    const start = obj?.type !== 'method_invocation' && !(obj?.type === 'identifier' && this.texts.has((this.lookup(obj.text) as { i?: number }).i ?? -1))
+    const before = start ? '' : `${this.urlOf(obj)} + `
+    if (/^(?:create|from\w+|path|toURI|toUri)$/.test(name) && first && n.childForFieldName('arguments')?.namedChildCount) return `${before}${this.urlOf(first)}`
+    if (name === 'pathSegment') return [before.replace(/ \+ $/, ''), ...argumentsOf(n).map((a) => this.textOf(a))].filter(Boolean).join(' + "/" + ')
+    return start || name === 'append' || name === 'concat' ? this.textOf(n) : this.urlOf(obj)
+  }
+
+  /** What is known about a request that is put together with a builder or held in a variable. */
+  private requestOf(n: Node | null | undefined): NonNullable<CallData['to']> {
+    const out: NonNullable<CallData['to']> = {}
+    const isWhole = n?.type === 'method_invocation' && n.childForFieldName('name')?.text === 'build'
+    for (let at = n; at; ) {
+      const [first] = at.childForFieldName('arguments') ? argumentsOf(at) : []
+      if (at.type === 'identifier') {
+        const known = this.lookup(at.text)
+        if (known.k !== 'local') break
+        // A builder in a variable may have been told more in between.
+        return { ...this.requests.get(known.i), ...out }
+      }
+      if (at.type === 'object_creation_expression') {
+        const type = at.childForFieldName('type')?.text ?? ''
+        const verb = /^Http(Get|Post|Put|Delete|Patch|Head)$/.exec(type)?.[1]
+        if (verb) out.http ??= verb.toUpperCase()
+        if (first && (verb || type.startsWith('ProducerRecord'))) out.text ??= this.urlOf(first)
+        break
+      }
+      if (at.type !== 'method_invocation') break
+      const name = at.childForFieldName('name')?.text ?? ''
+      const obj = at.childForFieldName('object')
+      if (/^(?:uri|url|newBuilder)$/.test(name) && first) out.text ??= this.urlOf(first)
+      else if (name === 'method' && first) out.http ??= /[A-Z]{3,}/.exec(first.text)?.[0] ?? ''
+      else if (/^(?:GET|POST|PUT|DELETE|PATCH|HEAD|get|post|put|delete|patch|head)$/.test(name)) {
+        out.http ??= name.toUpperCase()
+        if (first && obj?.text === 'RequestEntity') out.text ??= this.urlOf(first)
+      }
+      at = obj
+    }
+    if (isWhole && out.text) out.http ??= 'GET'
+    if (!out.http) delete out.http
+    return out
+  }
+
+  private sent(name: string, first: Node): CallData['to'] {
+    if (VAGUE.has(name) && !URL_LIKE.test(first.text) && first.type !== 'identifier') return undefined
+    const request = this.requestOf(first)
+    const text = request.text ?? this.urlOf(first)
+    const known = text !== '"${...}"' && !(VAGUE.has(name) && !URL_LIKE.test(text) && !request.http)
+    return known || request.http ? { ...(known && text.length < 2_000 ? { text } : {}), ...(request.http ? { http: request.http } : {}) } : undefined
   }
 
   private setText(i: number, text: string): void {
@@ -490,7 +559,13 @@ class BodyExtractor {
           const value = STRING_TYPES.has(type) ? d.childForFieldName('value') : null
           const text = value && this.textOf(value)
           this.declare({ name, type: type === 'var' ? '' : type, init })
-          if (text) this.setText(this.locals.length - 1, text)
+          const at = this.locals.length - 1
+          if (text) this.setText(at, text)
+          else if (URL_TYPES.has(type)) this.setText(at, this.urlOf(d.childForFieldName('value')))
+          if (REQUEST_TYPES.test(type)) {
+            const request = this.requestOf(d.childForFieldName('value'))
+            if (request.text || request.http) this.requests.set(at, request)
+          }
         }
         return UNKNOWN
       case 'enhanced_for_statement': {
@@ -553,6 +628,8 @@ class BodyExtractor {
     call.args = args.map((a) => (a.type === 'lambda_expression' ? this.visitLambdaOf(a, i) : this.visit(a)))
     if (SQL_CALLS.has(call.name) && args[0] && obj) call.sql = this.textOf(args[0])
     else if (call.name === 'append') this.append(obj, args[0])
+    const to = args[0] && obj && SENDING.test(call.name) ? this.sent(call.name, args[0]) : undefined
+    if (to) call.to = to
     return { k: 'call', i }
   }
 

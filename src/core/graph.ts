@@ -435,7 +435,7 @@ export class Graph {
     const data = new Set<string>()
     for (const m of seen) {
       if (!this.vertices.leadsToData(m)) continue
-      for (const { terminal: t, name } of this.vertices.terminals(m)) data.add(`${t.kind === 'jdbc' ? t.api : t.kind === 'missing' ? t.type : t.cls.name}.${name}`)
+      for (const { terminal: t, name } of this.vertices.terminals(m)) data.add(`${t.kind === 'jdbc' ? t.api : t.cls.name}.${name}`)
       for (const c of this.vertices.callees(m)) seen.add(c)
     }
     return data
