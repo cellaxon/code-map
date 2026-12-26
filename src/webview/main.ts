@@ -200,7 +200,7 @@ function recordBox(r: RecordInfo): HTMLElement {
   return h(
     'div',
     { className: 'record small' },
-    h('b', {}, t('ui.added')),
+    h('b', {}, t(r.type === 'checked' ? 'ui.checked' : 'ui.added')),
     h('div', { className: 'break' }, recordTitle(t, r)),
     h('div', { className: 'muted' }, t('ui.addedBy', { who: t(r.addedBy === 'agent' ? 'ui.agent' : 'ui.human'), date: r.addedAt })),
     r.status !== 'ok' && h('div', { className: 'warning' }, `${t(r.status)}. ${t('ui.staleHint')}`),

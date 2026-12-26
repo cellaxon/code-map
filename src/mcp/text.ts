@@ -12,11 +12,13 @@ const en = {
     'Finds the endpoints that the changed code affects: the uncommitted changes, or with base everything that differs from where the current branch left that branch. Lists affected, new, moved and removed endpoints, the changed methods, SQL and types, and changed files that are not followed. Comments and formatting do not count. Use it before a commit or for a review, then trace_endpoint for details.',
   argBase: 'Branch or commit to compare with, for example "origin/main". Without it the last commit',
   listGaps:
-    'What the map does not know: methods that lead to data access but that no known entry point reaches (possibly filters, validators, GraphQL, event listeners), uncertain connections, and records that are broken or need another look. Several calls with the same candidates are listed once; where it says they are on the same bean, one link settles all of them. Read the code first, then fill the gaps with add_entry_point or add_link.',
+    'What the map does not know: methods that lead to data access but that no known entry point reaches (possibly filters, validators, GraphQL, event listeners), uncertain connections, and records that are broken or need another look. Several calls with the same candidates are listed once; where it says they are on the same bean, one link settles all of them. Read the code first, then fill the gaps with add_entry_point or add_link. Where the code shows that nothing can be added, use mark_checked, so that nobody has to read it again.',
   addEntryPoint:
     'Records an entry point the static analysis missed. The path below the method is then traced automatically. The class and method must exist, or the record is refused. For something that runs as part of other endpoints (a filter on every request, a validator of one request) list them in applies_to as "METHOD /path", or "*" for all. Record only what you confirmed by reading the code.',
   addLink:
     'Records a call the static analysis missed (AOP, reflection, an event whose type is only known at run time). line is the line inside the calling method that shows the connection; a line outside the method is refused.',
+  markChecked:
+    'Records that you read the code of a gap and that there is nothing to add: a method that nothing calls, or a call whose implementation is really chosen while the program runs. The gap is not listed again until its code or its candidates change; the map stays as it is. class and method are those of the gap. line is needed for an uncertain connection. Do not use it for something you could not find out.',
   removeAnnotation: 'Deletes a record. The id is given when it is recorded and by list_gaps.',
   argType: 'Kind of entry point',
   argName: 'Text to display, for example "mutation updateArticle" or "JWT check on every request"',
@@ -24,6 +26,8 @@ const en = {
   argEntryNote: 'One line on why this is an entry point',
   argLimit: 'Most lines to list of each kind of gap; 40 when absent',
   argLine: 'Line number of the evidence in the calling method',
+  argGapLine: 'Line of the uncertain connection, as list_gaps gives it; leave it out for an entry point candidate',
+  argReason: 'One line on what the code shows',
   writes: 'writes',
   tables: 'tables',
   addedEntry: 'added entry point',
@@ -48,6 +52,8 @@ const en = {
   hStale: '## Records to check again: {count} (the evidence changed after they were recorded)',
   hFiles: '## Files not read in full: {count}',
   hUnused: '## SQL statements that nothing calls: {count}',
+  hChecked: 'Looked at before, nothing to add: {count} (not listed)',
+  hUnneeded: '## Notes on gaps that are not there any more: {count} (remove_annotation deletes them)',
   hAffected: '## Affected endpoints: {count}',
   hRemoved: '## Removed endpoints: {count}',
   hChanged: '## Changed code: {count}',
@@ -72,10 +78,12 @@ const ko: McpText = {
     '바뀐 코드가 영향을 주는 엔드포인트를 찾는다. 기본은 커밋하지 않은 변경이고, base를 주면 현재 브랜치가 그 브랜치에서 갈라진 뒤의 모든 변경이다. 영향받는·새로 생긴·주소가 바뀐·없어진 엔드포인트와 바뀐 메서드·SQL·타입, 따라가지 못한 파일을 보여 준다. 주석과 서식은 세지 않는다. 커밋 전이나 리뷰할 때 쓰고, 자세한 경로는 trace_endpoint로 본다.',
   argBase: '비교할 브랜치나 커밋. 예: "origin/main". 없으면 마지막 커밋',
   listGaps:
-    '지도의 빈 곳 목록. 정적 분석이 스스로 찾은 것: 데이터 접근 코드에 닿지만 알려진 진입점에서 닿지 않는 메서드(필터·검증기·GraphQL·이벤트 리스너일 가능성), 불확실한 연결, 깨지거나 재확인이 필요한 기록. 후보가 같은 호출은 한 번만 나오고, 같은 빈을 쓴다고 적힌 것은 하나만 연결하면 모두 정해진다. 코드를 읽어 확인한 뒤 add_entry_point나 add_link로 채운다.',
+    '지도의 빈 곳 목록. 정적 분석이 스스로 찾은 것: 데이터 접근 코드에 닿지만 알려진 진입점에서 닿지 않는 메서드(필터·검증기·GraphQL·이벤트 리스너일 가능성), 불확실한 연결, 깨지거나 재확인이 필요한 기록. 후보가 같은 호출은 한 번만 나오고, 같은 빈을 쓴다고 적힌 것은 하나만 연결하면 모두 정해진다. 코드를 읽어 확인한 뒤 add_entry_point나 add_link로 채운다. 넣을 것이 없음을 코드에서 확인했으면 mark_checked로 남겨 다시 읽지 않게 한다.',
   addEntryPoint:
     '정적 분석이 못 잡은 진입점을 기록한다. 그 메서드 아래의 경로는 도구가 정적 분석으로 이어 준다. class와 method는 프로젝트에 실제로 있어야 하며 없으면 거절된다. 다른 엔드포인트의 일부로 실행되는 것(모든 요청에 도는 필터, 특정 요청의 검증기)은 applies_to에 "METHOD /path" 또는 "*"를 적어 그 엔드포인트의 경로에 합친다. 코드를 읽어 확인한 것만 기록할 것.',
   addLink: '정적 분석이 못 잡은 호출 연결을 기록한다(AOP, 리플렉션, 실행할 때 타입이 정해지는 이벤트 등). line은 from 메서드 안에서 그 연결의 근거가 되는 줄이며, 메서드 범위 밖이면 거절된다.',
+  markChecked:
+    '빈 곳의 코드를 읽었고 넣을 것이 없음을 기록한다. 아무도 부르지 않는 메서드이거나, 구현이 정말로 실행할 때 정해지는 호출일 때 쓴다. 그 코드나 후보가 바뀌기 전까지 목록에 다시 나오지 않고, 지도는 그대로다. class와 method는 그 빈 곳의 것이고, 불확실한 연결이면 line도 필요하다. 알아내지 못한 것에는 쓰지 않는다.',
   removeAnnotation: '기록 하나를 지운다. id는 기록할 때와 list_gaps에서 알려 준다.',
   argType: '진입점의 종류',
   argName: '표시 이름. 예: "mutation updateArticle", "모든 요청의 JWT 인증"',
@@ -83,6 +91,8 @@ const ko: McpText = {
   argEntryNote: '왜 진입점인지 한 줄 근거',
   argLimit: '빈 곳의 종류마다 보여 줄 최대 줄 수. 없으면 40',
   argLine: '호출하는 메서드 안에서 근거가 되는 줄 번호',
+  argGapLine: 'list_gaps가 알려 준 불확실한 연결의 줄 번호. 진입점 후보면 비운다',
+  argReason: '코드에서 확인한 것 한 줄',
   writes: '쓰기',
   tables: '테이블',
   addedEntry: '추가된 진입점',
@@ -107,6 +117,8 @@ const ko: McpText = {
   hStale: '## 재확인 필요 {count}개 (기록한 뒤 근거가 바뀜)',
   hFiles: '## 다 읽지 못한 파일 {count}개',
   hUnused: '## 호출하는 곳이 없는 SQL 구문 {count}개',
+  hChecked: '전에 확인했고 넣을 것이 없는 곳 {count}개 (목록에서 뺌)',
+  hUnneeded: '## 이제 없는 빈 곳에 대한 기록 {count}개 (remove_annotation으로 지울 수 있음)',
   hAffected: '## 영향받는 엔드포인트 {count}개',
   hRemoved: '## 없어진 엔드포인트 {count}개',
   hChanged: '## 바뀐 코드 {count}개',

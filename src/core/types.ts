@@ -164,7 +164,8 @@ export const openGaps = (g: Gaps): number => g.entryCandidates.length + g.uncert
 /** A record as shown to people: method IDs are kept, evidence points at the current line. */
 export interface RecordInfo {
   id: string
-  type: 'entry' | 'link'
+  /** checked: someone looked at a gap and found nothing to add. It is stale when that gap is not there any more. */
+  type: 'entry' | 'link' | 'checked'
   status: RecordStatus
   file: string
   line: number

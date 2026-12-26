@@ -1,0 +1,97 @@
+import { expect, it } from 'vitest'
+import type { Analysis } from '../src/core/analyze'
+import { addLink, confirmRecord, markChecked } from '../src/core/record-edits'
+import { loadRecords } from '../src/core/records'
+import { openGaps } from '../src/core/types'
+import { analyzeAt, tempProject } from './helpers/project'
+
+const FILE = 'src/a/C.java'
+const CODE = `package a;
+@Mapper interface Items { @Select("select 1 from item") int all(); }
+interface Sender { void send(); }
+@Service class Mail implements Sender { Items items; public void send() { items.all(); } }
+@Service class Sms implements Sender { Items items; public void send() { items.all(); } }
+@RestController class C {
+  Items items;
+  @GetMapping("/a") void a() { Sender s = pick(1);
+    s.send();
+  }
+  @GetMapping("/b") void b() { Sender s = pick(2);
+    s.send();
+  }
+  Sender pick(int i) { return null; }
+}
+class Leftover {
+  Items items;
+  int old() {
+    return items.all();
+  }
+}
+`
+const project = () => {
+  const { root, write } = tempProject({ [FILE]: CODE })
+  return { root, now: () => analyzeAt(root), change: (from: string, to: string) => write(FILE, CODE.replace(from, to)) }
+}
+const asked = (a: Analysis): string[] => [...a.graph.gaps.entryCandidates.map((c) => c.id), ...a.graph.gaps.uncertain.map((u) => u.label)]
+const states = (a: Analysis): string[] => a.summary.annotations.map((r) => r.status)
+const ALL = ['a.Leftover#old()', 'C.a → Mail.send, Sms.send']
+
+it('does not ask again about a gap that someone has looked at', async () => {
+  const p = project()
+  const a = await p.now()
+  expect(asked(a)).toEqual(ALL)
+  markChecked(a, { class: 'Leftover', method: 'old', note: 'nothing calls it' })
+  // The second call asks the same question, so one answer is enough.
+  markChecked(a, { class: 'C', method: 'b', line: 12, note: 'chosen by a setting' })
+  const b = await p.now()
+  expect(asked(b)).toEqual([])
+  expect(openGaps(b.summary.gaps)).toBe(0)
+  expect(states(b)).toEqual(['ok', 'ok'])
+  // The map says as before what is not certain.
+  expect(b.summary.endpoints.map((e) => e.uncertain)).toEqual([true, true])
+})
+
+it('asks again when the code or the candidates have changed', async () => {
+  const p = project()
+  const a = await p.now()
+  markChecked(a, { class: 'Leftover', method: 'old', note: 'nothing calls it' })
+  markChecked(a, { class: 'C', method: 'a', line: 9, note: 'chosen by a setting' })
+  p.change('  int old() {', '  int old() { items.all();')
+  expect(asked(await p.now())).toEqual(['a.Leftover#old()'])
+  // Moved, but still the same.
+  p.change('@RestController', '\n\n@RestController')
+  expect(asked(await p.now())).toEqual([])
+  p.change('class Leftover', '@Service class Push implements Sender { Items items; public void send() { items.all(); } }\nclass Leftover')
+  const more = await p.now()
+  expect(asked(more)).toEqual(['C.a → Mail.send, Sms.send, Push.send'])
+  // It is no gap of its own that a note is not needed any more, and a new answer replaces it.
+  expect(states(more).toSorted()).toEqual(['ok', 'stale'])
+  expect(more.summary.gaps.stale).toEqual([])
+  markChecked(more, { class: 'C', method: 'a', line: 9, note: 'also Push' })
+  expect(loadRecords(p.root).entries.map((r) => r.note)).toEqual(['nothing calls it', 'also Push'])
+  expect(asked(await p.now())).toEqual([])
+})
+
+it('refuses what is not a gap, and asks for a reason', async () => {
+  const p = project()
+  const a = await p.now()
+  const mark = (input: Partial<Parameters<typeof markChecked>[1]>) => () => markChecked(a, { class: 'C', method: 'a', note: 'x', ...input })
+  expect(mark({ line: 9, note: ' ' })).toThrow('reasonRequired')
+  expect(mark({})).toThrow(/noGap: C\.a: 8: 9/)
+  expect(mark({ line: 12 })).toThrow('lineOutside')
+  expect(mark({ method: 'pick' })).toThrow('noGap')
+  expect(mark({ method: 'nope' })).toThrow('methodNotFound')
+  expect(loadRecords(p.root).entries).toEqual([])
+})
+
+it('lets a person confirm it, and makes way for a link', async () => {
+  const p = project()
+  const { id } = markChecked(await p.now(), { class: 'C', method: 'a', line: 9, note: 'chosen by a setting' })
+  confirmRecord(await p.now(), id)
+  const a = await p.now()
+  expect(a.summary.annotations).toMatchObject([{ id, type: 'checked', confirmed: true, status: 'ok' }])
+  addLink(a, { fromClass: 'C', fromMethod: 'a', toClass: 'Mail', toMethod: 'send', line: 9 })
+  // The other call asks the question now.
+  const b = await p.now()
+  expect(asked(b)).toEqual(['a.Leftover#old()', 'C.b → Mail.send, Sms.send'])
+})

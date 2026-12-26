@@ -43,7 +43,26 @@ export interface LinkRecord extends RecordBase {
   from: string
   to: string
 }
-export type CodeRecord = EntryRecord | LinkRecord
+/** Someone looked at a gap and found nothing to add. It is listed again when the question is another one. */
+export interface CheckedRecord extends RecordBase {
+  type: 'checked'
+  /** Method ID. */
+  method: string
+  /** What was asked at this line, see `questionOf`. */
+  about: string[]
+}
+export type CodeRecord = EntryRecord | LinkRecord | CheckedRecord
+/** The method that holds the evidence. */
+export const evidenceOf = (r: Pick<EntryRecord, 'type' | 'method'> | Pick<LinkRecord, 'type' | 'from'> | Pick<CheckedRecord, 'type' | 'method'>): string => (r.type === 'link' ? r.from : r.method)
+
+/** The question an entry point candidate asks. */
+export const WHO_CALLS = 'entry'
+/** Short, and the same for as long as the same targets come into question. */
+export function questionOf({ note, label, detail }: { note: string; label: string; detail?: string }): string {
+  const targets = label.split(' → ')[1]
+  const asked = targets ? targets.split(', ').sort().join() : `${label} ${detail ?? ''}`
+  return `${note}:${createHash('sha256').update(asked).digest('hex').slice(0, 12)}`
+}
 
 export type StoreProblem = 'unreadable' | 'version' | 'invalidEntries'
 export interface LoadedRecords {
@@ -59,6 +78,7 @@ function valid(e: unknown): e is CodeRecord {
   if (![r.id, r.file, r.snippet, r.hash, r.note, r.addedAt].every(isString)) return false
   if (typeof r.line !== 'number' || (r.addedBy !== 'agent' && r.addedBy !== 'human')) return false
   if (r.type === 'link') return isString(r.from) && isString(r.to)
+  if (r.type === 'checked') return isString(r.method) && Array.isArray(r.about) && r.about.every(isString)
   return (
     r.type === 'entry' && isString(r.name) && isString(r.method) && (ENTRY_TYPES as readonly unknown[]).includes(r.entryType) &&
     Array.isArray(r.appliesTo) && r.appliesTo.every(isString)

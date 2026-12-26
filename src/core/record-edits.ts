@@ -4,12 +4,16 @@ import { CodeMapError } from './errors'
 import type { MethodInfo } from './program'
 import {
   ENTRY_TYPES,
+  evidenceOf,
   newRecordId,
+  questionOf,
   rangeHash,
   snippetAt,
   today,
   updateRecord,
   updateRecords,
+  WHO_CALLS,
+  type CheckedRecord,
   type EntryRecord,
   type EntryType,
   type LinkRecord,
@@ -34,6 +38,13 @@ export interface LinkInput {
   /** Line inside the calling method that shows the connection. */
   line: number
   note?: string
+}
+export interface CheckedInput {
+  class: string
+  method: string
+  /** Line of the uncertain connection; absent for an entry point candidate. */
+  line?: number
+  note: string
 }
 type Author = 'agent' | 'human'
 
@@ -131,6 +142,28 @@ export function addLink(a: Analysis, input: LinkInput, by: Author = 'agent'): Li
   return record
 }
 
+/** Someone looked at a gap, and the code has nothing that could be added. */
+export function markChecked(a: Analysis, input: CheckedInput, by: Author = 'agent'): CheckedRecord {
+  const note = input.note?.trim()
+  if (!note) throw new CodeMapError('reasonRequired')
+  const found = findMethods(a, input.class ?? '', input.method ?? '')
+  const { uncertain, entryCandidates } = a.graph.gaps
+  const places = uncertain.flatMap((gap) => [gap, ...(gap.also ?? [])].map(({ file, line }) => ({ gap, file, line })))
+  const within = (m: MethodInfo): typeof places => places.filter((p) => p.file === m.owner.file && p.line >= m.start && p.line <= m.endLine)
+  const m = input.line === undefined ? single(found, input.method) : found.find((x) => Number(input.line) >= x.start && Number(input.line) <= x.endLine)
+  if (!m) throw new CodeMapError('lineOutside', { line: String(input.line), ranges: found.map((x) => `${x.start}-${x.endLine}`).join(', ') })
+  const line = input.line === undefined ? m.line : Number(input.line)
+  const about = [...new Set(within(m).filter((p) => p.line === line).map((p) => questionOf(p.gap)))]
+  if (line === m.line && entryCandidates.some((c) => c.id === m.id)) about.push(WHO_CALLS)
+  if (!about.length) throw new CodeMapError('noGap', { method: `${m.owner.name}.${m.name}`, line: String(line), lines: [...new Set(within(m).map((p) => p.line))].join(', ') || '-' })
+  const lines = linesOf(a, m)
+  const record: CheckedRecord = { id: newRecordId(), type: 'checked', method: m.id, about, file: m.owner.file, line, snippet: snippetAt(lines, line), hash: rangeHash(lines, m), note, addedBy: by, addedAt: today() }
+  // What was said about the same place before is about code that has changed since.
+  const outdated = new Set(a.records.filter((r) => r.type === 'checked' && r.status === 'stale' && r.method === m.id && r.line === line).map((r) => r.id))
+  updateRecords(a.root, (entries) => [...entries.filter((e) => !outdated.has(e.id)), record])
+  return record
+}
+
 /** The called method. For an interface with one implementation that is the implementation. */
 function callee(a: Analysis, input: LinkInput): MethodInfo {
   const { program } = a
@@ -147,11 +180,11 @@ function callee(a: Analysis, input: LinkInput): MethodInfo {
 export function confirmRecord(a: Analysis, id: string): void {
   const r = a.records.find((x) => x.id === id)
   if (!r) throw new CodeMapError('noRecord', { id })
-  const evidence = a.program.methodById.get(r.type === 'entry' ? r.method : r.from)
+  const evidence = a.program.methodById.get(evidenceOf(r))
   if (!evidence || r.status === 'broken') throw new CodeMapError('recordBroken', { id })
   const lines = linesOf(a, evidence)
   // A link whose evidence line is gone cannot be confirmed as it stands: it has to be recorded again.
-  if (r.type === 'link' && r.status === 'stale') throw new CodeMapError('evidenceGone', { id })
+  if (r.type !== 'entry' && r.status === 'stale') throw new CodeMapError('evidenceGone', { id })
   const known = new Set(['*', ...a.graph.endpoints.map((e) => e.id)])
   if (r.type === 'entry' && !r.appliesTo.every((e) => known.has(e))) throw new CodeMapError('evidenceGone', { id })
   updateRecord(a.root, id, {

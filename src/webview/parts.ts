@@ -13,4 +13,4 @@ const lastPart = (s: string): string => s.slice(s.lastIndexOf('.') + 1)
 /** "a.b.C#run(String)" as "C.run(String)". */
 export const shortMethod = (id: string): string => `${lastPart(id.split('#')[0] ?? '')}.${id.split('#')[1] ?? ''}`
 export const recordTitle = (t: Translate, r: RecordInfo): string =>
-  r.type === 'entry' ? t('ui.entry', { name: r.name ?? '' }) : t('ui.link', { from: shortMethod(r.from ?? ''), to: shortMethod(r.to ?? '') })
+  r.type === 'checked' ? shortMethod(r.method ?? '') : r.type === 'entry' ? t('ui.entry', { name: r.name ?? '' }) : t('ui.link', { from: shortMethod(r.from ?? ''), to: shortMethod(r.to ?? '') })

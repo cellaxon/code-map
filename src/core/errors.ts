@@ -10,6 +10,8 @@ export type ErrorCode =
   | 'unknownEndpoints'
   | 'duplicate'
   | 'lineOutside'
+  | 'noGap'
+  | 'reasonRequired'
   | 'noRecord'
   | 'recordBroken'
   | 'evidenceGone'

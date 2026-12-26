@@ -10,7 +10,7 @@ import { mcpServer } from './mcp-provider'
 
 const SERVER = 'code-map'
 /** All but removing records: that stays a question to the user. */
-const ALLOWED = ['list_endpoints', 'trace_endpoint', 'find_usages', 'list_gaps', 'add_entry_point', 'add_link'].map((tool) => `mcp__${SERVER}__${tool}`)
+const ALLOWED = ['list_endpoints', 'trace_endpoint', 'find_usages', 'list_gaps', 'add_entry_point', 'add_link', 'mark_checked'].map((tool) => `mcp__${SERVER}__${tool}`)
 
 export interface FillContext {
   dist: string

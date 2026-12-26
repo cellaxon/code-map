@@ -1,5 +1,5 @@
 import type { Analysis } from '../core/analyze'
-import { addEntryPoint, addLink } from '../core/record-edits'
+import { addEntryPoint, addLink, markChecked } from '../core/record-edits'
 import { ENTRY_TYPES, removeRecord } from '../core/records'
 import type { EndpointInfo, FlowEdge, FlowNode, RecordInfo, TypeRef } from '../core/types'
 import { openGaps } from '../core/types'
@@ -83,7 +83,7 @@ export function createTools(locale: Locale): Tool[] {
 
   const recordLine = (r: RecordInfo | undefined): string => {
     if (!r) return ''
-    const what = r.type === 'entry' ? `${r.entryType ?? ''} "${r.name ?? ''}" ${short(r.method ?? '')}` : `${short(r.from ?? '')} -> ${short(r.to ?? '')}`
+    const what = r.type === 'checked' ? short(r.method ?? '') : r.type === 'entry' ? `${r.entryType ?? ''} "${r.name ?? ''}" ${short(r.method ?? '')}` : `${short(r.from ?? '')} -> ${short(r.to ?? '')}`
     return `- ${r.id} ${what}  ${r.file}:${r.line}`
   }
 
@@ -194,6 +194,10 @@ export function createTools(locale: Locale): Tool[] {
           ...section(m.hFiles, g.files.map((f) => `- ${f.file}${f.line ? `:${f.line}` : ''}  (${t(`file.${f.reason}`)})`)),
           ...section(m.hUnused, g.unusedStatements.map((u) => `- ${u.statement}  ${u.file}:${u.line}`)),
         ]
+        const checked = a.summary.annotations.filter((r) => r.type === 'checked')
+        const unneeded = checked.filter((r) => r.status !== 'ok')
+        if (checked.length > unneeded.length) out.push(fill(m.hChecked, { count: checked.length - unneeded.length }))
+        out.push(...section(m.hUnneeded, unneeded.map(recordLine)))
         if (a.summary.storeProblem) out.push(t(`store.${a.summary.storeProblem}`))
         return out.join('\n') || m.noGaps
       },
@@ -239,6 +243,20 @@ export function createTools(locale: Locale): Tool[] {
       run: (a, args) => {
         const r = addLink(a, { fromClass: text(args.from_class), fromMethod: text(args.from_method), toClass: text(args.to_class), toMethod: text(args.to_method), line: Number(args.line), note: text(args.note) })
         return `${m.recorded} ${r.id}: ${short(r.from)} -> ${short(r.to)}  ${m.evidence} ${r.file}:${r.line}  \`${r.snippet}\``
+      },
+    },
+    {
+      name: 'mark_checked',
+      description: m.markChecked,
+      inputSchema: {
+        type: 'object',
+        properties: { class: string(), method: string(m.argMethod), line: { type: 'integer', description: m.argGapLine }, note: string(m.argReason) },
+        required: ['class', 'method', 'note'],
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false },
+      run: (a, args) => {
+        const r = markChecked(a, { class: text(args.class), method: text(args.method), note: text(args.note), ...(args.line === undefined ? {} : { line: Number(args.line) }) })
+        return `${m.recorded} ${r.id}: ${short(r.method)}  ${r.file}:${r.line}`
       },
     },
     {

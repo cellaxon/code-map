@@ -6,7 +6,7 @@ import { extractMapper } from './extract-mapper'
 import { Graph, type AppliedRecord } from './graph'
 import type { JavaFileData, MapperFileData } from './model'
 import { Program, type ClassInfo, type MethodInfo } from './program'
-import { findSnippet, loadRecords, rangeHash, type CodeRecord, type StoreProblem } from './records'
+import { evidenceOf, findSnippet, loadRecords, rangeHash, WHO_CALLS, type CodeRecord, type StoreProblem } from './records'
 import { Resolver } from './resolver'
 import { listSources, loadSource, readAhead, readSource, splitLines, type SourceFile, type SourceText } from './source-files'
 import { createJavaParser } from './syntax'
@@ -158,7 +158,7 @@ function applyRecords(root: string, program: Program, handlers: Handler[], entri
     return lines
   }
   return entries.map((r): AppliedRecord => {
-    const evidence = program.methodById.get(r.type === 'entry' ? r.method : r.from)
+    const evidence = program.methodById.get(evidenceOf(r))
     if (!evidence || (r.type === 'link' && !program.methodById.has(r.to))) return { ...r, status: 'broken' }
     const { file } = evidence.owner
     const lines = linesOf(file)
@@ -167,6 +167,8 @@ function applyRecords(root: string, program: Program, handlers: Handler[], entri
       return { ...r, file, line: evidence.line, status: known && rangeHash(lines, evidence) === r.hash ? 'ok' : 'stale' }
     }
     const line = findSnippet(lines, evidence, r.snippet, r.line)
+    // The map tells which gaps it is about, if any. Who calls a method is asked again when the method does something else.
+    if (r.type === 'checked') return { ...r, file, line: line ?? 0, status: 'stale', about: rangeHash(lines, evidence) === r.hash ? r.about : r.about.filter((q) => q !== WHO_CALLS) }
     return { ...r, file, line: line ?? evidence.line, status: line === null ? 'stale' : 'ok' }
   })
 }

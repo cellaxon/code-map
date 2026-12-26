@@ -256,7 +256,8 @@ export class ListView {
       items.length ? [h('h3', { className: 'section' }, `${title} ${items.length}`), ...(hint ? [h('div', { className: 'hint muted small' }, hint)] : []), ...items] : []
     const records = [...g.broken, ...g.stale].flatMap((id) => project.annotations.find((r) => r.id === id) ?? [])
     // Those that need another look are listed as gaps.
-    const filled = project.annotations.filter((r) => r.status === 'ok').toSorted((a, c) => Number(a.confirmed ?? false) - Number(c.confirmed ?? false))
+    const filled = project.annotations.filter((r) => r.status === 'ok' && r.type !== 'checked').toSorted((a, c) => Number(a.confirmed ?? false) - Number(c.confirmed ?? false))
+    const checked = project.annotations.filter((r) => r.status === 'ok' && r.type === 'checked')
     this.list.replaceChildren(
       this.fillCard(filled, openGaps(g)),
       ...group(this.t('fill.done'), filled.map((r) => this.recordItem(r))),
@@ -264,6 +265,7 @@ export class ListView {
       ...group(this.t('gaps.uncertain'), g.uncertain.map((u) => this.gapItem(u.label, [this.t(`note.${u.note}`), u.detail, u.also && this.t(u.sameBean ? 'gaps.sameBean' : 'gaps.also', { count: u.also.length })].filter(Boolean).join(' · '), u.file, u.line))),
       ...group(this.t('gaps.records'), records.map((r) => this.recordItem(r))),
       ...group(this.t('gaps.files'), g.files.map((f) => this.gapItem(f.file, this.t(`file.${f.reason}`), f.file, f.line ?? 1))),
+      ...group(this.t('gaps.checked'), checked.map((r) => this.gapItem(recordTitle(this.t, r), r.note, r.file, r.line, () => this.o.onRecord(r))), this.t('gaps.checkedHint')),
       ...group(this.t('gaps.unused'), g.unusedStatements.map((u) => this.gapItem(u.statement, `${u.file}:${u.line}`, u.file, u.line))),
     )
   }

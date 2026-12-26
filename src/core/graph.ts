@@ -3,7 +3,7 @@ import { CodeMapError } from './errors'
 import type { AnnotationData } from './model'
 import { isWrapper } from './mybatis-plus'
 import { selfType, type ClassInfo, type MethodInfo, type Program } from './program'
-import type { CodeRecord } from './records'
+import { questionOf, WHO_CALLS, type CodeRecord } from './records'
 import type { Resolver } from './resolver'
 import { isDynamic } from './sql-tables'
 import type { EndpointInfo, EntryCandidate, FileProblem, Flow, FlowEdge, FlowNode, Gaps, Marks, RecordStatus, TableInfo, TypeRef, UncertainItem, UnusedStatement } from './types'
@@ -325,15 +325,22 @@ export class Graph {
   // --- what the map does not know -----------------------------------------------------------------------------
 
   private findGaps(): Gaps {
-    const ids = (status: RecordStatus): string[] => this.input.records.filter((r) => r.status === status).map((r) => r.id)
+    const ids = (status: RecordStatus): string[] => this.input.records.filter((r) => r.type !== 'checked' && r.status === status).map((r) => r.id)
     return {
-      entryCandidates: this.entryCandidates(),
-      uncertain: this.uncertain(),
+      entryCandidates: this.entryCandidates().filter((c) => !this.isChecked([c], WHO_CALLS)),
+      uncertain: this.uncertain().filter((u) => !this.isChecked([u, ...(u.also ?? [])], questionOf(u))),
       broken: ids('broken'),
       stale: ids('stale'),
       files: this.input.files,
       unusedStatements: this.unusedStatements(),
     }
+  }
+
+  /** Whether someone has looked at a question that comes up at some places, and found nothing to add. */
+  private isChecked(places: { file: string; line: number }[], question: string): boolean {
+    const answers = this.input.records.filter((r) => r.type === 'checked' && r.status !== 'broken' && r.about.includes(question) && places.some((p) => p.file === r.file && p.line === r.line))
+    for (const r of answers) r.status = 'ok'
+    return answers.length > 0
   }
 
   private uncertain(): UncertainItem[] {

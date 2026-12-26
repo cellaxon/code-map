@@ -55,6 +55,7 @@ it('answers the handshake before the project is analysed', async () => {
     'list_gaps',
     'add_entry_point',
     'add_link',
+    'mark_checked',
     'remove_annotation',
   ])
 })
@@ -124,4 +125,15 @@ it('lists only so many gaps of a kind, and says how many are left', async () => 
   const some = await c.call('list_gaps', { limit: 1 })
   expect(some).toContain('## Uncertain connections: 4')
   expect(some).toContain('... and 3 more')
+})
+
+it('keeps a note on a gap that needs nothing, and tells which notes are not needed any more', async () => {
+  const code = (body: string): string => `package a;\n@Mapper interface Items { @Select("select 1") int all(); }\nclass Old {\n  Items items;\n  int run() { return ${body}; }\n}\n`
+  const { root, write } = tempProject({ 'src/a/Old.java': code('items.all()') })
+  const c = client(new Session(root, { wasmDir }))
+  expect(await c.call('list_gaps')).toContain('- Old.run()')
+  const id = /Recorded (r\w+): Old\.run\(\) {2}src\/a\/Old\.java:5/.exec(await c.call('mark_checked', { class: 'Old', method: 'run', note: 'left over' }))?.[1] ?? ''
+  expect(await c.call('list_gaps')).toBe('Looked at before, nothing to add: 1 (not listed)')
+  write('src/a/Old.java', code('0'))
+  expect(await c.call('list_gaps')).toContain(`## Notes on gaps that are not there any more: 1 (remove_annotation deletes them)\n- ${id} Old.run()`)
 })
