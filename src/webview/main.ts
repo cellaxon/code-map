@@ -275,7 +275,7 @@ function dataList(id: string): HTMLElement | false {
     h(
       'button',
       { className: 'datum', title: `${d.file}:${d.line}`, onclick: () => (graph.select(d.id), run(pick(d))) },
-      h('span', { className: `op ${d.op ?? ''}` }, d.op && d.op !== 'unknown' ? t(`op.${d.op}`) : t(`kind.${d.kind}`)),
+      h('span', { className: `op ${d.kind === 'external' ? d.kind : (d.op ?? '')}` }, d.kind === 'external' ? t('ui.external') : d.op && d.op !== 'unknown' ? t(`op.${d.op}`) : t(`kind.${d.kind}`)),
       h('span', { className: 'cut' }, d.label),
       h('span', { className: 'muted cut' }, describe(t, d)),
     ),

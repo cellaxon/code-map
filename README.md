@@ -11,11 +11,13 @@ Pick an API of your Java Spring project and see the code it runs through, from t
 ## What you can do
 
 - **Follow an API to its data.** See the controller, services, MyBatis mappers or Spring Data repositories, and the SQL, entities and DTOs behind each endpoint. Click any step to open its code.
-- **See what runs without a request.** Scheduled jobs and message listeners are in the same list, with the code and SQL behind them.
+- **See where it leaves your application.** Requests to other services and messages are at the end of a path, with their address or topic.
+- **See what runs without a request.** Scheduled jobs, message listeners and code that runs at the start are in the same list.
 - **See what your changes affect.** The Changes tab lists the APIs that run through code you have changed, before you commit or for a whole branch.
 - **Check before you change.** Pick a mapper, a query or the method at the cursor to see which APIs, jobs and listeners use it.
 - **Find the APIs of a table.** Search for a table to see which APIs write it, which only read it, and the SQL they use.
 - **Fill in what analysis cannot see.** Have a coding agent add filters, aspects and uncertain calls. You check the evidence and confirm.
+- **Put a path into a pull request.** Copy it as a Mermaid diagram, which GitHub and GitLab draw.
 - **Share it with your team.** Additions are kept in one file that you commit with your code.
 - **Let agents ask the map.** Coding agents can look up the same paths through the included MCP server.
 
@@ -29,7 +31,8 @@ You need VS Code 1.101 or later and a folder with a Maven or Gradle project. You
 2. Pick an API in the list. Its path opens in a tab.
 3. Click a step of the path to open its code beside the map.
 
-To start from code instead, right-click a method in a Java file and choose **Show in Code Map**.
+To start from code instead, click **Show in Code Map** above a method that handles an API, or right-click any method in a
+Java file.
 
 ## What it follows
 
@@ -38,10 +41,14 @@ To start from code instead, right-click a method in a Java file and choose **Sho
 | Endpoints | Spring MVC and WebFlux annotations in Java controllers |
 | Scheduled jobs | `@Scheduled` |
 | Message listeners | `@KafkaListener`, `@RabbitListener`, `@JmsListener`, `@SqsListener`, `@PulsarListener` |
+| Code at the start | `@PostConstruct`, `ApplicationRunner`, `CommandLineRunner`, `InitializingBean`, `SmartInitializingSingleton` |
 | Events | `publishEvent` to `@EventListener`, `@TransactionalEventListener` and `ApplicationListener` |
-| Calls | Injected beans and their implementations; between several, by `@Primary`, `@Qualifier`, `@Resource`, the name of the field or type arguments |
+| Calls | Injected beans and their implementations; between several, by `@Primary`, `@Qualifier`, `@Resource`, the name of the field or type arguments; inherited methods as the class of the object runs them |
+| Transactions | `@Transactional` on methods and classes, shown on each step |
 | Data access | MyBatis XML and annotations, MyBatis-Plus, Spring Data repositories, `JdbcTemplate`, `EntityManager` |
 | Tables | Names in the SQL and JPQL of the above, of entities, and those JPA changes through cascades, join tables and collections; no columns |
+| Requests to other services | `@FeignClient`, `@HttpExchange`, `RestTemplate`, `RestClient`, `WebClient`, the HTTP clients of Java and Apache, OkHttp |
+| Messages sent | Kafka, RabbitMQ, JMS, SQS, SNS, RocketMQ, Redis, WebSocket, Spring Cloud Stream, mail |
 | Not on its own | Filters, aspects, functional routes, Quartz jobs, events published by a library |
 | Not supported | Kotlin and Groovy sources, frameworks other than Spring |
 
@@ -70,6 +77,10 @@ Additions are saved in `.codemap/links.json` in the folder you opened. Commit it
 and can review additions in a pull request. The file holds class and method names, notes, and the line of code each
 entry is based on.
 
+Where there is nothing to add, for example a method that nobody calls any more, the agent says so with its reason. The
+place is not counted as a gap until its code changes. Everyone who shares the file needs 0.4.0 or later then: earlier
+versions show the map, but report an invalid entry and do not save additions.
+
 ## Privacy
 
 - Your code is analysed on your computer. The extension makes no network requests and needs no account.
@@ -86,6 +97,7 @@ entry is based on.
 |---|---|
 | `codemap.openWith` | Where code opens: `vscode` (default) or `idea` for IntelliJ IDEA |
 | `codemap.ideaPath` | Full path of the IntelliJ IDEA executable, needed for `idea` |
+| `codemap.codeLens` | Shows a link to the map above each method that handles an API, a schedule or a message (on by default) |
 
 ## Agents outside VS Code
 
@@ -96,7 +108,7 @@ In VS Code the MCP server is registered by the extension. Other agents need Node
 claude mcp add code-map -- node <extension folder>/dist/mcp.cjs <project folder>
 ```
 
-Tools: `list_endpoints`, `trace_endpoint`, `find_usages`, `find_impact`, `list_gaps`, `add_entry_point`, `add_link`, `remove_annotation`.
+Tools: `list_endpoints`, `trace_endpoint`, `find_usages`, `find_impact`, `list_gaps`, `add_entry_point`, `add_link`, `mark_checked`, `remove_annotation`.
 
 ## Questions and problems
 

@@ -163,7 +163,7 @@ h1 { font-size: 1.25em; }
 .block h3 { margin-bottom: 3px; }
 .block .row { margin: 0 -8px; width: calc(100% + 16px); }
 .datum { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 0 8px; margin: 0 -8px; padding: 4px 8px; border-radius: var(--radius); }
-.datum .op { font-size: .85em; line-height: 1.7; color: var(--get); } .datum .op.write { color: var(--delete); }
+.datum .op { font-size: .85em; line-height: 1.7; color: var(--get); } .datum .op.write { color: var(--delete); } .datum .op.external { color: var(--external); }
 .datum .muted { grid-column: 2; font-size: .92em; }
 .chips { display: flex; flex-wrap: wrap; gap: 5px; }
 .chip { padding: 2px 9px; border-radius: 12px; background: var(--input); }

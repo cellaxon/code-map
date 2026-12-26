@@ -34,7 +34,7 @@ export class MapLinks implements vscode.CodeLensProvider {
       const moved = nameLine(document, m) - m.line
       const line = m.start + moved - 1
       if (Number.isNaN(moved) || line < 0 || line >= document.lineCount) return []
-      return new vscode.CodeLens(new vscode.Range(line, 0, line, 0), { title: `$(type-hierarchy) ${this.title}`, command: this.command, arguments: [document.uri, m.line] })
+      return new vscode.CodeLens(new vscode.Range(line, 0, line, 0), { title: this.title, command: this.command, arguments: [document.uri, m.line] })
     })
   }
 }

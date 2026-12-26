@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0
+
+- See where a path leaves the application: requests to other services with `@FeignClient`, `@HttpExchange`, `RestTemplate`, `RestClient`, `WebClient` and other HTTP clients, and messages sent to Kafka, RabbitMQ, JMS and others, with the address or topic as far as the source tells it.
+- List what runs at the start: `@PostConstruct`, `ApplicationRunner`, `CommandLineRunner` and others. Constructors are followed as well.
+- Copy a path as a Mermaid diagram with the button above the map.
+- `@Transactional` is shown on the steps it applies to.
+- A link above each method that handles an API, a schedule or a message leads to the map. The setting `codemap.codeLens` hides it.
+- Far fewer uncertain calls. An inherited method runs the methods of the class it is called on, so a base class shared by many services no longer leads to all of them. The types of list elements, method references and lambdas are followed. In one large project the APIs marked as uncertain went from 350 to 74 of 616.
+- An agent can note that a gap was looked at and needs nothing, with the new tool `mark_checked`. The Gaps tab lists these places apart and asks again when their code changes. Versions before 0.4.0 report such an entry in `.codemap/links.json` as invalid and do not save additions, so update everyone who shares the file.
+
 ## 0.3.3
 
 - When an interface has several implementations, Code Map now follows the one that Spring takes where the source decides it: by `@Primary`, `@Qualifier`, `@Named`, `@Resource` or the name of the field. A bean that depends on a profile or a condition stays uncertain.

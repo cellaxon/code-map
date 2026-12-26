@@ -324,7 +324,7 @@ export class GraphView {
       },
       {
         selector: 'edge[label != ""]',
-        style: { label: 'data(label)', 'font-size': FONT_SIZE - 2, 'font-family': css('--font'), color: css('--muted'), 'text-background-color': css('--bg'), 'text-background-opacity': 1, 'text-background-padding': '2px' },
+        style: { label: 'data(label)', 'font-size': FONT_SIZE - 2, 'font-family': computed.fontFamily || 'sans-serif', color: css('--muted'), 'text-background-color': css('--bg'), 'text-background-opacity': 1, 'text-background-padding': '2px' },
       },
       { selector: 'edge[?uncertain]', style: { 'line-style': 'dashed', ...line('--doubt') } },
       { selector: 'edge[?io]', style: { 'line-style': 'dotted' } },
