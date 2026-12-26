@@ -1,4 +1,4 @@
-import type { AnnotationData, ClassData, JavaFileData, MapperFileData, MethodData, StatementData } from './model'
+import type { AnnotationData, ClassData, InPlace, JavaFileData, MapperFileData, MethodData, StatementData } from './model'
 import { plusOf, type Plus } from './mybatis-plus'
 import { parseType, simpleTypeName, type TypeText } from './type-text'
 
@@ -63,7 +63,8 @@ export const SQL_ANNOTATIONS: Record<string, 'read' | 'write'> = {
   Delete: 'write',
   DeleteProvider: 'write',
 }
-const REPOSITORY_BASES = new Set([
+/** The interfaces of Spring Data that a repository extends. */
+export const REPOSITORY_BASES = new Set([
   'Repository',
   'CrudRepository',
   'JpaRepository',
@@ -130,6 +131,7 @@ export class Program {
   private readonly projectPrefixes: string[]
   private plusEntities?: Set<ClassInfo>
   private primaries?: ClassInfo[]
+  private places?: { types: Set<ClassInfo>; beans: Map<ClassInfo, MethodInfo[]> }
 
   constructor(
     files: JavaFileData[],
@@ -346,6 +348,51 @@ export class Program {
     if (a.cls && b.cls && a.cls !== b.cls) return !this.isSubclass(a.cls, b.cls) && !this.isSubclass(b.cls, a.cls)
     if (a.base !== b.base) return !a.wildcard && !b.wildcard
     return a.args.length === b.args.length && a.args.some((x, i) => this.conflicts(x, b.args[i] as RType))
+  }
+
+  // --- implementations without a class ---------------------------------------------------------------
+
+  /** Whether an anonymous class or a lambda implements it somewhere. What that calls belongs to the method it is written in. */
+  isInPlace(cls: ClassInfo): boolean {
+    return this.inPlace().types.has(cls)
+  }
+
+  /** The @Bean methods that write the implementation of an interface themselves. */
+  beansInPlace(cls: ClassInfo): MethodInfo[] {
+    return this.inPlace().beans.get(cls) ?? []
+  }
+
+  private inPlace(): { types: Set<ClassInfo>; beans: Map<ClassInfo, MethodInfo[]> } {
+    if (this.places) return this.places
+    const places = (this.places = { types: new Set<ClassInfo>(), beans: new Map<ClassInfo, MethodInfo[]>() })
+    const typesOf = (cls: ClassInfo, { types, given }: InPlace): Set<ClassInfo> => {
+      const out = new Set<ClassInfo>()
+      const add = (type: string | undefined, from: ClassInfo): void => {
+        const t = type ? this.resolveType(type, from).cls : null
+        if (t) for (const { cls: c } of this.lineage(selfType(t))) if (c) out.add(c)
+      }
+      for (const type of types) add(type, cls)
+      for (const [type, argc, pos] of given) {
+        const made = type === 'this' ? cls : type === 'super' ? cls.superclass && this.resolveType(cls.superclass, cls).cls : this.resolveType(type, cls).cls
+        if (!made) continue
+        const constructors = made.methods.filter((m) => m.name === '<init>' && m.params.length === argc)
+        for (const m of constructors) add(m.params[pos]?.type, made)
+        // The one of a record, or one that Lombok writes, takes the fields in their order.
+        if (!constructors.length) add(Object.values(made.fields)[pos], made)
+      }
+      return out
+    }
+    for (const cls of this.classes) {
+      if (cls.inPlace) for (const c of typesOf(cls, cls.inPlace)) places.types.add(c)
+      for (const m of cls.methods) {
+        if (!m.inPlace) continue
+        const types = typesOf(cls, m.inPlace)
+        for (const c of types) places.types.add(c)
+        const made = m.annotations.some((a) => a.name === 'Bean') ? this.resolveType(m.ret, cls, m).cls : null
+        if (made && types.has(made)) push(places.beans, made, m)
+      }
+    }
+    return places
   }
 
   // --- beans -------------------------------------------------------------------------------------

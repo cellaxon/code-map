@@ -5,6 +5,7 @@ import type {
   ClassData,
   ClassKind,
   Expr,
+  InPlace,
   JavaFileData,
   LocalData,
   MethodData,
@@ -157,6 +158,32 @@ function typeParamsOf(node: Node): string[] {
   return kids(list).flatMap((p) => kids(p).find((c) => c.type.endsWith('identifier'))?.text ?? [])
 }
 
+const isFunction = (n: Node | null | undefined): boolean => n?.type === 'lambda_expression' || n?.type === 'method_reference'
+const argumentsOf = (n: Node): Node[] => {
+  const list = n.childForFieldName('arguments')
+  return list ? kids(list).filter((a) => !isComment(a)) : []
+}
+
+/** Notes what is implemented on the spot by `value`, which goes into something of the type `type`. */
+function noteInPlace(value: Node | null | undefined, type: string, out: InPlace): void {
+  if (isFunction(value)) {
+    if (type && type !== 'var') out.types.push(type)
+  } else if (value?.type === 'object_creation_expression') {
+    const made = value.childForFieldName('type')?.text ?? ''
+    if (kids(value).some((c) => c.type === 'class_body')) out.types.push(made)
+    noteGiven(value, made, out)
+  }
+}
+
+function noteGiven(call: Node, type: string, out: InPlace): void {
+  const args = argumentsOf(call)
+  args.forEach((a, pos) => {
+    if (isFunction(a)) out.given.push([type, args.length, pos])
+  })
+}
+
+const orNothing = (inPlace: InPlace): { inPlace?: InPlace } => (inPlace.types.length || inPlace.given.length ? { inPlace } : {})
+
 /** Declared type of a variable, including array dimensions written after the name. */
 const declaredType = (type: Node | null, declarator: Node): string =>
   (type?.text ?? '') + (declarator.childForFieldName('dimensions')?.text.replace(/\s+/g, '') ?? '')
@@ -193,11 +220,13 @@ function declareClass(n: Node, outer: string | undefined, data: JavaFileData): v
     const kind = annotations.find((a) => RELATIONS.has(a.name))?.name
     if (kind) (cls.relations ??= []).push({ kind, name, type, annotations, line: lineOf(m) })
   }
+  const inPlace: InPlace = { types: [], given: [] }
   const members = (body ? kids(body) : []).flatMap((m) => (m.type === 'enum_body_declarations' ? kids(m) : [m]))
   for (const m of members) {
     if (m.type === 'enum_constant') {
       const constant = m.childForFieldName('name')?.text
       if (constant) cls.fields[constant] = name
+      noteGiven(m, name, inPlace)
     } else if (m.type === 'field_declaration' || m.type === 'constant_declaration') {
       const annotations = annotationsOf(m)
       const asks = annotations.filter((a) => INJECTS.has(a.name))
@@ -209,6 +238,7 @@ function declareClass(n: Node, outer: string | undefined, data: JavaFileData): v
         if (asks.length) (cls.injected ??= nameTable())[field] = { ...beanName(asks), ...(asks.some((a) => a.name === 'Resource') ? { resource: true } : {}) }
         relate(m, annotations, field, type)
         const value = d.childForFieldName('value')
+        noteInPlace(value, type, inPlace)
         if (value && type === 'String' && (m.type === 'constant_declaration' || hasModifier(m, 'final')) && CONSTANT_VALUE.has(value.type)) cls.constants[field] = value.text
       }
     } else if (['method_declaration', 'constructor_declaration', 'annotation_type_element_declaration'].includes(m.type)) {
@@ -220,6 +250,7 @@ function declareClass(n: Node, outer: string | undefined, data: JavaFileData): v
       cls.methods.push(extractMethod(m))
     } else declareClass(m, fqn, data)
   }
+  Object.assign(cls, orNothing(inPlace))
 }
 
 export function paramsOf(list: Node | null): ParamData[] {
@@ -242,12 +273,13 @@ function extractMethod(m: Node): MethodData {
   const name = m.childForFieldName('name')
   const body = m.childForFieldName('body')
   const params = paramsOf(m.childForFieldName('parameters'))
-  const { calls, locals } = new BodyExtractor(params).run(body)
+  const ret = m.childForFieldName('type')?.text ?? ''
+  const { calls, locals, inPlace } = new BodyExtractor(params, ret).run(body)
   return {
     name: m.type.includes('constructor') ? '<init>' : (name?.text ?? ''),
     params,
     typeParams: typeParamsOf(m),
-    ret: m.childForFieldName('type')?.text ?? '',
+    ret,
     annotations: annotationsOf(m),
     line: lineOf(name ?? m),
     start: lineOf(m),
@@ -255,6 +287,7 @@ function extractMethod(m: Node): MethodData {
     hasBody: body !== null,
     calls,
     locals,
+    ...orNothing(inPlace),
   }
 }
 
@@ -265,15 +298,27 @@ class BodyExtractor {
   private readonly scopes: Map<string, number>[]
   /** What a variable holds, as the source of an expression: by its index. */
   private readonly texts = new Map<number, string>()
+  private readonly inPlace: InPlace = { types: [], given: [] }
 
-  constructor(params: ParamData[]) {
+  /** `ret` is what the method returns, which changes inside a lambda or an anonymous class. */
+  constructor(params: ParamData[], private ret: string) {
     this.locals = params.map(({ name, type }) => ({ name, type }))
     this.scopes = [new Map(params.map((p, i) => [p.name, i]))]
   }
 
-  run(body: Node | null): { calls: CallData[]; locals: LocalData[] } {
+  run(body: Node | null): { calls: CallData[]; locals: LocalData[]; inPlace: InPlace } {
     if (body) this.visit(body)
-    return { calls: this.calls, locals: this.locals }
+    return { calls: this.calls, locals: this.locals, inPlace: this.inPlace }
+  }
+
+  private returning(ret: string, read: () => Expr): Expr {
+    const outer = this.ret
+    this.ret = ret
+    try {
+      return read()
+    } finally {
+      this.ret = outer
+    }
   }
 
   private declare(local: LocalData): void {
@@ -379,15 +424,30 @@ class BodyExtractor {
       }
       case 'cast_expression':
         this.visitField(n, 'value')
+        noteInPlace(n.childForFieldName('value'), n.childForFieldName('type')?.text ?? '', this.inPlace)
         return { k: 'type', type: n.childForFieldName('type')?.text ?? '' }
       case 'object_creation_expression':
         this.visitAll(n)
+        noteInPlace(n, '', this.inPlace)
         return { k: 'type', type: n.childForFieldName('type')?.text ?? '' }
+      case 'array_creation_expression':
+        this.visitAll(n)
+        return { k: 'type', type: `${n.childForFieldName('type')?.text ?? ''}${'[]'.repeat(kids(n).reduce((dims, c) => dims + (c.type === 'dimensions_expr' ? 1 : c.type === 'dimensions' ? c.text.split('[').length - 1 : 0), 0))}` }
+      case 'explicit_constructor_invocation': {
+        const which = n.childForFieldName('constructor')?.text
+        if (which === 'this' || which === 'super') noteGiven(n, which, this.inPlace)
+        return this.visitAll(n)
+      }
+      case 'return_statement': {
+        const [value] = kids(n).filter((c) => !isComment(c))
+        if (isFunction(value)) noteInPlace(value, this.ret, this.inPlace)
+        return this.visitAll(n)
+      }
       case 'ternary_expression': {
         this.visitField(n, 'condition')
         const yes = this.visitField(n, 'consequence')
         const no = this.visitField(n, 'alternative')
-        return yes.k === 'unknown' ? no : yes
+        return yes.k === 'unknown' ? no : no.k === 'unknown' ? yes : { k: 'either', of: [yes, no] }
       }
       case 'method_invocation':
         return this.visitCall(n)
@@ -401,6 +461,7 @@ class BodyExtractor {
           if (!name) continue
           const type = declaredType(n.childForFieldName('type'), d)
           const init = this.visitField(d, 'value')
+          if (isFunction(d.childForFieldName('value'))) noteInPlace(d.childForFieldName('value'), type, this.inPlace)
           const value = STRING_TYPES.has(type) ? d.childForFieldName('value') : null
           const text = value && this.textOf(value)
           this.declare(type === 'var' ? { name, type: '', init } : { name, type })
@@ -438,7 +499,7 @@ class BodyExtractor {
       // Methods of an anonymous class are read as part of the enclosing method.
       case 'method_declaration':
         for (const p of paramsOf(n.childForFieldName('parameters'))) this.declare({ name: p.name, type: p.type })
-        return this.visitField(n, 'body')
+        return this.returning(n.childForFieldName('type')?.text ?? '', () => this.visitField(n, 'body'))
       case 'binary_expression':
         this.visitAll(n)
         return /^(==|!=|<|>|<=|>=|&&|\|\|)$/.test(n.childForFieldName('operator')?.type ?? '') ? { k: 'type', type: 'boolean' } : UNKNOWN
@@ -455,8 +516,7 @@ class BodyExtractor {
     // Iface.super.foo(): "super" is a separate child after the object
     if (obj && obj.type !== 'super' && n.children.some((c) => c?.type === 'super')) call.obj = { k: 'super', of: obj.text }
     else if (obj) call.obj = this.visit(obj)
-    const list = n.childForFieldName('arguments')
-    const args = (list ? kids(list) : []).filter((a) => !isComment(a))
+    const args = argumentsOf(n)
     call.argc = args.length
     call.args = args.map((a) => (a.type === 'lambda_expression' ? this.visitLambdaOf(a, i) : this.visit(a)))
     if (SQL_CALLS.has(call.name) && args[0] && obj) call.sql = this.textOf(args[0])
@@ -503,7 +563,7 @@ class BodyExtractor {
       names.forEach((p, pos) => this.declare({ name: p.text, type: '', ...(call === undefined ? {} : { lambda: { call, pos } }) }))
     }
     const body = n.childForFieldName('body')
-    const result = body ? this.visit(body) : UNKNOWN
+    const result = body ? this.returning('', () => this.visit(body)) : UNKNOWN
     return body && body.type !== 'block' ? { k: 'lambda', body: result } : { k: 'lambda' }
   }
 }

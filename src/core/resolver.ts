@@ -1,7 +1,7 @@
 import { isPublishing, Listeners } from './events'
 import type { CallData, Expr } from './model'
 import { chainOperation, chainType, isChain, isPlusClass, isPlusType, isWrapper, plusOperation, plusResult, startsChain, type Plus } from './mybatis-plus'
-import { bindingsOf, libraryType, selfType, signatureOf, sourceRoot, SUPERTYPES_OF_ANYTHING, type ClassInfo, type Injection, type MethodInfo, type Program, type RType } from './program'
+import { bindingsOf, libraryType, REPOSITORY_BASES, selfType, signatureOf, sourceRoot, SUPERTYPES_OF_ANYTHING, type ClassInfo, type Injection, type MethodInfo, type Program, type RType } from './program'
 
 const JDBC_TYPES = new Set(['JdbcTemplate', 'NamedParameterJdbcTemplate', 'JdbcClient', 'EntityManager', 'SqlSession', 'SqlSessionTemplate'])
 const JDBC_READ = /^(query|find|get|select|createQuery|createNativeQuery)/
@@ -15,14 +15,36 @@ export const WRITE_NAME = /^(save|delete|remove|insert|update|persist|merge|crea
 const CONTAINERS = new Set([
   'List', 'ArrayList', 'LinkedList', 'Set', 'HashSet', 'LinkedHashSet', 'SortedSet', 'TreeSet', 'Collection', 'Iterable', 'Iterator', 'Queue', 'Deque',
   'Stream', 'Optional', 'Page', 'Slice', 'Flux', 'Mono', 'ResponseEntity', 'HttpEntity', 'CompletableFuture', 'Future', 'Supplier', 'ObjectProvider',
+  'Callable', 'AtomicReference', 'ThreadLocal', 'WeakReference', 'SoftReference',
 ])
 const MAPS = new Set(['Map', 'HashMap', 'LinkedHashMap', 'TreeMap', 'SortedMap', 'ConcurrentHashMap', 'ConcurrentMap', 'EnumMap'])
 const TO_ELEMENT = new Set([
-  'get', 'getFirst', 'getLast', 'orElse', 'orElseGet', 'orElseThrow', 'next', 'getBody', 'remove', 'poll', 'pop', 'join', 'block', 'getIfAvailable', 'getObject',
+  'get', 'getFirst', 'getLast', 'orElse', 'orElseGet', 'orElseThrow', 'next', 'getBody', 'remove', 'poll', 'pop', 'join', 'block', 'getIfAvailable', 'getObject', 'call', 'peekFirst', 'peekLast', 'element',
 ])
 const TO_SAME = new Set(['filter', 'sorted', 'distinct', 'limit', 'skip', 'peek', 'or', 'takeWhile', 'dropWhile', 'subList', 'onErrorResume', 'switchIfEmpty'])
 const TO_OPTIONAL = new Set(['findFirst', 'findAny', 'min', 'max', 'reduce'])
 const TO_LIST = new Set(['toList', 'getContent', 'getRecords', 'reversed'])
+/** Methods that hand back what they are given. */
+const TO_ARGUMENT = /^(?:requireNonNull|requireNonNullElse|requireNonNullElseGet|checkNotNull|copyOf|unmodifiable\w+|synchronized\w+|defaultIfNull|firstNonNull)$/
+const HELPERS = new Set(['Objects', 'Preconditions', 'Collections', 'List', 'Set', 'Map', 'ObjectUtils', 'MoreObjects', 'ImmutableList', 'ImmutableSet', 'ImmutableMap'])
+const TEXT_BUILDERS = new Set(['StringBuilder', 'StringBuffer'])
+/** Library methods that are told with an argument, such as Order.class, what to return, and what they put it in. */
+const BY_CLASS: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
+  ...Object.fromEntries(['readValue', 'convertValue', 'treeToValue', 'fromJson', 'toBean', 'toJavaObject', 'parseObject', 'getBean', 'unwrap', 'getForObject', 'postForObject', 'patchForObject', 'queryForObject', 'getObject', 'body', 'copyProperties'].map((n) => [n, ''])),
+  ...Object.fromEntries(['parseArray', 'copyToList', 'queryForList'].map((n) => [n, 'List'])),
+  ...Object.fromEntries(['getForEntity', 'postForEntity', 'exchange', 'toEntity'].map((n) => [n, 'ResponseEntity'])),
+  getBeansOfType: 'Map',
+  getBeanProvider: 'ObjectProvider',
+  bodyToMono: 'Mono',
+  bodyToFlux: 'Flux',
+})
+/** What stands for a type in an argument: Order.class, new TypeReference<List<Order>>() {}. */
+/** Factories that run what they are given, and hold its result. */
+const RUNS = new Set(['supplyAsync', 'fromCallable', 'fromSupplier', 'withInitial'])
+const FUNCTIONS = new Set(['Function', 'BiFunction', 'UnaryOperator', 'BinaryOperator'])
+/** What the parameters of a lambda given to one of these are depends on the call around it. */
+const WITHIN_CALL = new Set(['Collectors', 'Comparator'])
+const TYPE_TOKENS = new Set(['Class', 'TypeReference', 'ParameterizedTypeReference', 'TypeToken', 'TypeRef'])
 const FACTORIES = new Set(['of', 'ofNullable', 'asList', 'ok', 'body', 'just', 'singletonList', 'completedFuture'])
 
 /** What Lombok's builder() returns: every method but build() returns the builder. */
@@ -36,7 +58,7 @@ const SCALARS = new Set([...NUMERIC, 'boolean', 'String'])
 const VAGUE_EVENTS = new Set(['Object', 'ApplicationEvent', 'Serializable'])
 
 export type Terminal =
-  | { kind: 'jdbc'; api: string; op: 'read' | 'write' | 'unknown'; sql?: string; entity?: ClassInfo }
+  | { kind: 'jdbc'; api: string; op: 'read' | 'write' | 'unknown'; sql?: string; entity?: ClassInfo; builtIn?: true }
   /** The type belongs to the project's packages but its source was not found. */
   | { kind: 'missing'; type: string; fqn: string }
   /** `op` is set for a method with a body that works on the table of `cls` through inherited methods. */
@@ -56,8 +78,8 @@ export interface ResolvedCall {
   doubt?: Doubt
   /** With several implementations, and Spring puts one of them into a field: whoever knows which one knows it for every call on such a field. */
   choice?: { key: string; methods: Map<ClassInfo, MethodInfo[]> }
-  /** Only the declaration was found, no implementation. */
-  noImpl?: boolean
+  /** Only the declaration in this interface or class was found, no implementation. */
+  noImpl?: ClassInfo
   /** The receiver's type could not be inferred, so the call leads nowhere on the map. */
   unknownReceiver?: boolean
   /** With an unknown receiver: a library made it without being given anything of the project, so its class is one of the library's. */
@@ -84,6 +106,8 @@ export class Resolver {
   private readonly localTypes = new Map<MethodInfo, (RType | null | undefined)[]>()
 
   private listeners?: Listeners
+  /** Interfaces that are asked for by a parameter to which a call passes a lambda. */
+  private readonly passed = new Set<ClassInfo>()
 
   constructor(private readonly program: Program) {}
 
@@ -103,6 +127,11 @@ export class Resolver {
     const result = this.resolve(data, m)
     memo[i] = result
     return result
+  }
+
+  /** Whether an anonymous class or a lambda implements an interface. Complete once every call is resolved. */
+  isInPlace(cls: ClassInfo): boolean {
+    return this.passed.has(cls) || this.program.isInPlace(cls)
   }
 
   // --- expression types ----------------------------------------------------------------------------
@@ -138,7 +167,11 @@ export class Resolver {
         if (mapper) return mapper
         if (!dotted) return null
         const r = this.program.resolveName(dotted, m.owner)
-        return r.cls ? { ...libraryType(e.name), ...r } : /^[A-Z]/.test(e.name) ? libraryType(e.name) : null
+        if (r.cls) return { ...libraryType(e.name), ...r }
+        if (!/^[A-Z]/.test(e.name)) return null
+        // The name is only good for telling that it belongs to a library.
+        const t = { ...libraryType(e.name), ...r }
+        return this.program.isMissing(t) ? libraryType(e.name) : t
       }
       case 'call':
         return this.call(m, e.i).ret
@@ -146,6 +179,11 @@ export class Resolver {
         return this.program.resolveType(e.type, m.owner, m)
       case 'elem':
         return elementOf(this.typeOf(e.of, m))
+      case 'either': {
+        const [a, b] = e.of.map((x) => this.typeOf(x, m))
+        // An empty list says less than one with elements.
+        return a && (a.cls || a.args.length || !b?.args.length) ? a : (b ?? null)
+      }
       default:
         return null
     }
@@ -168,14 +206,49 @@ export class Resolver {
     else if (local?.init) t = this.typeOf(local.init, m)
     else if (local?.each) t = elementOf(this.typeOf(local.each, m))
     else if (local?.lambda) {
-      const receiver = this.typeOf(m.calls[local.lambda.call]?.obj, m)
+      const receiver = this.elementsFor(local.lambda.call, m)
       if (receiver && !receiver.cls && !receiver.dims) {
-        if (CONTAINERS.has(receiver.base)) t = receiver.args[0] ?? null
-        else if (MAPS.has(receiver.base)) t = receiver.args[local.lambda.pos] ?? null
+        if (CONTAINERS.has(receiver.base)) t = orNull(receiver.args[0])
+        else if (MAPS.has(receiver.base)) t = orNull(receiver.args[local.lambda.pos])
       }
     }
     memo[i] = t
     return t
+  }
+
+  /** What the elements come from that a lambda is called with: list in list.forEach(x -> ...) and list.sort(Comparator.comparing(x -> ...)). */
+  private elementsFor(call: number, m: MethodInfo): RType | null {
+    let on = this.typeOf(m.calls[call]?.obj, m)
+    for (let i = call, depth = 0; on && !on.cls && WITHIN_CALL.has(on.base) && depth < 5; depth++) {
+      const around = m.calls.findIndex((c) => c.args.some((a) => a.k === 'call' && a.i === i) || (c.obj?.k === 'call' && c.obj.i === i))
+      if (around < 0) return null
+      i = around
+      on = this.typeOf(m.calls[i]?.obj, m)
+    }
+    return on
+  }
+
+  /** What a lambda or a method reference makes of an element. */
+  private resultOf(fn: Expr | undefined, element: RType | null, m: MethodInfo): RType | null {
+    if (fn?.k === 'lambda') return this.typeOf(fn.body, m)
+    if (fn?.k === 'call') return m.calls[fn.i]?.name === 'identity' ? element : null
+    const ref = fn?.k === 'ref' ? m.calls[fn.i] : undefined
+    if (!ref || fn?.k !== 'ref') return null
+    // Future::join does not say what the future holds, but its element does.
+    const on = this.typeOf(ref.obj, m)
+    if (element && !element.cls && on && !on.cls && on.base === element.base) return this.libraryResult(element, { ...ref, argc: 0 }, m)
+    return this.call(m, fn.i).ret
+  }
+
+  /** stream.collect(...): a map keeps its elements, whatever else is not known about it. */
+  private collected(collector: CallData | undefined, element: RType | null, m: MethodInfo): RType | null {
+    const { name = '', args = [] } = collector ?? {}
+    if (/^to(?:Unmodifiable)?(?:List|Set)$|^toCollection$/.test(name)) return element && libraryType('List', [element])
+    if (/^to\w*Map$/.test(name)) return libraryType('Map', [this.resultOf(args[0], element, m) ?? UNKNOWN, this.resultOf(args[1], element, m) ?? UNKNOWN])
+    if (!/^(?:groupingBy|partitioningBy)/.test(name)) return null
+    const last = args.at(-1)
+    const below = args.length > 1 && last?.k === 'call' ? this.collected(m.calls[last.i], element, m) : null
+    return libraryType('Map', [this.resultOf(args[0], element, m) ?? UNKNOWN, args.length > 1 ? (below ?? UNKNOWN) : element ? libraryType('List', [element]) : UNKNOWN])
   }
 
   /** Result type of the library methods that pass element types along. */
@@ -183,10 +256,26 @@ export class Resolver {
     const { name } = call
     const [element] = on.args
     if (on.dims) return null
+    if (TEXT_BUILDERS.has(on.base)) return name === 'toString' || name === 'substring' ? libraryType('String') : /^(?:append|insert|reverse|replace|delete)/.test(name) ? on : null
+    if (HELPERS.has(on.base) && TO_ARGUMENT.test(name)) return this.typeOf(call.args[0], m)
+    const asked = this.byClass(call, m)
+    if (asked) return asked
+    if (on.base === 'Class') return name === 'cast' ? (element ?? null) : null
+    if (FUNCTIONS.has(on.base)) return name === 'apply' ? (on.args.at(-1) ?? null) : null
+    if (RUNS.has(name)) {
+      const result = this.resultOf(call.args[0], null, m)
+      return result && libraryType(on.base, [result])
+    }
+    if (name === 'collect' && call.args[0]?.k === 'call') return this.collected(m.calls[call.args[0].i], element ?? null, m)
+    if (on.base === 'Map' && !on.args.length && name === 'of') {
+      const types = call.args.map((a) => this.typeOf(a, m) ?? UNKNOWN)
+      return libraryType('Map', types.length ? [0, 1].map((at) => types.filter((_, i) => i % 2 === at).reduce((a, b) => (typeKey(a) === typeKey(b) ? a : UNKNOWN))) : [])
+    }
     if (on.base === BUILDER) return name === 'build' ? (element ?? null) : on
     if (MAPS.has(on.base)) {
       const [key, value] = on.args
       if (['get', 'getOrDefault', 'remove', 'computeIfAbsent'].includes(name)) return value ?? null
+      if (on.args.some((a) => a.base === '?' && !a.cls) && ['values', 'keySet', 'entrySet'].includes(name)) return null
       if (name === 'values' && value) return libraryType('Collection', [value])
       if (name === 'keySet' && key) return libraryType('Set', [key])
       if (name === 'entrySet') return libraryType('Set', [libraryType('Entry', on.args)])
@@ -212,17 +301,23 @@ export class Resolver {
     if (TO_LIST.has(name)) return libraryType('List', [element])
     if (name === 'stream' || name === 'parallelStream') return libraryType('Stream', [element])
     if (name === 'iterator') return libraryType('Iterator', [element])
-    if (name === 'collect') {
-      const collector = call.args[0]?.k === 'call' ? m.calls[call.args[0].i]?.name : undefined
-      return collector && /^to(Unmodifiable)?(List|Set)$/.test(collector) ? libraryType('List', [element]) : null
-    }
-    if (name === 'map' || name === 'flatMap' || name === 'mapToObj') {
-      const fn = call.args[0]
-      const out = fn?.k === 'lambda' ? this.typeOf(fn.body, m) : fn?.k === 'ref' ? this.call(m, fn.i).ret : null
+    if (name === 'map' || name === 'flatMap' || name === 'mapToObj' || name === 'thenApply') {
+      const out = this.resultOf(call.args[0], element, m)
       if (!out) return null
       return name === 'flatMap' ? libraryType(on.base, out.args) : libraryType(on.base, [out])
     }
     return null
+  }
+
+  /** The type a library method returns because an argument names it. */
+  private byClass(call: CallData, m: MethodInfo): RType | null {
+    const wrapper = BY_CLASS[call.name]
+    if (wrapper === undefined) return null
+    const token = call.args.map((a) => this.typeOf(a, m)).findLast((t) => t && !t.cls && TYPE_TOKENS.has(t.base))
+    const [type] = token?.args ?? []
+    if (!type || type.base === '?') return null
+    if (!wrapper) return type
+    return libraryType(wrapper, wrapper === 'Map' ? [libraryType('String'), type] : [type])
   }
 
   // --- methods ---------------------------------------------------------------------------------------
@@ -310,7 +405,7 @@ export class Resolver {
     const res: ResolvedCall = { name: call.name, line: call.line, targets: [], ret: null }
     if (!call.obj) return this.resolveUnqualified(call, m, res)
     const on = this.typeOf(call.obj, m)
-    if (!on) return { ...res, unknownReceiver: true, ...(this.isFromLibrary(call.obj, m) ? { fromLibrary: true } : {}) }
+    if (!on) return { ...res, ret: this.byClass(call, m), unknownReceiver: true, ...(this.isFromLibrary(call.obj, m) ? { fromLibrary: true } : {}) }
     if (call.obj.k === 'super') {
       const found = this.matches(on, call, m, true)
       const plus = !found.length && this.program.plus(on)
@@ -323,13 +418,16 @@ export class Resolver {
   private isFromLibrary(e: Expr | undefined, m: MethodInfo): boolean {
     if (e?.k === 'local') {
       const local = m.locals[e.i]
-      return !!local && !local.type && this.isFromLibrary(local.init, m)
+      if (!local || local.type) return false
+      return this.isFromLibrary(local.init ?? local.each ?? (local.lambda && m.calls[local.lambda.call]?.obj), m)
     }
+    if (e?.k === 'elem') return this.isFromLibrary(e.of, m)
+    if (e?.k === 'either') return e.of.every((x) => this.isFromLibrary(x, m))
     const call = e?.k === 'call' ? m.calls[e.i] : undefined
     if (!call?.obj) return false
     const on = this.typeOf(call.obj, m)
     // Without its full name, a class may just as well be one of the project that was not found.
-    if (on ? !on.fqn || this.isOfProject(on) : !this.isFromLibrary(call.obj, m)) return false
+    if (on ? !(on.fqn || KNOWN.has(on.base)) || this.isOfProject(on) : !this.isFromLibrary(call.obj, m)) return false
     return call.args.every((a) => {
       const t = this.typeOf(a, m)
       return t ? !this.isOfProject(t) : this.isFromLibrary(a, m)
@@ -337,7 +435,7 @@ export class Resolver {
   }
 
   private isOfProject(t: RType): boolean {
-    return !!t.cls || !!t.typeVar || this.program.isMissing(t) || t.args.some((a) => this.isOfProject(a))
+    return !!t.cls || !!t.typeVar || t === UNKNOWN || this.program.isMissing(t) || t.args.some((a) => this.isOfProject(a))
   }
 
   /** foo(): a method of this class, of an enclosing class, or a static import. */
@@ -358,6 +456,7 @@ export class Resolver {
       const [cls] = this.program.classesNamed(owner)
       if (cls && this.matches(selfType(cls), call, m).length) return this.resolveOn(selfType(cls), call, m, res)
     }
+    if (named && !this.program.classesNamed(named).length) return { ...res, ret: this.libraryResult({ ...libraryType(named.slice(named.lastIndexOf('.') + 1)), fqn: named }, call, m) }
     return res
   }
 
@@ -370,7 +469,13 @@ export class Resolver {
         const op = JDBC_READ.test(call.name) ? 'read' : WRITE_NAME.test(call.name) ? 'write' : 'unknown'
         const { sql } = call
         const entity = on.base === 'EntityManager' && ENTITY_CALLS.has(call.name) ? this.entityOf(this.typeOf(call.args[0], m)) : undefined
-        return { ...res, terminal: { kind: 'jdbc', api: on.base, op, ...(sql && !on.base.startsWith('SqlSession') ? { sql } : {}), ...(entity ? { entity } : {}) } }
+        return { ...res, ret: this.byClass(call, m), terminal: { kind: 'jdbc', api: on.base, op, ...(sql && !on.base.startsWith('SqlSession') ? { sql } : {}), ...(entity ? { entity } : {}) } }
+      }
+      // A base class for the DAOs of all entities works on the repository that its subclasses hand it.
+      if (REPOSITORY_BASES.has(on.base) && REPOSITORY_METHOD.test(call.name)) {
+        const [entity] = on.args
+        const op = WRITE_NAME.test(call.name) ? 'write' : 'read'
+        return { ...res, terminal: { kind: 'jdbc', api: on.base, op, builtIn: true, ...(entity?.cls ? { entity: entity.cls } : {}) }, ret: repositoryResult(call.name, orNull(entity)) }
       }
       if (isPublishing(on.base, call.name)) return { ...res, ...this.publish(call, m) }
       if (isChain(on)) return this.onChain(on, call, res)
@@ -382,7 +487,7 @@ export class Resolver {
       if (isWrapper([on])) return { ...res, ret: on }
       if (!isPlusType(on) && program.isMissing(on)) return { ...res, terminal: { kind: 'missing', type: on.base, fqn: on.fqn ?? on.base } }
       if (on.typeVar) return { ...res, unknownReceiver: true }
-      return { ...res, ret: this.libraryResult(on, call, m) }
+      return { ...res, ret: orNull(this.libraryResult(on, call, m)) }
     }
     if (on.candidates) res = { ...res, doubt: 'ambiguousClass', candidates: on.candidates }
     const role = program.role(cls)
@@ -524,6 +629,7 @@ export class Resolver {
     }
     if (methods.size) {
       const targets = [...new Set([...methods.values()].flat())]
+      for (const x of declared) this.notePassed(x.method, call)
       const several = open || new Set(targets.map((t) => t.owner)).size > 1
       const doubt = res.doubt ?? (several ? 'multipleImpl' : overload ? 'overload' : undefined)
       // The type arguments decide between the implementations of a generic interface, so there one answer is not enough.
@@ -531,7 +637,25 @@ export class Resolver {
       return { ...res, targets, ret, ...(doubt ? { doubt } : {}), ...(choice ? { choice } : {}) }
     }
     const done = this.finish(res, declared, call, m)
-    return declared.some((x) => x.method.hasBody) || [cls, ...concrete].some((c) => this.extendsLibrary(c)) ? done : { ...done, noImpl: true }
+    if (declared.some((x) => x.method.hasBody) || [cls, ...concrete].some((c) => this.extendsLibrary(c))) return done
+    const beans = this.program.beansInPlace(cls)
+    if (beans.length) return { ...done, targets: beans, ...(beans.length > 1 ? { doubt: 'multipleImpl' } : {}) }
+    // The constants of an enum have to implement its abstract methods. Accessors may be written by a record or by Lombok.
+    const written = cls.kind === 'enum' || [cls, ...concrete].some((c) => this.hasAccessor(c, call))
+    return written ? done : { ...done, noImpl: cls }
+  }
+
+  private hasAccessor(cls: ClassInfo, { name, argc }: CallData): boolean {
+    const field = argc === 1 ? accessorField(name.replace(/^set/, 'get'), 0) : accessorField(name, argc < 0 ? 0 : argc)
+    return !!field && !!(this.program.fieldType(cls, field) ?? this.program.fieldType(cls, name))
+  }
+
+  private notePassed(to: MethodInfo, call: CallData): void {
+    call.args.forEach((a, i) => {
+      const type = a.k === 'lambda' || a.k === 'ref' ? to.params[i]?.type : undefined
+      const cls = type && this.program.resolveType(type, to.owner, to).cls
+      if (cls) for (const t of this.program.lineage(selfType(cls))) if (t.cls) this.passed.add(t.cls)
+    })
   }
 
   /**
@@ -580,14 +704,22 @@ export class Resolver {
 
   private finish(res: ResolvedCall, found: Match[], call: CallData, m: MethodInfo): ResolvedCall {
     const doubt = res.doubt ?? (found.length > 1 ? 'overload' : undefined)
+    for (const x of found) this.notePassed(x.method, call)
     return { ...res, targets: found.map((x) => x.method), ret: found[0] ? this.returnType(found[0], call, m) : null, ...(doubt ? { doubt } : {}) }
   }
 }
+
+/** Names that a project is not expected to use for a class of its own. */
+const KNOWN = new Set([...CONTAINERS, ...MAPS, ...SCALARS, ...TEXT_BUILDERS, 'Object', 'Objects', 'Arrays', 'Collections', 'Collectors', 'Math', 'System'])
 
 const NO = -1
 const UNSURE = 0
 const LOOSE = 1
 const EXACT = 2
+
+/** A type argument that is not known: of a map, say. */
+const UNKNOWN = libraryType('?')
+const orNull = (t: RType | null | undefined): RType | null => (t && (t.cls || t.base !== '?') ? t : null)
 
 const typeKey = (t: RType | null): string => (t ? `${t.cls?.id ?? t.base}${'[]'.repeat(t.dims)}` : '?')
 
@@ -599,7 +731,7 @@ export function accepts(method: MethodInfo, argc: number): boolean {
 function elementOf(t: RType | null): RType | null {
   if (!t) return null
   if (t.dims) return { ...t, dims: t.dims - 1 }
-  return !t.cls && CONTAINERS.has(t.base) ? (t.args[0] ?? null) : null
+  return !t.cls && CONTAINERS.has(t.base) ? orNull(t.args[0]) : null
 }
 
 function dottedName(e: Expr): string | null {

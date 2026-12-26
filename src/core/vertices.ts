@@ -73,7 +73,7 @@ export class Vertices {
 
   constructor(
     private readonly program: Program,
-    resolver: Resolver,
+    private readonly resolver: Resolver,
     private readonly links: Map<string, AppliedLink[]>,
   ) {
     this.tables = new Tables(program)
@@ -307,7 +307,7 @@ export class Vertices {
         const to = this.method(t)
         const remark = call.event ? (call.event.possible.has(t) ? { uncertain: true, note: 'eventSubtype' as const } : { note: 'event' as const }) : doubt
         this.connect(from, to, { line: call.line, ...remark })
-        if (call.noImpl) this.flag(to, 'noImpl')
+        if (call.noImpl && !this.resolver.isInPlace(call.noImpl)) this.flag(to, 'noImpl')
       }
       const answer = this.isSettled(m, call) ? undefined : this.answerTo(call)
       for (const t of answer?.methods ?? []) this.connect(from, this.method(t), { ...answer?.edge, line: call.line })
@@ -373,7 +373,7 @@ export class Vertices {
       const change = t.api === 'EntityManager' ? ENTITY_CHANGES[name] : undefined
       const uses = table && t.entity ? [{ name: table.name, op: t.op === 'write' ? ('write' as const) : ('read' as const) }, ...(change ? this.cascades.along(t.entity, change) : [])] : t.sql ? this.tables.ofCall(name, t.sql, m.owner) : undefined
       const op = table || !uses ? t.op : uses.some((u) => u.op === 'write') ? 'write' : 'read'
-      this.connect(from, this.use({ id: `jdbc:${m.id}:${nth}`, kind: 'sql', label: `${t.api}.${name}`, note: 'jdbc', ...here, op }, undefined, uses), edge)
+      this.connect(from, this.use({ id: `jdbc:${m.id}:${nth}`, kind: 'sql', label: `${t.api}.${name}`, note: t.builtIn ? 'inheritedMethod' : 'jdbc', ...here, op }, undefined, uses), edge)
       return
     }
     if (t.kind === 'plus') {

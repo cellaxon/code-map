@@ -15,6 +15,8 @@ export type Expr =
   /** The type is written in the source: new T(), (T) x, a literal. */
   | { k: 'type'; type: string }
   | { k: 'elem'; of: Expr }
+  /** One or the other: a ? b : c. */
+  | { k: 'either'; of: [Expr, Expr] }
   | { k: 'lambda'; body?: Expr }
   /** Method reference; index into MethodData.calls. */
   | { k: 'ref'; i: number }
@@ -58,6 +60,16 @@ export interface ParamData {
   bean?: string
 }
 
+/**
+ * Implementations that are written where they are used and have no class of their own: types of anonymous classes
+ * and of what a lambda is put into, and constructors that are given a lambda.
+ */
+export interface InPlace {
+  types: string[]
+  /** Type to create, number of arguments and the position of the lambda. */
+  given: [type: string, argc: number, pos: number][]
+}
+
 export interface MethodData {
   name: string
   params: ParamData[]
@@ -73,6 +85,7 @@ export interface MethodData {
   calls: CallData[]
   /** The first params.length entries are the parameters. */
   locals: LocalData[]
+  inPlace?: InPlace
 }
 
 /** A field or getter that connects an entity to another one, or to a collection with a table of its own. */
@@ -105,6 +118,8 @@ export interface ClassData {
   relations?: RelationData[]
   /** Source text of the values of String constants. */
   constants: Record<string, string>
+  /** In the values of fields. */
+  inPlace?: InPlace
   methods: MethodData[]
 }
 
