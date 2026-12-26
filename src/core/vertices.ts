@@ -218,7 +218,9 @@ export class Vertices {
     const incoming: number[][] = this.all.map(() => [])
     for (const v of this.all) for (const a of v.out) incoming[a.to]?.push(v.index)
     const useful = new Uint8Array(this.all.length)
-    const isHelper = (v: Vertex): boolean => !!v.method && (v.node.kind === 'class' || v.node.kind === 'entity') && !v.node.uncertain
+    // A default method of a mapper that touches no data is one as well.
+    const isPlain = ({ node: { kind, op }, method }: Vertex): boolean => kind === 'class' || kind === 'entity' || ((kind === 'mapper' || kind === 'repository') && !op && !!method?.hasBody)
+    const isHelper = (v: Vertex): boolean => !!v.method && isPlain(v) && !v.node.uncertain
     const queue = this.all.filter((v) => !isHelper(v)).map((v) => v.index)
     for (const i of queue) useful[i] = 1
     for (let i = queue.pop(); i !== undefined; i = queue.pop()) {

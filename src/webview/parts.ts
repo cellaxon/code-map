@@ -4,7 +4,7 @@ import type { Translate } from '../shared/messages'
 import { h } from './dom'
 
 /** The column for these is as wide as "DELETE". The full name is in the tooltip of the row and in the heading. */
-const SHORT: Record<string, string> = { SCHEDULER: 'JOB', LISTENER: 'LISTEN' }
+const SHORT: Record<string, string> = { SCHEDULER: 'JOB', LISTENER: 'LISTEN', STARTUP: 'START' }
 
 export const httpTag = (http: string, text = http): HTMLElement => h('span', { className: `http ${/^[A-Z]+$/.test(http) ? http : ''}` }, text)
 export const rowTag = (http: string): HTMLElement => httpTag(http, SHORT[http])

@@ -426,17 +426,22 @@ class BodyExtractor {
         this.visitField(n, 'value')
         noteInPlace(n.childForFieldName('value'), n.childForFieldName('type')?.text ?? '', this.inPlace)
         return { k: 'type', type: n.childForFieldName('type')?.text ?? '' }
-      case 'object_creation_expression':
-        this.visitAll(n)
+      case 'object_creation_expression': {
+        const made: Expr = { k: 'type', type: n.childForFieldName('type')?.text ?? '' }
         noteInPlace(n, '', this.inPlace)
-        return { k: 'type', type: n.childForFieldName('type')?.text ?? '' }
+        this.visitConstructor(n, made)
+        for (const c of kids(n)) if (c.type === 'class_body') this.visit(c)
+        return made
+      }
       case 'array_creation_expression':
         this.visitAll(n)
         return { k: 'type', type: `${n.childForFieldName('type')?.text ?? ''}${'[]'.repeat(kids(n).reduce((dims, c) => dims + (c.type === 'dimensions_expr' ? 1 : c.type === 'dimensions' ? c.text.split('[').length - 1 : 0), 0))}` }
       case 'explicit_constructor_invocation': {
         const which = n.childForFieldName('constructor')?.text
-        if (which === 'this' || which === 'super') noteGiven(n, which, this.inPlace)
-        return this.visitAll(n)
+        if (which !== 'this' && which !== 'super') return this.visitAll(n)
+        noteGiven(n, which, this.inPlace)
+        this.visitConstructor(n, { k: which })
+        return UNKNOWN
       }
       case 'return_statement': {
         const [value] = kids(n).filter((c) => !isComment(c))
@@ -506,6 +511,13 @@ class BodyExtractor {
       default:
         return this.visitAll(n)
     }
+  }
+
+  private visitConstructor(n: Node, obj: Expr): void {
+    const args = argumentsOf(n)
+    const call: CallData = { name: '<init>', argc: args.length, obj, args: [], line: lineOf(n) }
+    const i = this.calls.push(call) - 1
+    call.args = args.map((a) => (a.type === 'lambda_expression' ? this.visitLambdaOf(a, i) : this.visit(a)))
   }
 
   private visitCall(n: Node): Expr {

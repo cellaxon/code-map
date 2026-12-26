@@ -34,6 +34,7 @@ export interface LocalData {
 }
 
 export interface CallData {
+  /** "<init>" for a constructor; `obj` is then the type that is created. */
   name: string
   /** Source of the first argument of a call that may run SQL, with local variables replaced by what they hold. */
   sql?: string

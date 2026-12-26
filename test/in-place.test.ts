@@ -28,6 +28,7 @@ it('takes the type of a library result from the class it is asked for', async ()
   expect(await run('for (var o : context.getBeansOfType(Order.class).values()) o.run();', 'ApplicationContext context;')).toEqual(found)
   expect(await run('rest.getForEntity(text, Order.class).getBody().run();', 'RestTemplate rest;')).toEqual(found)
   expect(await run('JSON.parseArray(text, Order.class).forEach(o -> o.run());')).toEqual(found)
+  expect(await run('Beans.getBean(Order.class).run();', 'static class Beans extends SpringUtil { }')).toEqual(found)
   // A helper of the project that passes the class on.
   expect(await run('Json.read(text, Order.class).run();', 'static class Json { static ObjectMapper mapper; static <T> T read(String text, Class<T> type) { return mapper.readValue(text, type); } }')).toEqual(found)
   // Nothing is known about the result here.
@@ -118,4 +119,13 @@ it('follows a base class that works on the repository of its subclasses', async 
   const a = await analyze(base, orders, '@RestController class C { OrderDao dao; @GetMapping("/go") void go() { dao.find(1L); } @DeleteMapping("/go") void drop() { dao.drop(1L); } }')
   expect(a.summary.endpoints.map((e) => [e.http, e.data, e.writes]).sort()).toEqual([['DELETE', true, true], ['GET', true, false]])
   expect(a.flow(a.summary.endpoints.find((e) => e.http === 'GET')?.id ?? '').nodes.filter((n) => n.kind === 'sql').map((n) => n.label)).toEqual(['JpaRepository.findById'])
+})
+
+it('follows constructors', async () => {
+  const cart = 'class Base { Base(Items items) { items.all(); } } class Cart extends Base { Cart(Items items) { this(items, 1); } Cart(Items items, int n) { super(items); } } record Label(String text) { Label { Objects.requireNonNull(text); } }'
+  const nodes = ['Base.new', 'Cart.new', 'Cart.new', 'Items.all']
+  expect(seen(await analyze(cart, go('new Label(text); new Cart(items);')))).toEqual({ nodes, gaps: [] })
+  expect(seen(await analyze(cart, go('List.of(1).forEach(x -> run(new Cart(items)));', 'void run(Object o) { }')))).toEqual({ nodes: ['Base.new', 'C.run', ...nodes.slice(1)], gaps: [] })
+  // A class without source, or a library's, is only created here.
+  expect(seen(await analyzeAt(tempProject({ 'src/a/b/C.java': ['package a.b;', 'import a.b.gen.Row;', ITEMS, go('new Row(text); new ArrayList<>(); items.all();')].join('\n') }).root))).toEqual({ nodes: ['Items.all'], gaps: [] })
 })

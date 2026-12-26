@@ -106,3 +106,36 @@ it('adds a filter on every request to requests only', async () => {
   expect(labels('ep:a.C#x()')).toContain('F.doFilter')
   expect(labels('ep:scheduler:a.Job#run()')).not.toContain('F.doFilter')
 })
+
+it('finds what runs at the start, if it leads to data', async () => {
+  const java = `package a;
+@Component class Start {
+  M m;
+  @EventListener(ApplicationReadyEvent.class) void ready() { m.write(); }
+  @EventListener void refreshed(ContextRefreshedEvent e) { m.read(); }
+  @EventListener void own(Object e) { m.read(); }
+  @EventListener(ContextClosedEvent.class) void closed() { m.read(); }
+  @PostConstruct void fill() { m.read(); }
+  @PostConstruct void prepare() { }
+}
+@Component class Runner implements ApplicationRunner { M m; public void run(ApplicationArguments args) { m.write(); } }
+@Component class Old implements ApplicationListener<ApplicationStartedEvent> { M m; public void onApplicationEvent(ApplicationStartedEvent e) { m.read(); } }
+@Configuration class Beans { @Bean CommandLineRunner sample(M m) { return args -> m.write(); } @Bean CommandLineRunner other() { return Runners.none(); } }`
+  const root = tempProject({ 'src/a/M.java': mapper, 'src/a/Start.java': java }).root
+  const { summary } = await analyzeAt(root)
+  expect(summary.endpoints.map((e) => `${e.http} ${e.path}`)).toEqual([
+    'STARTUP Beans.sample (CommandLineRunner)',
+    'STARTUP Old.onApplicationEvent (ApplicationStartedEvent)',
+    'STARTUP Runner.run (ApplicationRunner)',
+    'STARTUP Start.fill (@PostConstruct)',
+    'STARTUP Start.ready (ApplicationReadyEvent)',
+    'STARTUP Start.refreshed (ContextRefreshedEvent)',
+  ])
+  expect(summary.gaps.entryCandidates.map((c) => c.method).sort()).toEqual(['closed', 'own'])
+})
+
+it('does not offer a default method that every implementation replaces', async () => {
+  const port = 'package a; interface Port { M m = null; default int one() { return m.read(); } default int two() { return m.read(); } }'
+  const { summary } = await analyzeAt(tempProject({ 'src/a/M.java': mapper, 'src/a/Port.java': port, 'src/a/P.java': 'package a; class P implements Port { public int one() { return 1; } }' }).root)
+  expect(summary.gaps.entryCandidates.map((c) => c.method)).toEqual(['two'])
+})

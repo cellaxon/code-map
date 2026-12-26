@@ -89,6 +89,8 @@ export class Graph {
       })
     }
     for (const h of handlers) {
+      // Most of what runs at the start only prepares the class it is in.
+      if (h.entryType === 'startup' && !this.vertices.leadsToData(h.method)) continue
       entry({ id: h.id, http: h.http, path: h.path, pathLiteral: h.pathLiteral, handler: `${h.controller.name}.${h.method.name}`, file: h.method.owner.file, line: h.method.line }, h.method)
     }
     for (const r of records) {
@@ -97,7 +99,7 @@ export class Graph {
       const p = provenance(r)
       const http = r.entryType.toUpperCase()
       for (const h of handlers) {
-        // "*" stands for every request, which schedulers and listeners are not.
+        // "*" stands for every request, which schedulers, listeners and the start are not.
         if (!r.appliesTo.some((id) => id === h.id || (id === '*' && !h.entryType))) continue
         this.entries.get(h.id)?.starts.push({ vertex: this.vertices.method(method), edge: { via: `${http}: ${r.name}`, ...p } })
       }
@@ -380,6 +382,7 @@ export class Graph {
     const out: EntryCandidate[] = []
     for (const m of vertices.methodsWithBody()) {
       if (this.isDataAccess(m.owner) || called.has(m) || !vertices.leadsToData(m) || has(this.reached, vertices.method(m).index)) continue
+      if (this.isReplaced(m)) continue
       const data = [...this.dataBelow(m)]
       out.push({
         id: m.id,
@@ -394,6 +397,14 @@ export class Graph {
       })
     }
     return out
+  }
+
+  /** A default method of which every implementation has its own version. */
+  private isReplaced(m: MethodInfo): boolean {
+    if (m.owner.kind !== 'interface') return false
+    const classes = this.input.program.implementersOf(m.owner).filter((c) => !c.abstract)
+    const same = (x: MethodInfo): boolean => x !== m && x.name === m.name && x.hasBody && x.params.length === m.params.length
+    return classes.length > 0 && classes.every((c) => this.input.program.lineage(selfType(c)).some((t) => t.cls !== m.owner && t.cls?.methods.some(same)))
   }
 
   /** Its methods are for others to call: what is left over is not an entry point. */

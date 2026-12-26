@@ -18,7 +18,7 @@ export interface Handler {
   /** For a scheduled method its name and schedule, for a listener what it listens to. */
   path: string
   /** Absent for HTTP endpoints. */
-  entryType?: 'scheduler' | 'listener'
+  entryType?: 'scheduler' | 'listener' | 'startup'
   /** False when part of the path is an expression rather than a string literal. */
   pathLiteral: boolean
   method: MethodInfo

@@ -4,7 +4,7 @@ import type { Locale } from '../shared/messages'
 const en = {
   instructions:
     'Code Map traces the HTTP endpoints, scheduled methods and message listeners of a Java Spring backend down to their SQL statements and entities. Start with list_endpoints or find_usages, then trace_endpoint. Every line carries file:line, so go straight to the code.',
-  listEndpoints: 'HTTP endpoints of the Spring project, then its scheduled methods (SCHEDULER) and message listeners (LISTENER). filter is a part of the path or handler name. Each line says whether the path writes data and whether a connection is uncertain.',
+  listEndpoints: 'HTTP endpoints of the Spring project, then its scheduled methods (SCHEDULER), message listeners (LISTENER) and what runs at the start (STARTUP). filter is a part of the path or handler name. Each line says whether the path writes data and whether a connection is uncertain.',
   traceEndpoint:
     'The call path of one endpoint: controller → service → mapper or repository → where it is specified (mapper XML statement, entity, request and response DTO). Every line has file:line. endpoint looks like "GET /articles/{slug}", or is a part of a line of list_endpoints.',
   findUsages: 'Finds the endpoints that pass through a class, method, mapper statement id, entity, DTO or file (the impact of a change), and those that read or write a database table. name is a part of the name.',
@@ -64,7 +64,7 @@ export type McpText = typeof en
 const ko: McpText = {
   instructions:
     'Code Map은 Java Spring 백엔드의 HTTP 엔드포인트, 스케줄러, 메시지 리스너가 어떤 SQL 구문과 엔티티까지 닿는지 잇는다. list_endpoints나 find_usages로 시작해 trace_endpoint로 경로를 본다. 줄마다 file:line이 있으니 바로 코드로 가면 된다.',
-  listEndpoints: 'Spring 프로젝트의 HTTP 엔드포인트와 스케줄러(SCHEDULER), 메시지 리스너(LISTENER) 목록. filter는 경로·핸들러 이름의 부분 문자열. 각 줄에 쓰기 여부와 불확실한 연결 여부를 표시한다.',
+  listEndpoints: 'Spring 프로젝트의 HTTP 엔드포인트와 스케줄러(SCHEDULER), 메시지 리스너(LISTENER), 시작할 때 실행되는 코드(STARTUP) 목록. filter는 경로·핸들러 이름의 부분 문자열. 각 줄에 쓰기 여부와 불확실한 연결 여부를 표시한다.',
   traceEndpoint:
     '엔드포인트 하나의 호출 경로: 컨트롤러 → 서비스 → Mapper/Repository → 명세 파일(Mapper XML 구문, 엔티티, 요청·응답 DTO). 줄마다 file:line. endpoint는 "GET /articles/{slug}" 형식 또는 list_endpoints 줄의 일부.',
   findUsages: '클래스·메서드·Mapper 구문 id·엔티티·DTO·파일 이름으로 그것을 거치는 엔드포인트를, 테이블 이름으로 그 테이블을 읽거나 쓰는 엔드포인트를 찾는다(변경 영향 범위). name은 부분 문자열.',

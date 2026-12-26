@@ -1,7 +1,8 @@
-// Code that runs without a request: scheduled methods and message listeners.
+// Code that runs without a request: scheduled methods, message listeners and what runs when the application starts.
 import { stringValue, type Handler } from './endpoints'
+import { Listeners } from './events'
 import type { AnnotationData } from './model'
-import type { ClassInfo, MethodInfo, Program } from './program'
+import { selfType, type ClassInfo, type MethodInfo, type Program } from './program'
 
 /** Listener annotations, and the one that marks the methods when the listener is the class. */
 const LISTENERS: Record<string, string> = {
@@ -14,6 +15,11 @@ const LISTENERS: Record<string, string> = {
 /** Attributes that say what is listened to, over all listener annotations. */
 const SOURCES = ['value', 'topics', 'topicPattern', 'topicPartitions', 'queues', 'queueNames', 'queuesToDeclare', 'bindings', 'destination']
 const RATES = ['fixedRate', 'fixedRateString', 'fixedDelay', 'fixedDelayString', 'initialDelay', 'initialDelayString']
+
+/** Events that Spring publishes while an application starts. */
+const STARTS = new Set(['ApplicationReadyEvent', 'ApplicationStartedEvent', 'ContextRefreshedEvent', 'ContextStartedEvent', 'WebServerInitializedEvent', 'ServletWebServerInitializedEvent', 'ReactiveWebServerInitializedEvent'])
+/** Interfaces with a method that Spring calls while it starts. */
+const RUNNERS: Record<string, string> = { ApplicationRunner: 'run', CommandLineRunner: 'run', InitializingBean: 'afterPropertiesSet', SmartInitializingSingleton: 'afterSingletonsInstantiated' }
 
 const textOf = (raw: string): string => {
   const { text, literal } = stringValue(raw)
@@ -43,10 +49,33 @@ function sourceName(raw: string): string {
 
 const sources = ({ args }: AnnotationData): string[] => SOURCES.flatMap((k) => args[k] ?? []).map(sourceName)
 
+/** Methods that run once, when the application starts, and what makes them. */
+function startups(program: Program): Map<MethodInfo, string> {
+  const out = new Map<MethodInfo, string>()
+  for (const { method, events } of new Listeners(program).all) {
+    const event = events.find((e) => !e.cls && STARTS.has(e.base))
+    if (event) out.set(method, event.base)
+  }
+  for (const cls of program.classes) {
+    if (cls.kind === 'interface' || cls.kind === 'annotation') continue
+    const [runner] = cls.abstract ? [] : program.libraryTypes(selfType(cls)).filter((t) => t.base in RUNNERS)
+    const run = runner && program.lineage(selfType(cls)).flatMap((t) => t.cls?.methods ?? []).find((m) => m.name === RUNNERS[runner.base] && m.hasBody)
+    if (runner && run) out.set(run, runner.base)
+    for (const m of cls.methods) {
+      if (!m.hasBody) continue
+      if (m.annotations.some((a) => a.name === 'PostConstruct')) out.set(m, '@PostConstruct')
+      // @Bean CommandLineRunner fill(Items items) { return args -> ... }
+      const made = m.inPlace && m.annotations.some((a) => a.name === 'Bean') ? program.resolveType(m.ret, cls, m) : null
+      if (made && !made.cls && made.base in RUNNERS) out.set(m, made.base)
+    }
+  }
+  return out
+}
+
 /** One entry for each method, however many schedules or topics it has: the path below it is the same. */
 export function findTriggers(program: Program): Handler[] {
   const out: Handler[] = []
-  const add = (entryType: 'scheduler' | 'listener', path: string, method: MethodInfo, controller: ClassInfo): void => {
+  const add = (entryType: 'scheduler' | 'listener' | 'startup', path: string, method: MethodInfo, controller: ClassInfo): void => {
     out.push({ id: `ep:${entryType}:${method.id}`, http: entryType.toUpperCase(), path, pathLiteral: true, entryType, method, controller })
   }
   for (const cls of program.classes) {
@@ -65,5 +94,6 @@ export function findTriggers(program: Program): Handler[] {
       if (listening.length) add('listener', join(listening.flatMap(sources), ', ') || name, m, cls)
     }
   }
+  for (const [method, why] of startups(program)) add('startup', `${method.owner.name}.${method.name} (${why})`, method, method.owner)
   return out.sort((a, b) => a.http.localeCompare(b.http, 'en') || a.path.localeCompare(b.path, 'en') || (a.id < b.id ? -1 : 1))
 }

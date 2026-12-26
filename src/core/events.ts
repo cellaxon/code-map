@@ -23,7 +23,7 @@ export interface Heard {
 }
 
 export class Listeners {
-  private readonly all: Listener[]
+  readonly all: Listener[]
 
   constructor(private readonly program: Program) {
     this.all = program.classes.flatMap((cls) => (cls.kind === 'interface' || cls.kind === 'annotation' ? [] : this.listenersOf(cls)))
