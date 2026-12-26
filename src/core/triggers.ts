@@ -1,4 +1,4 @@
-// Code that runs without a request: scheduled methods, message listeners and what runs when the application starts.
+// Code that runs without a controller: jobs, message listeners, filters and what runs when the application starts.
 import { stringValue, type Handler } from './endpoints'
 import { Listeners } from './events'
 import type { AnnotationData } from './model'
@@ -20,6 +20,26 @@ const RATES = ['fixedRate', 'fixedRateString', 'fixedDelay', 'fixedDelayString',
 const STARTS = new Set(['ApplicationReadyEvent', 'ApplicationStartedEvent', 'ContextRefreshedEvent', 'ContextStartedEvent', 'WebServerInitializedEvent', 'ServletWebServerInitializedEvent', 'ReactiveWebServerInitializedEvent'])
 /** Interfaces with a method that Spring calls while it starts. */
 const RUNNERS: Record<string, string> = { ApplicationRunner: 'run', CommandLineRunner: 'run', InitializingBean: 'afterPropertiesSet', SmartInitializingSingleton: 'afterSingletonsInstantiated' }
+
+/** Methods that a library calls on classes that extend one of its types. */
+interface Hook {
+  entryType: 'scheduler' | 'filter'
+  /** Name of a type of the library that the class is or extends. */
+  type: RegExp
+  /** Only the first of these that a class has: it is the one that calls the others. */
+  names: string[]
+  /** A parameter that tells the method from others with its name. */
+  param: RegExp
+  by?: string
+}
+const FILTER = /Filter(Bean)?$/
+const REQUEST = /^(Http)?ServletRequest$/
+const HOOKS: Hook[] = [
+  { entryType: 'scheduler', type: /Job(Bean)?$/, names: ['execute', 'executeInternal'], param: /^JobExecutionContext$/, by: 'Quartz' },
+  { entryType: 'filter', type: FILTER, names: ['doFilter', 'doFilterInternal', 'filter'], param: /^(Web|Gateway)?FilterChain$/ },
+  // A login of Spring Security: its filter calls these one after the other.
+  ...['attemptAuthentication', 'successfulAuthentication', 'unsuccessfulAuthentication'].map((name): Hook => ({ entryType: 'filter', type: FILTER, names: [name], param: REQUEST })),
+]
 
 const textOf = (raw: string): string => {
   const { text, literal } = stringValue(raw)
@@ -72,11 +92,30 @@ function startups(program: Program): Map<MethodInfo, string> {
   return out
 }
 
+/** Jobs of Quartz and filters. A method that several classes inherit is one entry for each of them: they fill in different steps. */
+function hooked(program: Program): { hook: Hook; method: MethodInfo; cls: ClassInfo }[] {
+  const out: { hook: Hook; method: MethodInfo; cls: ClassInfo }[] = []
+  for (const cls of program.classes) {
+    if (cls.kind !== 'class' || cls.abstract) continue
+    const types = program.libraryTypes(selfType(cls))
+    const hooks = HOOKS.filter((h) => types.some((t) => h.type.test(t.base)))
+    if (!hooks.length) continue
+    const methods = program.lineage(selfType(cls)).flatMap((t) => t.cls?.methods ?? []).filter((m) => m.hasBody && !m.fixed)
+    for (const hook of hooks) {
+      const fits = (m: MethodInfo): boolean => m.params.some((p) => hook.param.test(program.resolveType(p.type, m.owner, m).base))
+      const method = hook.names.map((name) => methods.find((m) => m.name === name && fits(m))).find((m) => m)
+      if (method) out.push({ hook, method, cls })
+    }
+  }
+  return out
+}
+
 /** One entry for each method, however many schedules or topics it has: the path below it is the same. */
 export function findTriggers(program: Program): Handler[] {
   const out: Handler[] = []
-  const add = (entryType: 'scheduler' | 'listener' | 'startup', path: string, method: MethodInfo, controller: ClassInfo): void => {
-    out.push({ id: `ep:${entryType}:${method.id}`, http: entryType.toUpperCase(), path, pathLiteral: true, entryType, method, controller })
+  const add = (entryType: NonNullable<Handler['entryType']>, path: string, method: MethodInfo, controller: ClassInfo): void => {
+    const on = method.owner === controller ? '' : `${controller.id}>`
+    out.push({ id: `ep:${entryType}:${on}${method.id}`, http: entryType.toUpperCase(), path, pathLiteral: true, entryType, method, controller })
   }
   for (const cls of program.classes) {
     const onClass = program.effectiveAnnotations(cls.annotations, cls).filter((a) => LISTENERS[a.name])
@@ -95,5 +134,6 @@ export function findTriggers(program: Program): Handler[] {
     }
   }
   for (const [method, why] of startups(program)) add('startup', `${method.owner.name}.${method.name} (${why})`, method, method.owner)
+  for (const { hook, method, cls } of hooked(program)) add(hook.entryType, `${cls.name}.${method.name}${hook.by ? ` (${hook.by})` : ''}`, method, cls)
   return out.sort((a, b) => a.http.localeCompare(b.http, 'en') || a.path.localeCompare(b.path, 'en') || (a.id < b.id ? -1 : 1))
 }

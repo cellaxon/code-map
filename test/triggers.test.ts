@@ -134,6 +134,66 @@ it('finds what runs at the start, if it leads to data', async () => {
   expect(summary.gaps.entryCandidates.map((c) => c.method).sort()).toEqual(['closed', 'own'])
 })
 
+it('finds jobs of Quartz, each class with the steps it fills in', async () => {
+  const java = `package a;
+class Direct implements Job { M m; public void execute(JobExecutionContext c) { m.write(); } void execute(String s) {} }
+@Component class Bean extends QuartzJobBean { protected void executeInternal(JobExecutionContext c) {} }
+abstract class Base implements Job {
+  public void execute(JobExecutionContext c) { executeInternal(c); }
+  protected abstract void executeInternal(JobExecutionContext c);
+}
+class One extends Base { M m; protected void executeInternal(JobExecutionContext c) { m.write(); } }
+class Two extends Base { M m; protected void executeInternal(JobExecutionContext c) { m.read(); } }
+class Batch implements Job { M m; public void execute(JobExecution e) { m.read(); } }
+class Helper { M m; void execute(JobExecutionContext c) { m.read(); } }`
+  const a = await analyzeAt(tempProject({ 'src/a/M.java': mapper, 'src/a/Direct.java': java }).root)
+  expect(a.summary.endpoints.map((e) => `${e.http} ${e.path} ${e.data ? (e.writes ? 'writes' : 'reads') : '-'}`)).toEqual([
+    'SCHEDULER Bean.executeInternal (Quartz) -',
+    'SCHEDULER Direct.execute (Quartz) writes',
+    'SCHEDULER One.execute (Quartz) writes',
+    'SCHEDULER Two.execute (Quartz) reads',
+  ])
+  expect(a.flow('ep:scheduler:a.Two>a.Base#execute(JobExecutionContext)').nodes.map((n) => n.label)).toEqual(['SCHEDULER Two.execute (Quartz)', 'Base.execute', 'Two.executeInternal', 'M.read', '@Select'])
+  expect(a.summary.gaps.entryCandidates.map((c) => c.class)).toEqual(['a.Batch', 'a.Helper'])
+})
+
+it('finds filters that lead to data, apart from the requests they run on', async () => {
+  const java = `package a;
+@Component class Once extends OncePerRequestFilter { M m; protected void doFilterInternal(HttpServletRequest q, HttpServletResponse s, FilterChain c) { m.read(); c.doFilter(q, s); } }
+class Plain implements Filter {
+  M m;
+  private void doFilter(HttpServletRequest q, HttpServletResponse s, FilterChain c) { m.write(); }
+  public void doFilter(ServletRequest q, ServletResponse s, FilterChain c) { doFilter((HttpServletRequest) q, (HttpServletResponse) s, c); }
+}
+class Cors implements Filter { public void doFilter(ServletRequest q, ServletResponse s, FilterChain c) { c.doFilter(q, s); } }
+class Reactive implements WebFilter { M m; public Mono<Void> filter(ServerWebExchange x, WebFilterChain c) { m.read(); return c.filter(x); } }
+class Login extends UsernamePasswordAuthenticationFilter {
+  M m;
+  public Authentication attemptAuthentication(HttpServletRequest q, HttpServletResponse s) { return null; }
+  protected void successfulAuthentication(HttpServletRequest q, HttpServletResponse s, FilterChain c, Authentication a) { m.write(); }
+}
+class Words implements TokenFilter { M m; public boolean filter(String s) { return m.read() > 0; } }`
+  const a = await analyzeAt(tempProject({ 'src/a/M.java': mapper, 'src/a/C.java': project['src/a/C.java'], 'src/a/Once.java': java }).root)
+  expect(a.summary.endpoints.map((e) => `${e.id} ${e.http} ${e.path}`)).toEqual([
+    'ep:a.C#x() GET /x',
+    'ep:filter:a.Login#successfulAuthentication(HttpServletRequest,HttpServletResponse,FilterChain,Authentication) FILTER Login.successfulAuthentication',
+    'ep:filter:a.Once#doFilterInternal(HttpServletRequest,HttpServletResponse,FilterChain) FILTER Once.doFilterInternal',
+    'ep:filter:a.Plain#doFilter(ServletRequest,ServletResponse,FilterChain) FILTER Plain.doFilter',
+    'ep:filter:a.Reactive#filter(ServerWebExchange,WebFilterChain) FILTER Reactive.filter',
+  ])
+  expect(a.flow('ep:a.C#x()').nodes.map((n) => n.label)).not.toContain('Once.doFilterInternal')
+  expect(a.summary.gaps.entryCandidates.map((c) => c.class)).toEqual(['a.Words'])
+})
+
+it('shows a filter that was recorded once, on the requests it was recorded for', async () => {
+  const filter = 'package a; @Component class Auth extends OncePerRequestFilter { M m; protected void doFilterInternal(HttpServletRequest q, HttpServletResponse s, FilterChain c) { m.read(); } }'
+  const { root } = tempProject({ 'src/a/M.java': mapper, 'src/a/C.java': project['src/a/C.java'], 'src/a/Auth.java': filter })
+  const record = addEntryPoint(await analyzeAt(root), { type: 'filter', name: 'auth', class: 'Auth', method: 'doFilterInternal', appliesTo: ['*'] })
+  const a = await analyzeAt(root)
+  expect(a.summary.endpoints.map((e) => `${e.id} ${e.http} ${e.path}`)).toEqual(['ep:a.C#x() GET /x', `ep:${record.id} FILTER auth`])
+  expect(a.flow('ep:a.C#x()').nodes.map((n) => n.label)).toContain('Auth.doFilterInternal')
+})
+
 it('does not offer a default method that every implementation replaces', async () => {
   const port = 'package a; interface Port { M m = null; default int one() { return m.read(); } default int two() { return m.read(); } }'
   const { summary } = await analyzeAt(tempProject({ 'src/a/M.java': mapper, 'src/a/Port.java': port, 'src/a/P.java': 'package a; class P implements Port { public int one() { return 1; } }' }).root)

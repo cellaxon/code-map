@@ -89,8 +89,8 @@ export class Graph {
       })
     }
     for (const h of handlers) {
-      // Most of what runs at the start only prepares the class it is in.
-      if (h.entryType === 'startup' && !this.vertices.leadsToData(h.method)) continue
+      // Most of what runs at the start only prepares the class it is in, and most filters only look at the request.
+      if ((h.entryType === 'startup' || h.entryType === 'filter') && !this.vertices.leadsToData(this.vertices.start(h.method, h.controller).method ?? h.method)) continue
       entry({ id: h.id, http: h.http, path: h.path, pathLiteral: h.pathLiteral, handler: `${h.controller.name}.${h.method.name}`, file: h.method.owner.file, line: h.method.line }, h.method, undefined, h.controller)
     }
     for (const r of records) {
@@ -99,7 +99,7 @@ export class Graph {
       const p = provenance(r)
       const http = r.entryType.toUpperCase()
       for (const h of handlers) {
-        // "*" stands for every request, which schedulers, listeners and the start are not.
+        // "*" stands for every request, which schedulers, listeners, other filters and the start are not.
         if (!r.appliesTo.some((id) => id === h.id || (id === '*' && !h.entryType))) continue
         this.entries.get(h.id)?.starts.push({ vertex: this.vertices.start(method), edge: { via: `${http}: ${r.name}`, ...p } })
       }

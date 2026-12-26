@@ -2,6 +2,8 @@
 
 ## 0.4.1
 
+- Quartz jobs are in the list without an agent: classes that implement `Job` or extend `QuartzJobBean`. Classes that share a base job are listed one by one, each with its own path.
+- Filters that lead to data are in the list as well: servlet filters such as `OncePerRequestFilter`, the login filters of Spring Security and WebFlux filters. They are listed on their own, not as a part of each API.
 - Fixed, new in 0.4.0: the path of an API ended at its handler when the handler comes from a base controller and calls a method that each controller fills in.
 
 ## 0.4.0

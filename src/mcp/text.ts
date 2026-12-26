@@ -4,7 +4,7 @@ import type { Locale } from '../shared/messages'
 const en = {
   instructions:
     'Code Map traces the HTTP endpoints, scheduled methods and message listeners of a Java Spring backend down to their SQL statements and entities. Start with list_endpoints or find_usages, then trace_endpoint. Every line carries file:line, so go straight to the code.',
-  listEndpoints: 'HTTP endpoints of the Spring project, then its scheduled methods (SCHEDULER), message listeners (LISTENER) and what runs at the start (STARTUP). filter is a part of the path or handler name. Each line says whether the path writes data and whether a connection is uncertain.',
+  listEndpoints: 'HTTP endpoints of the Spring project, then its scheduled methods (SCHEDULER), message listeners (LISTENER), filters that lead to data (FILTER) and what runs at the start (STARTUP). A filter is not part of the paths of the requests it runs on, unless add_entry_point recorded that. The argument filter is a part of the path or handler name. Each line says whether the path writes data and whether a connection is uncertain.',
   traceEndpoint:
     'The call path of one endpoint: controller → service → mapper or repository → where it is specified (mapper XML statement, entity, request and response DTO). Requests to other services and messages are ends of the path as well: [external], with the address or queue as far as the code tells it. Every line has file:line. endpoint looks like "GET /articles/{slug}", or is a part of a line of list_endpoints.',
   findUsages: 'Finds the endpoints that pass through a class, method, mapper statement id, entity, DTO or file (the impact of a change), and those that read or write a database table. name is a part of the name.',
@@ -12,7 +12,7 @@ const en = {
     'Finds the endpoints that the changed code affects: the uncommitted changes, or with base everything that differs from where the current branch left that branch. Lists affected, new, moved and removed endpoints, the changed methods, SQL and types, and changed files that are not followed. Comments and formatting do not count. Use it before a commit or for a review, then trace_endpoint for details.',
   argBase: 'Branch or commit to compare with, for example "origin/main". Without it the last commit',
   listGaps:
-    'What the map does not know: methods that lead to data access but that no known entry point reaches (possibly filters, validators, GraphQL, event listeners), uncertain connections, and records that are broken or need another look. Several calls with the same candidates are listed once; where it says they are on the same bean, one link settles all of them. Read the code first, then fill the gaps with add_entry_point or add_link. Where the code shows that nothing can be added, use mark_checked, so that nobody has to read it again.',
+    'What the map does not know: methods that lead to data access but that no known entry point reaches (possibly interceptors, validators, GraphQL, event listeners), uncertain connections, and records that are broken or need another look. Several calls with the same candidates are listed once; where it says they are on the same bean, one link settles all of them. Read the code first, then fill the gaps with add_entry_point or add_link. Where the code shows that nothing can be added, use mark_checked, so that nobody has to read it again.',
   addEntryPoint:
     'Records an entry point the static analysis missed. The path below the method is then traced automatically. The class and method must exist, or the record is refused. For something that runs as part of other endpoints (a filter on every request, a validator of one request) list them in applies_to as "METHOD /path", or "*" for all. Record only what you confirmed by reading the code.',
   addLink:
@@ -70,7 +70,7 @@ export type McpText = typeof en
 const ko: McpText = {
   instructions:
     'Code Map은 Java Spring 백엔드의 HTTP 엔드포인트, 스케줄러, 메시지 리스너가 어떤 SQL 구문과 엔티티까지 닿는지 잇는다. list_endpoints나 find_usages로 시작해 trace_endpoint로 경로를 본다. 줄마다 file:line이 있으니 바로 코드로 가면 된다.',
-  listEndpoints: 'Spring 프로젝트의 HTTP 엔드포인트와 스케줄러(SCHEDULER), 메시지 리스너(LISTENER), 시작할 때 실행되는 코드(STARTUP) 목록. filter는 경로·핸들러 이름의 부분 문자열. 각 줄에 쓰기 여부와 불확실한 연결 여부를 표시한다.',
+  listEndpoints: 'Spring 프로젝트의 HTTP 엔드포인트와 스케줄러(SCHEDULER), 메시지 리스너(LISTENER), 데이터에 닿는 필터(FILTER), 시작할 때 실행되는 코드(STARTUP) 목록. 필터는 add_entry_point로 적어 두지 않으면 요청의 경로에 합쳐지지 않는다. 인자 filter는 경로·핸들러 이름의 부분 문자열. 각 줄에 쓰기 여부와 불확실한 연결 여부를 표시한다.',
   traceEndpoint:
     '엔드포인트 하나의 호출 경로: 컨트롤러 → 서비스 → Mapper/Repository → 명세 파일(Mapper XML 구문, 엔티티, 요청·응답 DTO). 다른 서비스 호출과 메시지 발송도 경로의 끝으로 나온다: [external], 코드에서 알 수 있는 만큼의 주소나 큐 이름과 함께. 줄마다 file:line. endpoint는 "GET /articles/{slug}" 형식 또는 list_endpoints 줄의 일부.',
   findUsages: '클래스·메서드·Mapper 구문 id·엔티티·DTO·파일 이름으로 그것을 거치는 엔드포인트를, 테이블 이름으로 그 테이블을 읽거나 쓰는 엔드포인트를 찾는다(변경 영향 범위). name은 부분 문자열.',
@@ -78,7 +78,7 @@ const ko: McpText = {
     '바뀐 코드가 영향을 주는 엔드포인트를 찾는다. 기본은 커밋하지 않은 변경이고, base를 주면 현재 브랜치가 그 브랜치에서 갈라진 뒤의 모든 변경이다. 영향받는·새로 생긴·주소가 바뀐·없어진 엔드포인트와 바뀐 메서드·SQL·타입, 따라가지 못한 파일을 보여 준다. 주석과 서식은 세지 않는다. 커밋 전이나 리뷰할 때 쓰고, 자세한 경로는 trace_endpoint로 본다.',
   argBase: '비교할 브랜치나 커밋. 예: "origin/main". 없으면 마지막 커밋',
   listGaps:
-    '지도의 빈 곳 목록. 정적 분석이 스스로 찾은 것: 데이터 접근 코드에 닿지만 알려진 진입점에서 닿지 않는 메서드(필터·검증기·GraphQL·이벤트 리스너일 가능성), 불확실한 연결, 깨지거나 재확인이 필요한 기록. 후보가 같은 호출은 한 번만 나오고, 같은 빈을 쓴다고 적힌 것은 하나만 연결하면 모두 정해진다. 코드를 읽어 확인한 뒤 add_entry_point나 add_link로 채운다. 넣을 것이 없음을 코드에서 확인했으면 mark_checked로 남겨 다시 읽지 않게 한다.',
+    '지도의 빈 곳 목록. 정적 분석이 스스로 찾은 것: 데이터 접근 코드에 닿지만 알려진 진입점에서 닿지 않는 메서드(인터셉터·검증기·GraphQL·이벤트 리스너일 가능성), 불확실한 연결, 깨지거나 재확인이 필요한 기록. 후보가 같은 호출은 한 번만 나오고, 같은 빈을 쓴다고 적힌 것은 하나만 연결하면 모두 정해진다. 코드를 읽어 확인한 뒤 add_entry_point나 add_link로 채운다. 넣을 것이 없음을 코드에서 확인했으면 mark_checked로 남겨 다시 읽지 않게 한다.',
   addEntryPoint:
     '정적 분석이 못 잡은 진입점을 기록한다. 그 메서드 아래의 경로는 도구가 정적 분석으로 이어 준다. class와 method는 프로젝트에 실제로 있어야 하며 없으면 거절된다. 다른 엔드포인트의 일부로 실행되는 것(모든 요청에 도는 필터, 특정 요청의 검증기)은 applies_to에 "METHOD /path" 또는 "*"를 적어 그 엔드포인트의 경로에 합친다. 코드를 읽어 확인한 것만 기록할 것.',
   addLink: '정적 분석이 못 잡은 호출 연결을 기록한다(AOP, 리플렉션, 실행할 때 타입이 정해지는 이벤트 등). line은 from 메서드 안에서 그 연결의 근거가 되는 줄이며, 메서드 범위 밖이면 거절된다.',

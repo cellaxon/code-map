@@ -13,7 +13,7 @@ Pick an API of your Java Spring project and see the code it runs through, from t
 
 - **Follow an API to its data.** See the controller, services, MyBatis mappers or Spring Data repositories, and the SQL, entities and DTOs behind each endpoint. Click any step to open its code.
 - **See where it leaves your application.** Requests to other services and messages are at the end of a path, with their address or topic.
-- **See what runs without a request.** Scheduled jobs, message listeners and code that runs at the start are in the same list.
+- **See what runs without a request.** Scheduled jobs, message listeners, filters and code that runs at the start are in the same list.
 - **See what your changes affect.** The Changes tab lists the APIs that run through code you have changed, before you commit or for a whole branch.
 - **Check before you change.** Pick a mapper, a query or the method at the cursor to see which APIs, jobs and listeners use it.
 - **Find the APIs of a table.** Search for a table to see which APIs write it, which only read it, and the SQL they use.
@@ -41,9 +41,10 @@ message, or right-click any method in a Java file.
 | Part | Support |
 |---|---|
 | Endpoints | Spring MVC and WebFlux annotations in Java controllers |
-| Scheduled jobs | `@Scheduled` |
+| Scheduled jobs | `@Scheduled`, Quartz jobs |
 | Message listeners | `@KafkaListener`, `@RabbitListener`, `@JmsListener`, `@SqsListener`, `@PulsarListener` |
 | Code at the start | `@PostConstruct`, `ApplicationRunner`, `CommandLineRunner`, `InitializingBean`, `SmartInitializingSingleton` |
+| Filters | Servlet, Spring Security and WebFlux filters that lead to data. They are listed on their own: which requests they run on is not worked out |
 | Events | `publishEvent` to `@EventListener`, `@TransactionalEventListener` and `ApplicationListener` |
 | Calls | Injected beans and their implementations; between several, by `@Primary`, `@Qualifier`, `@Resource`, the name of the field or type arguments; inherited methods as the class of the object runs them |
 | Transactions | `@Transactional` on methods and classes, shown on each step |
@@ -51,7 +52,7 @@ message, or right-click any method in a Java file.
 | Tables | Names in the SQL and JPQL of the above, of entities, and those JPA changes through cascades, join tables and collections; no columns |
 | Requests to other services | `@FeignClient`, `@HttpExchange`, `RestTemplate`, `RestClient`, `WebClient`, the HTTP clients of Java and Apache, OkHttp |
 | Messages sent | Kafka, RabbitMQ, JMS, SQS, SNS, RocketMQ, Redis, WebSocket, Spring Cloud Stream, mail |
-| Not on its own | Filters, aspects, functional routes, Quartz jobs, events published by a library |
+| Not on its own | Aspects, functional routes, events published by a library |
 | Not supported | Kotlin and Groovy sources, frameworks other than Spring |
 
 Code Map reads the source without running it, so the map can be incomplete. It shows where: uncertain connections are
