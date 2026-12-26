@@ -569,6 +569,20 @@ export class Program {
     return args === a.args ? a : { ...a, args }
   }
 
+  /** Whether a method runs in a transaction, and what is set for it: "readOnly", "REQUIRES_NEW". */
+  transaction(m: MethodInfo): string | undefined {
+    if (m.fixed || !m.hasBody) return undefined
+    const find = (list: AnnotationData[], from: ClassInfo): AnnotationData | undefined => this.effectiveAnnotations(list, from).find((a) => a.name === 'Transactional')
+    let found = find(m.annotations, m.owner)
+    // The annotation of a class counts for those that extend it as well.
+    if (m.name !== '<init>') for (const { cls } of this.lineage(selfType(m.owner))) if (cls && cls.kind !== 'interface') found ??= find(cls.annotations, cls)
+    if (!found) return undefined
+    const [set = ''] = found.args.propagation ?? found.args.value ?? []
+    // Of Spring, "value" is the name of a transaction manager.
+    const propagation = set.startsWith('"') ? undefined : /\b[A-Z_]{4,}\b/.exec(set)?.[0]
+    return [found.args.readOnly?.[0] === 'true' && 'readOnly', propagation !== 'REQUIRED' && propagation].filter(Boolean).join(', ')
+  }
+
   hasAnnotation(cls: ClassInfo, ...names: string[]): boolean {
     return this.effectiveAnnotations(cls.annotations, cls).some((a) => names.includes(a.name))
   }

@@ -36,6 +36,7 @@ export function createTools(locale: Locale): Tool[] {
       n.kind,
       n.source && (n.confirmed ? m.addedConfirmed : m.added),
       n.stale && t('stale'),
+      n.tx !== undefined && `@Transactional${n.tx ? `(${n.tx})` : ''}`,
       n.op && n.op !== 'unknown' && t(`op.${n.op}`),
       n.io && t(`io.${n.io}`),
       n.uncertain && t('uncertain'),

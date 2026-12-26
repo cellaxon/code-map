@@ -254,7 +254,7 @@ export class GraphView {
     return [
       ...flow.nodes.map((n): ElementDefinition => {
         const remark = n.note || n.kind === 'sql' ? describe(t, n) : ''
-        const second = [changed.has(n.id) && t('changes.code.changed'), n.io ? t(`io.${n.io}`) : t(`kind.${n.kind}`), n.op && n.op !== 'unknown' && t(`op.${n.op}`), remark].filter(Boolean).join(' · ')
+        const second = [changed.has(n.id) && t('changes.code.changed'), n.io ? t(`io.${n.io}`) : t(`kind.${n.kind}`), transaction(n), n.op && n.op !== 'unknown' && t(`op.${n.op}`), remark].filter(Boolean).join(' · ')
         return {
           group: 'nodes',
           data: { id: n.id, kind: n.kind, op: n.op, uncertain: !!n.uncertain, stale: !!n.stale, added: !!n.source, changed: changed.has(n.id), near: near.has(n.id), text: `${fit(n.label)}\n${fit(second)}`, node: n },
@@ -376,6 +376,8 @@ export class GraphView {
     })
   }
 }
+
+export const transaction = ({ tx }: Partial<FlowNode>): string => (tx === undefined ? '' : `@Transactional${tx ? `(${tx})` : ''}`)
 
 /** The remark on a node, or what it belongs to when there is none. */
 export function describe(t: Translate, n: FlowNode): string {

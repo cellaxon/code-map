@@ -3,6 +3,7 @@ import * as vscode from 'vscode'
 import type { EndpointRef, MethodHit, Progress } from '../core/types'
 import { progressText, toLocale, translator } from '../shared/messages'
 import { Debounce } from './changes'
+import { MapLinks } from './code-lens'
 import { fillGaps } from './fill'
 import { MapPanel, VIEW_TYPE } from './map-panel'
 import { registerMcpServers } from './mcp-provider'
@@ -63,6 +64,11 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     },
   }
   const sidebar = new Sidebar(pageContext)
+  const folderProject = (uri: vscode.Uri): Project | undefined => {
+    const folder = vscode.workspace.getWorkspaceFolder(uri)
+    return folder && projects.get(folder.uri.toString())
+  }
+  const links = new MapLinks((uri) => (folderProject(uri)?.overview ? folderProject(uri) : undefined), t('ext.lens'), 'codemap.showLine')
   status.name = 'CELLAXON Code Map'
   status.command = 'codemap.openMap'
   context.subscriptions.push(log, mcpChanged, status, { dispose: () => projects.forEach((p) => p.dispose()) })
@@ -76,6 +82,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
       projects.set(key, (project = new Project(folder, dist, locale, log)))
       project.onDidChange(() => {
         updateStatus()
+        links.refresh()
         void followCursor()
       })
       // The side bar has something to show only from now on.
@@ -156,9 +163,9 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
 
   // --- commands ----------------------------------------------------------------------------------------------
 
-  const command = (id: string, run: () => Promise<unknown>): void => {
-    const guarded = (): Promise<unknown> =>
-      run().catch((e: unknown) => {
+  const command = <A extends unknown[]>(id: string, run: (...args: A) => Promise<unknown>): void => {
+    const guarded = (...args: A): Promise<unknown> =>
+      run(...args).catch((e: unknown) => {
         log.error(e instanceof Error ? e : String(e))
         void vscode.window.showErrorMessage(t('ext.failed', { message: e instanceof Error ? e.message : String(e) }))
       })
@@ -232,6 +239,12 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     const folder = editor && vscode.workspace.getWorkspaceFolder(editor.document.uri)
     await showMethod(folder?.uri.scheme === 'file' ? await whileAnalysing(projectOf(folder), methodAtCursor) : undefined)
   })
+  // Behind the links above the methods; it has no place of its own.
+  command('codemap.showLine', async (uri: vscode.Uri, line: number) => {
+    const project = folderProject(uri)
+    const hit = await project?.request('methodAt', { file: project.relative(uri), line })
+    await showMethod(project && hit ? { project, hit } : undefined)
+  })
   command('codemap.reanalyse', async () => {
     const project = sidebar.current ?? (await pickProject())
     if (project) await whileAnalysing(project, () => project.reanalyse())
@@ -263,6 +276,10 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
       void followCursor()
     }),
     cursorMoved,
+    vscode.languages.registerCodeLensProvider({ language: 'java', scheme: 'file' }, links),
+    vscode.workspace.onDidChangeConfiguration((e) => {
+      if (links.affectedBy(e)) links.refresh()
+    }),
     vscode.window.onDidChangeTextEditorSelection(({ textEditor }) => {
       if (textEditor === vscode.window.activeTextEditor) cursorMoved.hit()
     }),

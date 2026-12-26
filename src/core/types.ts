@@ -65,6 +65,8 @@ export interface FlowNode extends TypeRef {
   sub?: string
   note?: Note
   op?: Operation
+  /** It is @Transactional: what is set besides, such as "readOnly", or empty. */
+  tx?: string
   io?: 'request' | 'response'
   uncertain?: boolean
   /** 'agent' marks what was added on top of the static analysis, by an agent or a person. */
@@ -277,6 +279,14 @@ export interface MethodHit {
   handles: EndpointRef[]
   /** Endpoints whose path contains this method. */
   reach: EndpointRef[]
+}
+
+/** A method that handles an endpoint, to put a link above it. */
+export interface MethodLine {
+  name: string
+  /** Of the name, and where the declaration with its annotations starts. */
+  line: number
+  start: number
 }
 
 /** How far an analysis has come. */

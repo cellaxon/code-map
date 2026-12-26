@@ -35,6 +35,7 @@ async function handle({ method, params }: WorkerRequest): Promise<WorkerRequests
     const { file, line } = params as { file: string; line: number }
     return a.methodAt(file, line)
   }
+  if (method === 'entryMethods') return a.entryMethods((params as { file: string }).file)
   const result = await answer(a, method, params)
   // The view asks for the map right after confirming a record.
   if (method === 'confirm') await refresh(false)

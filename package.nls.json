@@ -10,6 +10,7 @@
   "config.openWith": "Where files open when you click a node of the map.",
   "config.openWith.vscode": "VS Code, next to the map",
   "config.openWith.idea": "IntelliJ IDEA (needs `codemap.ideaPath`)",
+  "config.codeLens": "Show a link to the map above each method that handles an API, a schedule or a message.",
   "config.ideaPath": "Full path of the IntelliJ IDEA executable, for example `idea64.exe`. Scripts (`.cmd`, `.bat`) do not work.",
   "capabilities.untrusted.description": "In an untrusted folder the map works, but changes are not compared, the MCP server is not offered and files do not open in another editor."
 }

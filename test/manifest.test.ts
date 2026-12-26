@@ -14,6 +14,7 @@ it('does not let a repository choose the program that opens files', () => {
   const { contributes } = read('package.json') as { contributes: { configuration: { properties: Record<string, { scope: string }> } } }
   expect(Object.entries(contributes.configuration.properties).map(([k, v]) => [k, v.scope])).toEqual([
     ['codemap.openWith', 'machine'],
+    ['codemap.codeLens', 'resource'],
     ['codemap.ideaPath', 'machine'],
   ])
 })

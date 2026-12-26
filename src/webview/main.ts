@@ -1,12 +1,13 @@
 import { type EndpointRef, type Flow, type FlowEdge, type FlowNode, type Marks, type ProjectSummary, type RecordInfo, type TypeRef } from '../core/types'
 import { errorText, toLocale, translator } from '../shared/messages'
 import { h, icon, iconButton } from './dom'
-import { describe, GraphView, type Direction, type View } from './graph'
+import { describe, GraphView, transaction, type Direction, type View } from './graph'
 import { connect } from './host'
 import { ListView, type ListState } from './list'
 import { Message, showProgress } from './message'
 import { httpTag, recordTitle, rowTag } from './parts'
 import type { Layout } from '../shared/layout'
+import { toMermaid } from '../shared/mermaid'
 import type { ShowTarget } from '../shared/protocol'
 import { Splitter } from './splitter'
 import './style.css'
@@ -39,6 +40,8 @@ let marks: Marks | undefined
 // --- page ----------------------------------------------------------------------------------------------
 
 const heading = h('h2', { className: 'break' }, t('ui.pick'))
+const copyButton = iconButton('copy', t('ui.copyMermaid'), () => run(copyMermaid()))
+copyButton.hidden = true
 const backButton = iconButton('back', t('ui.back'), () => run(travel(-1)))
 const forwardButton = iconButton('forward', t('ui.forward'), () => run(travel(1)))
 const graphBox = h('div', { id: 'graph', tabIndex: 0 })
@@ -96,7 +99,7 @@ app.append(
   h(
     'div',
     { id: 'content' },
-    h('main', { id: 'main' }, h('div', { id: 'title' }, listButton, backButton, forwardButton, heading, openDetail), h('div', { id: 'stage' }, graphBox, legend, controls)),
+    h('main', { id: 'main' }, h('div', { id: 'title' }, listButton, backButton, forwardButton, heading, copyButton, openDetail), h('div', { id: 'stage' }, graphBox, legend, controls)),
     h('section', { id: 'detail' }, splitter.element, h('div', { id: 'detail-bar' }, h('h3', {}, t('ui.detail')), dockButtons), detail),
   ),
 )
@@ -159,6 +162,17 @@ async function travel(step: number): Promise<void> {
   await showEndpoint(target.endpoint, target.node ? { node: target.node } : {})
 }
 
+async function copyMermaid(): Promise<void> {
+  if (!shownFlow) return
+  await navigator.clipboard.writeText(toMermaid(shownFlow, (n) => [n.io ? t(`io.${n.io}`) : t(`kind.${n.kind}`), n.kind === 'endpoint' ? '' : n.note || n.kind === 'sql' ? describe(t, n) : ''].filter(Boolean).join(' · ')))
+  copyButton.replaceChildren(icon('done'))
+  copyButton.title = t('ui.copied')
+  setTimeout(() => {
+    copyButton.replaceChildren(icon('copy'))
+    copyButton.title = t('ui.copyMermaid')
+  }, 1500)
+}
+
 function renderLegend(flow: Flow): void {
   legend.replaceChildren(
     ...[
@@ -179,6 +193,7 @@ async function showEndpoint(id: string, options: { node?: string; view?: View } 
   const flow = await loadFlow(id)
   if (current !== id) return // a newer selection overtook this one
   shownFlow = flow
+  copyButton.hidden = false
   heading.replaceChildren(httpTag(endpoint.http), ` ${endpoint.path}`)
   renderLegend(flow)
   graph.show(id, flow, marks, options.view)
@@ -311,7 +326,7 @@ async function showNode(n: TypeRef & Partial<FlowNode>): Promise<void> {
   const full: FlowNode = { depth: 0, ...n }
   const record = recordOf(full)
   if (shownFlow?.nodes.some((x) => x.id === n.id) && current) visit({ endpoint: current, node: n.id })
-  const states = [n.op && n.op !== 'unknown' && t(`op.${n.op}`), n.uncertain && t('uncertain'), describe(t, full)].filter(Boolean).join(' · ')
+  const states = [transaction(n), n.op && n.op !== 'unknown' && t(`op.${n.op}`), n.uncertain && t('uncertain'), describe(t, full)].filter(Boolean).join(' · ')
   const types = (n.types ?? []).map((x) => h('button', { className: 'chip', onclick: () => run(pick(x)) }, x.label, ' ', h('span', { className: 'muted' }, t(`kind.${x.kind}`))))
   const reachBox = h('div', { className: 'block' })
   detail.replaceChildren(

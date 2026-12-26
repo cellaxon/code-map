@@ -12,7 +12,7 @@ import { listSources, loadSource, readAhead, readSource, splitLines, type Source
 import { createJavaParser } from './syntax'
 import { findTriggers } from './triggers'
 import { impactOf } from './impact'
-import type { EndpointRef, FileProblem, Flow, FoundCode, Impact, MethodHit, Progress, ProjectSummary, TableInfo, TypeRef } from './types'
+import type { EndpointRef, FileProblem, Flow, FoundCode, Impact, MethodHit, MethodLine, Progress, ProjectSummary, TableInfo, TypeRef } from './types'
 
 export interface AnalyzeOptions {
   /** Folder that holds web-tree-sitter.wasm and tree-sitter-java.wasm. */
@@ -261,6 +261,12 @@ export class Analysis {
     if (!best) return null
     const id = `m:${best.id}`
     return { id, label: `${best.owner.name}.${best.name}`, handles: this.graph.handledBy(best).map(reference), reach: this.reach(id) }
+  }
+
+  /** The methods of a file that handle an endpoint. */
+  entryMethods(file: string): MethodLine[] {
+    const methods = new Set(this.graph.handlers().filter((m) => m.owner.file === file))
+    return [...methods].map(({ name, line, start }) => ({ name, line, start }))
   }
 
   classesNamed(name: string): ClassInfo[] {

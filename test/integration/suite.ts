@@ -159,6 +159,27 @@ const trusted: Record<string, () => Promise<void>> = {
     const hit = await project.request('methodAt', { file: `${JAVA}/OrderController.java`, line: document.selection.active.line + 1 })
     assert.equal(hit?.handles.length, 1)
   },
+  'puts a link to the map above the methods of a controller': async () => {
+    const api = await start()
+    const document = await vscode.workspace.openTextDocument(join(root(), JAVA, 'OrderController.java'))
+    const links = async (): Promise<vscode.CodeLens[]> => {
+      const all = await vscode.commands.executeCommand<vscode.CodeLens[]>('vscode.executeCodeLensProvider', document.uri, 100)
+      return all.filter((l) => l.command?.command === 'codemap.showLine')
+    }
+    const found = await links()
+    assert.deepEqual(found.map((l) => /@(\w+)/.exec(document.lineAt(l.range.start.line).text)?.[1]), ['GetMapping', 'PostMapping', 'GetMapping'])
+    const [, project] = only(api.projects)
+    const { endpoints } = await project.request('project', {})
+    for (const { command } of found) {
+      await vscode.commands.executeCommand(command?.command ?? '', ...(command?.arguments ?? []))
+      const name = document.lineAt((command?.arguments?.[1] as number) - 1).text
+      await until('its path', () => name.includes(`${endpoints.find((e) => e.id === only(api.panels.values()).current)?.handler.split('.')[1]}(`))
+    }
+    const config = vscode.workspace.getConfiguration('codemap')
+    await config.update('codeLens', false, vscode.ConfigurationTarget.Global)
+    assert.deepEqual(await links(), [])
+    await config.update('codeLens', undefined, vscode.ConfigurationTarget.Global)
+  },
   'follows files that change behind the editor': async () => {
     const api = await start()
     const [, project] = only(api.projects)
@@ -223,7 +244,7 @@ const trusted: Record<string, () => Promise<void>> = {
     // The servers become known some time after activation, and starting an unknown one does nothing.
     const retry = setInterval(() => void startServers(), 1000)
     const name = await until('the tools', () => mcpTools().find((n) => n.endsWith('list_endpoints'))).finally(() => clearInterval(retry))
-    assert.equal(mcpTools().length, 8)
+    assert.equal(mcpTools().length, 9)
     const result = await vscode.lm.invokeTool(name, { input: {}, toolInvocationToken: undefined })
     const text = result.content.map((c) => (c instanceof vscode.LanguageModelTextPart ? c.value : '')).join('')
     assert.match(text, /\/orders/)

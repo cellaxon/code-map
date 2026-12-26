@@ -283,7 +283,8 @@ export class Vertices {
     if (known) return known
     // Someone has recorded a call of it.
     if (!m.hasBody && this.program.role(m.owner) === 'external') return this.client(m.owner, m)
-    const node: NodeData = { id, kind: this.program.role(m.owner), label: `${m.owner.name}.${m.name === '<init>' ? 'new' : m.name}`, sub: m.owner.unit.pkg, file: m.owner.file, line: m.line }
+    const tx = this.program.transaction(m)
+    const node: NodeData = { id, kind: this.program.role(m.owner), label: `${m.owner.name}.${m.name === '<init>' ? 'new' : m.name}`, sub: m.owner.unit.pkg, file: m.owner.file, line: m.line, ...(tx === undefined ? {} : { tx }) }
     if (!m.self) return this.use(node, m)
     const v: Vertex = { index: this.all.length, node, out: [], method: m }
     this.all.push(v)

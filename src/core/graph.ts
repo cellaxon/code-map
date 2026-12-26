@@ -301,6 +301,11 @@ export class Graph {
     return [...nodes.values()]
   }
 
+  /** The methods where paths start. */
+  handlers(): MethodInfo[] {
+    return [...this.entries.values()].flatMap((e) => e.starts[0]?.vertex.method ?? [])
+  }
+
   handledBy(method: MethodInfo): EndpointInfo[] {
     return this.endpoints.filter((e) => this.entries.get(e.id)?.starts[0]?.vertex.node.id === `m:${method.id}`)
   }

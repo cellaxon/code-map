@@ -10,6 +10,7 @@
   "config.openWith": "지도에서 노드를 누르면 파일을 어디에서 열지 정합니다.",
   "config.openWith.vscode": "VS Code, 지도 옆 칸",
   "config.openWith.idea": "IntelliJ IDEA (`codemap.ideaPath` 필요)",
+  "config.codeLens": "API, 스케줄러, 메시지를 처리하는 메서드 위에 지도로 가는 링크를 표시합니다.",
   "config.ideaPath": "IntelliJ IDEA 실행 파일의 전체 경로. 예: `idea64.exe`. 스크립트(`.cmd`, `.bat`)는 쓸 수 없습니다.",
   "capabilities.untrusted.description": "신뢰하지 않는 폴더에서는 지도만 볼 수 있습니다. 변경을 비교하지 않고, MCP 서버를 제공하지 않고, 외부 편집기로 파일을 열지 않습니다."
 }
