@@ -85,6 +85,8 @@ export interface MethodData {
   start: number
   endLine: number
   hasBody: boolean
+  /** Private or static: no class below can replace it. */
+  fixed?: true
   calls: CallData[]
   /** The first params.length entries are the parameters. */
   locals: LocalData[]

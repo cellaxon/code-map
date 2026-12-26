@@ -6,6 +6,8 @@ export interface MethodInfo extends MethodData {
   /** `FQN#name(ParamType,...)`: stable across runs and unrelated edits. */
   id: string
   owner: ClassInfo
+  /** Set for the version of an inherited method that runs on an object of this class. */
+  self?: ClassInfo
 }
 export interface ClassInfo extends Omit<ClassData, 'methods'> {
   /** The FQN, or `FQN@source-root` for the second and later classes that share an FQN. */
@@ -123,6 +125,8 @@ export class Program {
   private readonly byFqn = new Map<string, ClassInfo[]>()
   private readonly bySimple = new Map<string, ClassInfo[]>()
   private readonly implementers = new Map<ClassInfo, ClassInfo[]>()
+  /** Types whose implementation is written when the project is built, and what they extend. */
+  private readonly generated = new Set<ClassInfo>()
   private readonly resolveCache = new Map<ClassInfo, Map<string, Resolved>>()
   private readonly superCache = new Map<ClassInfo, RType[]>()
   private readonly roleCache = new Map<ClassInfo, Role>()
@@ -149,6 +153,7 @@ export class Program {
     }
     this.projectPrefixes = projectPrefixes(this.classes)
     for (const cls of this.classes) {
+      if (isConverter(cls)) for (const t of this.lineage(selfType(cls))) if (t.cls) this.generated.add(t.cls)
       if (cls.kind === 'interface' || cls.kind === 'annotation') continue
       for (const s of this.supertypes(cls)) if (s.cls) push(this.implementers, s.cls, cls)
     }
@@ -336,15 +341,15 @@ export class Program {
     return cls === of || this.supertypes(cls).some((s) => s.cls === of)
   }
 
-  fieldType(cls: ClassInfo, name: string): RType | null {
-    const t = this.fieldOwner(cls, name)
+  fieldType(cls: ClassInfo, name: string, within?: RType): RType | null {
+    const t = this.fieldOwner(cls, name, within)
     return t?.cls ? this.resolveType(t.cls.fields[name] ?? '', t.cls, undefined, bindingsOf(t)) : null
   }
 
-  /** The class that declares a field: the class itself, one it extends or one around it. */
-  fieldOwner(cls: ClassInfo, name: string): RType | undefined {
+  /** The class that declares a field: the class itself, one it extends or one around it. `within` is the class with its type arguments, if they are known. */
+  fieldOwner(cls: ClassInfo, name: string, within?: RType): RType | undefined {
     for (let c: ClassInfo | undefined = cls; c; c = this.outerOf(c)) {
-      const owner = this.lineage(selfType(c)).find((t) => t.cls && Object.hasOwn(t.cls.fields, name))
+      const owner = this.lineage(c === cls && within ? within : selfType(c)).find((t) => t.cls && Object.hasOwn(t.cls.fields, name))
       if (owner) return owner
     }
     return undefined
@@ -580,6 +585,11 @@ export class Program {
     return base ? (base.args[0] ?? libraryType('?')) : null
   }
 
+  /** MapStruct writes the class: it converts objects and does nothing else. */
+  isGenerated(cls: ClassInfo): boolean {
+    return this.generated.has(cls)
+  }
+
   role(cls: ClassInfo): Role {
     let r = this.roleCache.get(cls)
     if (!r) this.roleCache.set(cls, (r = this.computeRole(cls)))
@@ -589,9 +599,7 @@ export class Program {
   private computeRole(cls: ClassInfo): Role {
     const has = (...names: string[]): boolean => this.hasAnnotation(cls, ...names)
     if (has('RestController', 'Controller')) return 'controller'
-    // MapStruct has an annotation of the same name.
-    const mapStruct = cls.unit.imports.Mapper === 'org.mapstruct.Mapper' || cls.unit.stars.includes('org.mapstruct')
-    if (cls.kind === 'interface' && ((has('Mapper') && !mapStruct) || this.namespaces.has(cls.fqn) || cls.methods.some((m) => m.annotations.some((a) => SQL_ANNOTATIONS[a.name])))) return 'mapper'
+    if (cls.kind === 'interface' && ((has('Mapper') && !isConverter(cls)) || this.namespaces.has(cls.fqn) || cls.methods.some((m) => m.annotations.some((a) => SQL_ANNOTATIONS[a.name])))) return 'mapper'
     if (cls.kind === 'interface' && this.plus(selfType(cls))?.kind === 'mapper') return 'mapper'
     if (this.repositoryEntity(cls)) return 'repository'
     if (has('Entity', 'Table', 'TableName', 'Document', 'MappedSuperclass')) return 'entity'
@@ -602,6 +610,10 @@ export class Program {
     return 'class'
   }
 }
+
+/** For MapStruct, which has an annotation of the same name as MyBatis. */
+const isConverter = (cls: ClassInfo): boolean =>
+  cls.annotations.some((a) => a.name === 'Mapper') && (cls.unit.imports.Mapper === 'org.mapstruct.Mapper' || cls.unit.stars.includes('org.mapstruct'))
 
 export const selfType = (cls: ClassInfo): RType => ({
   base: cls.name,

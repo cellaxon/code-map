@@ -78,10 +78,10 @@ export class Graph {
 
   private addEntries(): void {
     const { program, handlers, records } = this.input
-    const entry = (info: Entry['info'], method: MethodInfo, p?: Provenance): void => {
+    const entry = (info: Entry['info'], method: MethodInfo, p?: Provenance, on?: ClassInfo): void => {
       this.entries.set(info.id, {
         info,
-        starts: [{ vertex: this.vertices.method(method), edge: {} }],
+        starts: [{ vertex: this.vertices.start(method, on), edge: {} }],
         ...(p ? { provenance: p } : {}),
         requests: this.vertices.requestSpecs(method),
         responses: this.vertices.responseSpecs(method),
@@ -91,7 +91,7 @@ export class Graph {
     for (const h of handlers) {
       // Most of what runs at the start only prepares the class it is in.
       if (h.entryType === 'startup' && !this.vertices.leadsToData(h.method)) continue
-      entry({ id: h.id, http: h.http, path: h.path, pathLiteral: h.pathLiteral, handler: `${h.controller.name}.${h.method.name}`, file: h.method.owner.file, line: h.method.line }, h.method)
+      entry({ id: h.id, http: h.http, path: h.path, pathLiteral: h.pathLiteral, handler: `${h.controller.name}.${h.method.name}`, file: h.method.owner.file, line: h.method.line }, h.method, undefined, h.controller)
     }
     for (const r of records) {
       const method = r.type === 'entry' && r.status !== 'broken' ? program.methodById.get(r.method) : undefined
@@ -101,7 +101,7 @@ export class Graph {
       for (const h of handlers) {
         // "*" stands for every request, which schedulers, listeners and the start are not.
         if (!r.appliesTo.some((id) => id === h.id || (id === '*' && !h.entryType))) continue
-        this.entries.get(h.id)?.starts.push({ vertex: this.vertices.method(method), edge: { via: `${http}: ${r.name}`, ...p } })
+        this.entries.get(h.id)?.starts.push({ vertex: this.vertices.start(method), edge: { via: `${http}: ${r.name}`, ...p } })
       }
       entry({ id: `ep:${r.id}`, http, path: r.name, pathLiteral: true, handler: `${method.owner.name}.${method.name}`, file: method.owner.file, line: method.line, ...p }, method, p)
     }
@@ -138,12 +138,15 @@ export class Graph {
 
   private summarise(e: Entry): EndpointInfo {
     const info = { ...e.info, nodes: 1, writes: false, uncertain: !e.info.pathLiteral, data: false }
+    const versions = new Set<string>()
     const count = (v: Vertex): void => {
       if (has(e.members, v.index)) return
       add(e.members, v.index)
       add(this.reached, v.index)
-      const { op, uncertain, kind } = v.node
-      info.nodes++
+      const { id, op, uncertain, kind } = v.node
+      const others = this.vertices.get(id).length > 1
+      if (!versions.has(id)) info.nodes++
+      if (others) versions.add(id)
       if (op === 'write') info.writes = true
       if (uncertain) info.uncertain = true
       if (kind === 'sql' || kind === 'entity') info.data = true
@@ -167,7 +170,9 @@ export class Graph {
     const edges = new Map<string, FlowEdge>()
     const connect = (from: string, to: string, edge: EdgeData): void => {
       const key = `${from}>${to}`
-      if (!edges.has(key)) edges.set(key, { from, to, ...edge })
+      const known = edges.get(key)
+      // For one class it may be known what is called, and for another one not.
+      if (!known || (known.uncertain && !edge.uncertain)) edges.set(key, { from, to, ...edge })
     }
     nodes.set(id, {
       id,
@@ -183,7 +188,7 @@ export class Graph {
     this.walk(e, (v, depth, isCut) => {
       const types = this.vertices.types(v)
       const tables = this.vertices.tablesOf(v)
-      nodes.set(v.node.id, { ...v.node, depth, ...(isCut ? { uncertain: true, note: 'depthLimit' as const } : {}), ...(types.length ? { types } : {}), ...(tables ? { tables } : {}) })
+      if (!nodes.has(v.node.id) || isCut) nodes.set(v.node.id, { ...v.node, depth: nodes.get(v.node.id)?.depth ?? depth, ...(isCut ? { uncertain: true, note: 'depthLimit' as const } : {}), ...(types.length ? { types } : {}), ...(tables ? { tables } : {}) })
       if (isCut) return
       for (const a of v.out) {
         const to = this.vertices.all[a.to]
@@ -210,11 +215,11 @@ export class Graph {
     const using = this.vertices.tableUsers.get(node)?.users.map((u) => u.vertex) ?? []
     const own = this.vertices.get(node)
     // Helpers are left out of the paths, but what calls them is known.
-    if (own && !this.vertices.isUseful(own.index)) {
+    if (own.length && !own.some((v) => this.vertices.isUseful(v.index))) {
       const { reached } = this.impact([{ nodes: [node], near: [] }])
       return this.endpoints.filter((e) => reached.has(e.id))
     }
-    const vertices = [...using, ...(own ? [own] : []), ...(this.typesInUse().get(node)?.users ?? [])]
+    const vertices = [...using, ...own, ...(this.typesInUse().get(node)?.users ?? [])]
     return this.endpoints.filter((info) => {
       const members = this.entries.get(info.id)?.members
       return members && vertices.some((v) => has(members, v.index))
@@ -223,7 +228,7 @@ export class Graph {
 
   /** Whether anything on the map, or a helper left out of it, has this ID. */
   has(node: string): boolean {
-    return !!this.vertices.get(node) || this.typesInUse().has(node)
+    return this.vertices.get(node).length > 0 || this.typesInUse().has(node)
   }
 
   /**
@@ -235,7 +240,7 @@ export class Graph {
     const changed = new Set<Vertex>()
     const near = new Set<Vertex>()
     groups.forEach((group, i) => {
-      const find = (ids: string[]): Vertex[] => ids.flatMap((id) => this.vertices.get(id) ?? [])
+      const find = (ids: string[]): Vertex[] => ids.flatMap((id) => this.vertices.get(id))
       const [own, affected] = [find(group.nodes), find(group.near)]
       const sources = [...own, ...affected, ...group.nodes.flatMap((id) => this.typesInUse().get(id)?.users ?? [])]
       if (!sources.length) return
@@ -253,8 +258,9 @@ export class Graph {
         reached.set(e.info.id, { by: [...(known?.by ?? []), i], uncertain: uncertain && (known?.uncertain ?? true), ...(node ? { node } : {}) })
       }
     })
-    const ids = (list: Iterable<Vertex>): string[] => [...list].map((v) => v.node.id)
-    return { reached, marks: { changed: ids(changed), near: ids([...near].filter((v) => !changed.has(v))) } }
+    const ids = (list: Iterable<Vertex>): Set<string> => new Set([...list].map((v) => v.node.id))
+    const own = ids(changed)
+    return { reached, marks: { changed: [...own], near: [...ids(near)].filter((id) => !own.has(id)) } }
   }
 
   /** Some vertices and all from which they can be reached, but not beyond one at which to stop. */
@@ -296,8 +302,7 @@ export class Graph {
   }
 
   handledBy(method: MethodInfo): EndpointInfo[] {
-    const v = this.vertices.get(`m:${method.id}`)
-    return v ? this.endpoints.filter((e) => this.entries.get(e.id)?.starts[0]?.vertex === v) : []
+    return this.endpoints.filter((e) => this.entries.get(e.id)?.starts[0]?.vertex.node.id === `m:${method.id}`)
   }
 
   private reachedVertices(): Vertex[] {
@@ -333,19 +338,24 @@ export class Graph {
 
   private uncertain(): UncertainItem[] {
     const out: UncertainItem[] = []
-    const reached = this.reachedVertices()
-    for (const { node: n } of reached) {
-      if (n.uncertain) out.push({ label: n.label, note: n.note ?? 'unknownReceiver', file: n.file, line: n.line, ...(n.sub ? { detail: n.sub } : {}) })
+    // The versions of a method are one node, and what is not known about them is one question.
+    const reached = Map.groupBy(this.reachedVertices(), (v) => v.node.id)
+    for (const list of reached.values()) {
+      const n = list.find((v) => v.node.uncertain)?.node
+      if (n) out.push({ label: n.label, note: n.note ?? 'unknownReceiver', file: n.file, line: n.line, ...(n.sub ? { detail: n.sub } : {}) })
     }
     const alike = new Map<string, UncertainItem>()
-    for (const { node: n } of this.cut) out.push({ label: n.label, note: 'depthLimit', file: n.file, line: n.line })
-    for (const v of reached) {
+    for (const n of new Map([...this.cut].map((v) => [v.node.id, v.node])).values()) out.push({ label: n.label, note: 'depthLimit', file: n.file, line: n.line })
+    for (const versions of reached.values()) {
+      const [v] = versions
+      if (!v) continue
+      const arcs = versions.flatMap((x) => x.out)
       // One item per call site, listing what it could mean.
       const sites = new Map<string, { note: FlowEdge['note']; line: number; targets: Set<string>; bean: string | undefined }>()
       const callOf = (a: Arc): string => `${a.edge.line}:${a.edge.note === 'eventSubtype' ? '' : this.vertices.all[a.to]?.node.label.split('.').pop()}`
       // One listener that someone added stands for all that hear the same event.
-      const settled = new Set(v.out.filter((a) => a.edge.source && !a.edge.stale).flatMap((a) => [callOf(a), `${a.edge.line}:`]))
-      for (const arc of v.out) {
+      const settled = new Set(arcs.filter((a) => a.edge.source && !a.edge.stale).flatMap((a) => [callOf(a), `${a.edge.line}:`]))
+      for (const arc of arcs) {
         const { to, edge } = arc
         const target = this.vertices.all[to]?.node
         if (!edge.uncertain || !edge.note || !target || target.uncertain || !has(this.reached, to) || settled.has(callOf(arc))) continue
@@ -376,12 +386,11 @@ export class Graph {
   /** Methods that lead to data access but that no known entry point reaches and nothing calls. */
   private entryCandidates(): EntryCandidate[] {
     const { vertices } = this
-    const called = new Set<MethodInfo>()
-    for (const m of vertices.methodsWithBody()) for (const c of vertices.callees(m)) if (c !== m) called.add(c)
+    const called = vertices.called()
     const names = (list: AnnotationData[]): string[] => list.map((a) => `@${a.name}`)
     const out: EntryCandidate[] = []
     for (const m of vertices.methodsWithBody()) {
-      if (this.isDataAccess(m.owner) || called.has(m) || !vertices.leadsToData(m) || has(this.reached, vertices.method(m).index)) continue
+      if (this.isDataAccess(m.owner) || called.has(m.id) || !vertices.leadsToData(m) || vertices.get(`m:${m.id}`).some((v) => has(this.reached, v.index))) continue
       if (this.isReplaced(m)) continue
       const data = [...this.dataBelow(m)]
       out.push({

@@ -151,3 +151,9 @@ it('knows what a lambda returns', async () => {
   expect(await run('in(() -> order).run();', '<T> T in(Supplier<T> s) { items.all(); return s.get(); }')).toEqual(helper)
   expect(await run('in(() -> { return order; }).run();', '<T> T in(Work<T> s) { items.all(); return s.work(); }')).toEqual(helper)
 })
+
+it('asks nothing about converters that MapStruct writes', async () => {
+  const run = (annotation: string): Promise<Analysis> => analyze('import org.mapstruct.Mapper;', ORDER, `interface Converter<A, B> { B convert(A a); } @${annotation} interface OrderConverter extends Converter<Order, String> { String name(Order o); }`, go('converter.convert(null); converter.name(null); any.convert(null); items.all();', 'OrderConverter converter; Converter<Order, String> any;'))
+  expect((await run('Mapper')).summary.gaps.uncertain.filter((u) => u.note === 'noImpl')).toEqual([])
+  expect((await run('Component')).summary.gaps.uncertain.filter((u) => u.note === 'noImpl')).not.toEqual([])
+})

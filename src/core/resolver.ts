@@ -84,6 +84,8 @@ export interface ResolvedCall {
   any?: true
   /** With several implementations, and Spring puts one of them into a field: whoever knows which one knows it for every call on such a field. */
   choice?: { key: string; methods: Map<ClassInfo, MethodInfo[]> }
+  /** The class of the object that a target runs on, where it can be only one. */
+  selves?: Map<MethodInfo, ClassInfo>
   /** Only the declaration in this interface or class was found, no implementation. */
   noImpl?: ClassInfo
   /** The receiver's type could not be inferred, so the call leads nowhere on the map. */
@@ -147,15 +149,17 @@ export class Resolver {
     if (!e) return null
     switch (e.k) {
       case 'this':
-        return selfType(m.owner)
-      case 'super':
-        return this.superType(m.owner, e.of)
+        return selfType(m.self ?? m.owner)
+      case 'super': {
+        const t = this.superType(m.owner, e.of)
+        return (t?.cls && m.self && this.within(m.self, t.cls)) || t
+      }
       case 'local':
         return this.localType(m, e.i)
       case 'name': {
-        const field = this.program.fieldType(m.owner, e.name)
+        const field = this.program.fieldType(m.owner, e.name, this.ownerOf(m))
         if (field) return field
-        const mapper = e.name === 'baseMapper' && this.mapperOf(selfType(m.owner))
+        const mapper = e.name === 'baseMapper' && this.mapperOf(selfType(m.self ?? m.owner))
         if (mapper) return mapper
         const r = this.program.resolveName(e.name, m.owner)
         if (r.cls || r.fqn) return { ...libraryType(e.name), ...r }
@@ -182,7 +186,7 @@ export class Resolver {
       case 'call':
         return this.call(m, e.i).ret
       case 'type':
-        return this.program.resolveType(e.type, m.owner, m)
+        return this.typeIn(e.type, m)
       case 'elem':
         return elementOf(this.typeOf(e.of, m))
       case 'either': {
@@ -193,6 +197,24 @@ export class Resolver {
       default:
         return null
     }
+  }
+
+  /** One of the types that a class extends, with the type arguments that it gives. */
+  private within(self: ClassInfo, cls: ClassInfo): RType | undefined {
+    return this.program.lineage(selfType(self)).find((t) => t.cls === cls)
+  }
+
+  /** The class a method is in, as the class it runs on extends it. */
+  private ownerOf(m: MethodInfo): RType | undefined {
+    return m.self && this.within(m.self, m.owner)
+  }
+
+  /** A type that is written in a method. */
+  private typeIn(type: string, m: MethodInfo): RType {
+    const owner = this.ownerOf(m)
+    const bindings = owner && bindingsOf(owner)
+    for (const p of m.typeParams) bindings?.delete(p)
+    return this.program.resolveType(type, m.owner, m, bindings)
   }
 
   private superType(cls: ClassInfo, of?: string): RType | null {
@@ -208,7 +230,7 @@ export class Resolver {
     memo[i] = null
     const local = m.locals[i]
     let t: RType | null = null
-    if (local?.type) t = this.program.resolveType(local.type, m.owner, m)
+    if (local?.type) t = this.typeIn(local.type, m)
     else if (local?.init) t = this.typeOf(local.init, m)
     else if (local?.each) t = elementOf(this.typeOf(local.each, m))
     else if (local?.lambda) {
@@ -458,14 +480,14 @@ export class Resolver {
     if (call.obj.k === 'super') {
       const found = this.matches(on, call, m, true)
       const plus = !found.length && this.program.plus(on)
-      return plus ? this.inherited(plus, selfType(m.owner), call, res) : this.finish(res, found, call, m)
+      return plus ? this.inherited(plus, selfType(m.self ?? m.owner), call, res) : this.finish(res, found, call, m, m.self ?? m.owner)
     }
     return this.resolveOn(on, call, m, res)
   }
 
   /** Constructors are not inherited, and one that has no source does nothing that is worth a mark. */
   private construct({ cls }: RType, call: CallData, m: MethodInfo, res: ResolvedCall): ResolvedCall {
-    const found = (cls?.methods ?? []).filter((x) => x.name === '<init>' && x !== m && accepts(x, call.argc)).map((method) => ({ method }))
+    const found = (cls?.methods ?? []).filter((x) => x.name === '<init>' && x.id !== m.id && accepts(x, call.argc)).map((method) => ({ method }))
     return found.length ? this.finish(res, this.narrow(found, call, m), call, m) : res
   }
 
@@ -497,10 +519,13 @@ export class Resolver {
   private resolveUnqualified(call: CallData, m: MethodInfo, res: ResolvedCall): ResolvedCall {
     for (let c: ClassInfo | undefined = m.owner; c; c = this.program.outerOf(c)) {
       const self = selfType(c)
-      if (this.matches(self, call, m).length) return this.resolveOn(self, call, m, res)
+      const own = this.matches(self, call, m)
+      if (!own.length) continue
+      if (own.some((x) => x.method.fixed)) return this.finish(res, own, call, m, m.self ?? c)
+      return this.resolveOn(c === m.owner && m.self ? selfType(m.self) : self, call, m, res)
     }
     for (let c: ClassInfo | undefined = m.owner; c; c = this.program.outerOf(c)) {
-      const self = selfType(c)
+      const self = selfType(c === m.owner && m.self ? m.self : c)
       const plus = this.program.plus(self)
       if (plus && (plusOperation(plus.kind, call.name) || call.name === 'getBaseMapper' || startsChain(call.name, call.argc))) return this.resolveOn(self, call, m, res)
       if (REPOSITORY_METHOD.test(call.name) && this.program.role(c) === 'repository') return this.resolveOn(self, call, m, res)
@@ -555,7 +580,7 @@ export class Resolver {
       if (first?.method.hasBody) {
         // A default method. One of a generic base works on whatever table the interface that is called has.
         if (first.method.owner.typeParams.length) op = this.throughSelf(on, first.method)
-        if (!op) return this.finish(res, declared.filter((x) => x.method.hasBody), call, m)
+        if (!op) return this.finish(res, declared.filter((x) => x.method.hasBody), call, m, cls)
       }
       return { ...res, terminal: { kind: role, cls, ...(first ? { decl: first.method } : {}), ...(op ? { op } : {}) }, ret }
     }
@@ -578,7 +603,7 @@ export class Resolver {
     if (op) return { ...res, terminal: { kind: 'jdbc', api: cls.name, op, entity }, ret: this.returnType(declared[0] as Match, call, m) }
     if (cls.kind !== 'interface') {
       const concrete = declared.filter((x) => x.method.hasBody)
-      if (concrete.length) return this.finish(res, concrete, call, m)
+      if (concrete.length) return this.finish(res, concrete, call, m, cls)
     }
     return this.dispatch(on, cls, declared, call, m, res)
   }
@@ -685,6 +710,13 @@ export class Resolver {
     if (methods.size) {
       const targets = [...new Set([...methods.values()].flat())]
       for (const x of declared) this.notePassed(x.method, call)
+      // Classes that share a method share what it does as well, unless it is known which of them is meant.
+      const selves = new Map<MethodInfo, ClassInfo>()
+      for (const t of targets) {
+        const [c, more] = [...methods].filter(([, list]) => list.includes(t)).map(([x]) => x)
+        if (c && !more) selves.set(t, c)
+      }
+      res = { ...res, selves }
       const several = open || new Set(targets.map((t) => t.owner)).size > 1
       if (several && !res.doubt && !overload && (call.argc < 0 ? this.isForElements(call, m) : this.isOneOfMany(call.obj, m))) return { ...res, targets, ret, any: true }
       const doubt = res.doubt ?? (several ? 'multipleImpl' : overload ? 'overload' : undefined)
@@ -697,7 +729,7 @@ export class Resolver {
     const beans = this.program.beansInPlace(cls)
     if (beans.length) return { ...done, targets: beans, ...(beans.length > 1 ? { doubt: 'multipleImpl' } : {}) }
     // The constants of an enum have to implement its abstract methods. Accessors may be written by a record or by Lombok.
-    const written = cls.kind === 'enum' || [cls, ...concrete].some((c) => this.hasAccessor(c, call))
+    const written = cls.kind === 'enum' || this.program.isGenerated(cls) || [cls, ...concrete].some((c) => this.hasAccessor(c, call))
     return written ? done : { ...done, noImpl: cls }
   }
 
@@ -788,10 +820,13 @@ export class Resolver {
     return false
   }
 
-  private finish(res: ResolvedCall, found: Match[], call: CallData, m: MethodInfo): ResolvedCall {
+  /** `on` is the class of the object. When it is abstract, only a single class below it can be the one. */
+  private finish(res: ResolvedCall, found: Match[], call: CallData, m: MethodInfo, on?: ClassInfo): ResolvedCall {
     const doubt = res.doubt ?? (found.length > 1 ? 'overload' : undefined)
     for (const x of found) this.notePassed(x.method, call)
-    return { ...res, targets: found.map((x) => x.method), ret: found[0] ? this.returnType(found[0], call, m) : null, ...(doubt ? { doubt } : {}) }
+    const below = on && (on.abstract || on.kind === 'interface') ? this.program.implementersOf(on).filter((c) => !c.abstract && c.kind !== 'interface') : on ? [on] : []
+    const [self] = below
+    return { ...res, targets: found.map((x) => x.method), ...(self && below.length === 1 ? { selves: new Map(found.map((x) => [x.method, self])) } : {}), ret: found[0] ? this.returnType(found[0], call, m) : null, ...(doubt ? { doubt } : {}) }
   }
 }
 

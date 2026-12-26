@@ -299,6 +299,7 @@ function extractMethod(m: Node): MethodData {
     start: lineOf(m),
     endLine: m.endPosition.row + 1,
     hasBody: body !== null,
+    ...(hasModifier(m, 'private') || hasModifier(m, 'static') ? { fixed: true } : {}),
     ...inside,
     ...orNothing(inPlace),
   }

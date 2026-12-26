@@ -6,6 +6,7 @@ import { accepts, WRITE_NAME, type ResolvedCall, type Resolver, type Terminal } 
 import { isDynamic, type SqlTable } from './sql-tables'
 import { tableKeys, Tables } from './tables'
 import type { FlowEdge, FlowNode, Note, TableRef, TypeRef } from './types'
+import { Versions } from './versions'
 
 const WRAPPERS = new Set([
   'ResponseEntity', 'List', 'Set', 'Collection', 'Page', 'Slice', 'Optional', 'Mono', 'Flux', 'CompletableFuture', 'Iterable', 'HttpEntity', 'Callable', 'DeferredResult',
@@ -33,6 +34,7 @@ export interface Arc {
 }
 export interface Vertex {
   index: number
+  /** The versions of a method have the same ID: to the outside they are one node. */
   node: NodeData
   out: Arc[]
   method?: MethodInfo
@@ -57,7 +59,10 @@ const fileName = (path: string): string => path.slice(path.lastIndexOf('/') + 1)
 export class Vertices {
   readonly all: Vertex[] = []
   private readonly byId = new Map<string, Vertex>()
-  private readonly calls = new Map<MethodInfo, ResolvedCall[]>()
+  private readonly byMethod = new Map<MethodInfo, Vertex>()
+  private readonly versionsOf = new Map<string, Vertex[]>()
+  private readonly versions: Versions
+  private readonly calls: Map<MethodInfo, ResolvedCall[]>
   private readonly reachesData: Set<MethodInfo>
   /** Classes without source that only hold data, such as those generated from a schema, by full name. */
   private readonly dataTypes: Set<string>
@@ -78,7 +83,8 @@ export class Vertices {
   ) {
     this.tables = new Tables(program)
     this.cascades = new Cascades(program, this.tables)
-    for (const cls of program.classes) for (const m of cls.methods) if (m.hasBody) this.calls.set(m, resolver.calls(m))
+    this.versions = new Versions(program, resolver)
+    this.calls = this.versions.calls
     this.reachesData = this.computeReachesData()
     this.dataTypes = this.computeDataTypes()
     this.collectAnswers()
@@ -122,8 +128,14 @@ export class Vertices {
     })
   }
 
-  get(id: string): Vertex | undefined {
-    return this.byId.get(id)
+  get(id: string): Vertex[] {
+    const known = this.byId.get(id)
+    return [...(known ? [known] : []), ...(this.versionsOf.get(id) ?? [])]
+  }
+
+  /** Where a path starts that calls a method on an object of a class. */
+  start(m: MethodInfo, self?: ClassInfo): Vertex {
+    return this.method(this.versions.of(m, self))
   }
 
   /** False for calls into plain classes and entities that lead nowhere (getters, helpers, form objects). */
@@ -137,8 +149,16 @@ export class Vertices {
 
   // --- facts about methods -----------------------------------------------------------------------------
 
-  methodsWithBody(): Iterable<MethodInfo> {
-    return this.calls.keys()
+  /** Without the versions of methods, which have `self`. */
+  methodsWithBody(): MethodInfo[] {
+    return [...this.calls.keys()].filter((m) => !m.self)
+  }
+
+  /** Methods that others call, whichever version of them. */
+  called(): Set<string> {
+    const out = new Set<string>()
+    for (const m of this.calls.keys()) for (const c of this.callees(m)) if (c.id !== m.id) out.add(c.id)
+    return out
   }
 
   callees(m: MethodInfo): MethodInfo[] {
@@ -253,12 +273,17 @@ export class Vertices {
     else if (known.edge.uncertain && !edge.uncertain) known.edge = { ...(edge.stale ? known.edge : {}), ...edge, ...(edge.source ? { line: known.edge.line } : {}) }
   }
 
-  method(m: MethodInfo): Vertex {
+  private method(m: MethodInfo): Vertex {
     const id = `m:${m.id}`
-    return (
-      this.byId.get(id) ??
-      this.use({ id, kind: this.program.role(m.owner), label: `${m.owner.name}.${m.name === '<init>' ? 'new' : m.name}`, sub: m.owner.unit.pkg, file: m.owner.file, line: m.line }, m)
-    )
+    const known = this.byMethod.get(m) ?? (m.self ? undefined : this.byId.get(id))
+    if (known) return known
+    const node: NodeData = { id, kind: this.program.role(m.owner), label: `${m.owner.name}.${m.name === '<init>' ? 'new' : m.name}`, sub: m.owner.unit.pkg, file: m.owner.file, line: m.line }
+    if (!m.self) return this.use(node, m)
+    const v: Vertex = { index: this.all.length, node, out: [], method: m }
+    this.all.push(v)
+    this.byMethod.set(m, v)
+    this.versionsOf.set(id, [...(this.versionsOf.get(id) ?? []), v])
+    return v
   }
 
   /** Someone has recorded what this call means. */
@@ -301,11 +326,10 @@ export class Vertices {
   private expand(m: MethodInfo): void {
     const from = this.method(m)
     let jdbc = 0
-    let unknown = 0
     this.calls.get(m)?.forEach((call, i) => {
       const doubt = call.doubt ? { uncertain: true, note: call.doubt } : call.any ? { note: 'anyImpl' as const } : {}
       for (const t of call.targets) {
-        if (t === m || t.owner.kind === 'annotation') continue // reading an attribute calls nothing
+        if (t.id === m.id || t.owner.kind === 'annotation') continue // reading an attribute calls nothing
         const to = this.method(t)
         const remark = call.event ? (call.event.possible.has(t) ? { uncertain: true, note: 'eventSubtype' as const } : { note: 'event' as const }) : doubt
         this.connect(from, to, { line: call.line, ...remark })
@@ -316,7 +340,7 @@ export class Vertices {
       if (call.terminal && !(call.terminal.kind === 'missing' && this.dataTypes.has(call.terminal.fqn))) this.attach(from, m, call.terminal, call.name, { line: call.line, ...doubt }, call.terminal.kind === 'jdbc' ? jdbc++ : 0)
       const suspects = this.suspects(call, m, i)
       if (!suspects.length) return
-      const id = `unknown:${m.id}:${unknown++}`
+      const id = `unknown:${m.id}:${i}`
       if (this.isSettled(m, call)) return
       const note = call.event ? 'unknownEvent' : 'unknownReceiver'
       const to = this.use({
@@ -375,7 +399,7 @@ export class Vertices {
       const change = t.api === 'EntityManager' ? ENTITY_CHANGES[name] : undefined
       const uses = table && t.entity ? [{ name: table.name, op: t.op === 'write' ? ('write' as const) : ('read' as const) }, ...(change ? this.cascades.along(t.entity, change) : [])] : t.sql ? this.tables.ofCall(name, t.sql, m.owner) : undefined
       const op = table || !uses ? t.op : uses.some((u) => u.op === 'write') ? 'write' : 'read'
-      this.connect(from, this.use({ id: `jdbc:${m.id}:${nth}`, kind: 'sql', label: `${t.api}.${name}`, note: t.builtIn ? 'inheritedMethod' : 'jdbc', ...here, op }, undefined, uses), edge)
+      this.connect(from, this.use({ id: `jdbc:${m.id}:${nth}${m.self ? `@${m.self.id}` : ''}`, kind: 'sql', label: `${t.api}.${name}`, note: t.builtIn ? 'inheritedMethod' : 'jdbc', ...here, op }, undefined, uses), edge)
       return
     }
     if (t.kind === 'plus') {
