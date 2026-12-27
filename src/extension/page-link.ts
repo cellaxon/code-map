@@ -116,7 +116,7 @@ export class PageLink implements vscode.Disposable {
     if (!METHODS.some((m) => m === method)) throw new Error(`unknown request: ${String(method)}`)
     // Git may run what the settings of the repository name.
     if (method === 'impact' && !vscode.workspace.isTrusted) throw new Error(context.t('changes.untrusted'))
-    if (method === 'open' || method === 'confirm') void context.usage.add(method, project.folder.uri.fsPath)
+    if (method === 'open' || method === 'confirm' || method === 'check') void context.usage.add(method, project.folder.uri.fsPath)
     if (method !== 'open') return project.request(method as Exclude<typeof method, ViewMethod>, params as never)
     const { file, line } = await project.request('locate', params as Requests['open']['params'])
     await openFile(vscode.Uri.joinPath(project.folder.uri, file), line, context.actions.mapColumn(project), context.t)

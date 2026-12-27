@@ -8,6 +8,7 @@ import {
   newRecordId,
   questionOf,
   rangeHash,
+  removeRecord,
   snippetAt,
   today,
   updateRecord,
@@ -156,12 +157,37 @@ export function markChecked(a: Analysis, input: CheckedInput, by: Author = 'agen
   const about = [...new Set(within(m).filter((p) => p.line === line).map((p) => questionOf(p.gap)))]
   if (line === m.line && entryCandidates.some((c) => c.id === m.id)) about.push(WHO_CALLS)
   if (!about.length) throw new CodeMapError('noGap', { method: `${m.owner.name}.${m.name}`, line: String(line), lines: [...new Set(within(m).map((p) => p.line))].join(', ') || '-' })
+  return addChecked(a, m, line, about, note, by)
+}
+
+/** A person says the same about one gap of the list, with or without a reason. */
+export function checkGap(a: Analysis, { file, line, label, note }: { file: string; line: number; /** Of an uncertain connection; absent for an entry point candidate. */ label?: string; note: string }): CheckedRecord {
+  const { uncertain, entryCandidates } = a.graph.gaps
+  const isHere = (p: { file: string; line: number }): boolean => p.file === file && p.line === line
+  const gap = label === undefined ? undefined : uncertain.find((u) => isHere(u) && u.label === label)
+  const about = gap ? questionOf(gap) : label === undefined && entryCandidates.some(isHere) ? WHO_CALLS : undefined
+  const m = a.program.methodById.get(a.methodAt(file, line)?.id.slice(2) ?? '')
+  if (!about || !m) throw new CodeMapError('gapGone')
+  return addChecked(a, m, line, [about], note.trim(), 'human')
+}
+
+function addChecked(a: Analysis, m: MethodInfo, line: number, about: string[], note: string, by: Author): CheckedRecord {
   const lines = linesOf(a, m)
-  const record: CheckedRecord = { id: newRecordId(), type: 'checked', method: m.id, about, file: m.owner.file, line, snippet: snippetAt(lines, line), hash: rangeHash(lines, m), note, addedBy: by, addedAt: today() }
+  const record: CheckedRecord = {
+    id: newRecordId(), type: 'checked', method: m.id, about, file: m.owner.file, line, snippet: snippetAt(lines, line), hash: rangeHash(lines, m), note, addedBy: by, addedAt: today(),
+    // Whoever says it has looked at the code.
+    ...(by === 'human' ? { confirmed: true, confirmedAt: today() } : {}),
+  }
   // What was said about the same place before is about code that has changed since.
   const outdated = new Set(a.records.filter((r) => r.type === 'checked' && r.status === 'stale' && r.method === m.id && r.line === line).map((r) => r.id))
   updateRecords(a.root, (entries) => [...entries.filter((e) => !outdated.has(e.id)), record])
   return record
+}
+
+/** Takes back that a gap needs nothing. */
+export function uncheckGap(a: Analysis, id: string): void {
+  if (a.records.find((r) => r.id === id)?.type !== 'checked') throw new CodeMapError('noRecord', { id })
+  removeRecord(a.root, id)
 }
 
 /** The called method. For an interface with one implementation that is the implementation. */

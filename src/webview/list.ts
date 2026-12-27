@@ -1,8 +1,9 @@
 import { openGaps, type EndpointInfo, type FoundCode, type Marks, type ProjectSummary, type RecordInfo } from '../core/types'
 import type { Translate } from '../shared/messages'
 import { ChangesView } from './changes'
-import { h, icon } from './dom'
+import { h, icon, iconButton } from './dom'
 import { groupEndpoints } from './groups'
+import type { Requests } from '../shared/protocol'
 import type { Host } from './host'
 import { recordTitle, rowTag, shortMethod } from './parts'
 
@@ -29,6 +30,8 @@ export interface ListOptions {
   /** Has an agent fill gaps; absent where none can be started. */
   onFill?: () => void
   onOpen: (file: string, line: number) => void
+  /** A gap was noted as needing nothing, or that was taken back: shows the project again. */
+  onRecorded: () => Promise<void>
   /** The pointer rests on an endpoint, which is likely to be picked next. */
   onHover?: (id: string) => void
   /** The filter changed. */
@@ -132,7 +135,7 @@ export class ListView {
     this.list.addEventListener('keydown', (e) => {
       if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
       e.preventDefault()
-      const buttons = [...this.list.querySelectorAll<HTMLElement>('button')]
+      const buttons = [...this.list.querySelectorAll<HTMLElement>('button:not(.icon-button)')]
       buttons[buttons.indexOf(document.activeElement as HTMLElement) + (e.key === 'ArrowDown' ? 1 : -1)]?.focus()
     })
     this.filter.addEventListener('keydown', (e) => {
@@ -223,6 +226,41 @@ export class ListView {
     return h('button', { className: 'item', title: `${file}:${line}`, onclick }, h('div', { className: 'break' }, label), h('div', { className: 'muted small break clamp', title: sub }, sub))
   }
 
+  /** A gap with a button that says it needs nothing. The reason is for whoever comes upon it later. */
+  private openGap(item: HTMLElement, at: { file: string; line: number; label?: string }): HTMLElement {
+    const { t } = this
+    const note = h('input', { type: 'text', placeholder: t('gaps.reason'), maxLength: 300 })
+    note.setAttribute('aria-label', t('gaps.reason'))
+    const button = iconButton('done', t('gaps.check'), () => {
+      form.hidden = !form.hidden
+      if (!form.hidden) note.focus()
+    })
+    const close = (): void => {
+      form.hidden = true
+      button.focus()
+    }
+    const save = h('button', { className: 'action', type: 'submit' }, t('gaps.check'))
+    const form = h('form', { hidden: true }, note, h('div', { className: 'line' }, save, h('button', { type: 'button', className: 'quiet', onclick: close }, t('gaps.cancel'))))
+    form.addEventListener('submit', (e) => {
+      e.preventDefault()
+      save.disabled = true
+      this.record('check', { file: at.file, line: at.line, ...(at.label === undefined ? {} : { label: at.label }), note: note.value }).finally(() => (save.disabled = false))
+    })
+    form.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') close()
+    })
+    return h('div', { className: 'gap' }, item, button, form)
+  }
+
+  private async record<M extends 'check' | 'uncheck'>(method: M, params: Requests[M]['params']): Promise<void> {
+    try {
+      await this.o.host.request(method, params)
+      await this.o.onRecorded()
+    } catch (e) {
+      this.o.onError(e)
+    }
+  }
+
   private recordItem(r: RecordInfo): HTMLElement {
     const state = r.status === 'ok' ? (r.confirmed ? 'confirmed' : 'added') : r.status
     const item = this.gapItem(recordTitle(this.t, r), r.note ?? '', r.file, r.line, () => this.o.onRecord(r))
@@ -261,11 +299,15 @@ export class ListView {
     this.list.replaceChildren(
       this.fillCard(filled, openGaps(g)),
       ...group(this.t('fill.done'), filled.map((r) => this.recordItem(r))),
-      ...group(this.t('gaps.candidates'), g.entryCandidates.map((c) => this.gapItem(shortMethod(c.id), `→ ${c.reaches.join(', ')}`, c.file, c.line)), this.t('gaps.candidatesHint')),
-      ...group(this.t('gaps.uncertain'), g.uncertain.map((u) => this.gapItem(u.label, [this.t(`note.${u.note}`), u.detail, u.also && this.t(u.sameBean ? 'gaps.sameBean' : 'gaps.also', { count: u.also.length })].filter(Boolean).join(' · '), u.file, u.line))),
+      ...group(this.t('gaps.candidates'), g.entryCandidates.map((c) => this.openGap(this.gapItem(shortMethod(c.id), `→ ${c.reaches.join(', ')}`, c.file, c.line), { file: c.file, line: c.line })), `${this.t('gaps.candidatesHint')} ${this.t('gaps.checkHint')}`),
+      ...group(this.t('gaps.uncertain'), g.uncertain.map((u) => {
+        const item = this.gapItem(u.label, [this.t(`note.${u.note}`), u.detail, u.also && this.t(u.sameBean ? 'gaps.sameBean' : 'gaps.also', { count: u.also.length })].filter(Boolean).join(' · '), u.file, u.line)
+        // What is noted belongs to a method, and this is about a class.
+        return u.note === 'entityNotFound' ? item : this.openGap(item, u)
+      }), this.t('gaps.checkHint')),
       ...group(this.t('gaps.records'), records.map((r) => this.recordItem(r))),
       ...group(this.t('gaps.files'), g.files.map((f) => this.gapItem(f.file, this.t(`file.${f.reason}`), f.file, f.line ?? 1))),
-      ...group(this.t('gaps.checked'), checked.map((r) => this.gapItem(recordTitle(this.t, r), r.note, r.file, r.line, () => this.o.onRecord(r))), this.t('gaps.checkedHint')),
+      ...group(this.t('gaps.checked'), checked.map((r) => h('div', { className: 'gap' }, this.gapItem(recordTitle(this.t, r), r.note, r.file, r.line, () => this.o.onRecord(r)), iconButton('undo', this.t('gaps.undo'), () => void this.record('uncheck', { id: r.id })))), this.t('gaps.checkedHint')),
       ...group(this.t('gaps.unused'), g.unusedStatements.map((u) => this.gapItem(u.statement, `${u.file}:${u.line}`, u.file, u.line))),
     )
   }

@@ -1,11 +1,11 @@
 // Answers the map view's requests from an analysis. Used by the extension's worker and by the CLI.
 import type { Analysis } from './analyze'
 import { CodeMapError } from './errors'
-import { confirmRecord } from './record-edits'
+import { checkGap, confirmRecord, uncheckGap } from './record-edits'
 import { readSource, splitLines } from './source-files'
 import type { Method, Requests, ViewMethod } from '../shared/protocol'
 
-type Params = Partial<{ id: unknown; node: unknown; file: unknown; line: unknown; text: unknown; base: unknown }>
+type Params = Partial<{ id: unknown; node: unknown; file: unknown; line: unknown; text: unknown; base: unknown; label: unknown; note: unknown }>
 /** Opening files is up to the host, so it is not answered here. */
 export type AnalysisMethod = Exclude<Method, 'open' | ViewMethod>
 
@@ -35,6 +35,12 @@ export function answer(a: Analysis, method: AnalysisMethod, params: Params): Req
       return a.impact(String(params.base ?? ''))
     case 'confirm':
       confirmRecord(a, String(params.id))
+      return null
+    case 'check':
+      checkGap(a, { ...knownFile(a, params), note: String(params.note ?? ''), ...(params.label === undefined ? {} : { label: String(params.label) }) })
+      return null
+    case 'uncheck':
+      uncheckGap(a, String(params.id))
       return null
     case 'source': {
       const { file, line } = knownFile(a, params)

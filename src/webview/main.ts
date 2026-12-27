@@ -87,6 +87,7 @@ const list = host.preview
       onRecord: (r) => detail.replaceChildren(recordBox(r)),
       onOpen: (file, line) => run(openAt(file, line)),
       onHover: (id) => void loadFlow(id).catch(() => undefined),
+      onRecorded: () => reload(),
       onChange: () => save(),
       onError: (e) => report(e),
     })

@@ -1,5 +1,6 @@
 export type ErrorCode =
   | 'entryType'
+  | 'gapGone'
   | 'nameRequired'
   | 'classNotFound'
   | 'classAmbiguous'

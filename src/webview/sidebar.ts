@@ -39,6 +39,10 @@ const list = new ListView({
   onRecord: (r) => run(show({ record: r.id }).then(() => host.request('open', { file: r.file, line: r.line }))),
   onFill: () => run(host.request('fill', {})),
   onOpen: (file, line) => run(host.request('open', { file, line })),
+  onRecorded: () => {
+    problem.hidden = true
+    return reload()
+  },
   onChange: () => host.saveState(list.state),
   onError: report,
 })

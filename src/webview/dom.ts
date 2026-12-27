@@ -21,6 +21,7 @@ const ICONS = {
   dockRight: 'M2 3h12v10H2zM10 3v10',
   dockBottom: 'M2 3h12v10H2zM2 9.5h12',
   copy: 'M5.5 5.5h8v8h-8zM3 10.5H2.5v-8h8V3',
+  undo: 'M6 3 2.5 6.5 6 10M3 6.5h6.5a3.5 3.5 0 0 1 0 7H7',
   done: 'm3 8.5 3.5 3.5L13 4.5',
   open: 'M9 2h5v5M14 2 7.5 8.5M12 9.5V14H2V4h4.5',
 } as const

@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import type { Analysis } from '../src/core/analyze'
-import { addLink, confirmRecord, markChecked } from '../src/core/record-edits'
+import { addLink, checkGap, confirmRecord, markChecked, uncheckGap } from '../src/core/record-edits'
 import { loadRecords } from '../src/core/records'
 import { openGaps } from '../src/core/types'
 import { analyzeAt, tempProject } from './helpers/project'
@@ -94,4 +94,27 @@ it('lets a person confirm it, and makes way for a link', async () => {
   // The other call asks the question now.
   const b = await p.now()
   expect(asked(b)).toEqual(['a.Leftover#old()', 'C.b → Mail.send, Sms.send'])
+})
+
+it('takes the word of a person for one gap, without a reason, and takes it back', async () => {
+  const p = project()
+  const a = await p.now()
+  const [candidate] = a.graph.gaps.entryCandidates
+  const [call] = a.graph.gaps.uncertain
+  if (!candidate || !call) throw new Error('no gaps')
+  expect(() => checkGap(a, { file: FILE, line: candidate.line, label: 'other', note: '' })).toThrow('gapGone')
+  expect(() => checkGap(a, { file: FILE, line: call.line, note: '' })).toThrow('gapGone')
+  checkGap(a, { file: FILE, line: candidate.line, note: ' ' })
+  checkGap(await p.now(), { file: FILE, line: call.line, label: call.label, note: 'by a setting' })
+  const b = await p.now()
+  expect(asked(b)).toEqual([])
+  expect(b.records).toMatchObject([
+    { type: 'checked', note: '', addedBy: 'human', confirmed: true, status: 'ok' },
+    { type: 'checked', note: 'by a setting', status: 'ok' },
+  ])
+  for (const r of b.records) uncheckGap(b, r.id)
+  const c = await p.now()
+  expect(asked(c)).toEqual(ALL)
+  const { id } = addLink(c, { fromClass: 'C', fromMethod: 'a', line: 9, toClass: 'Mail', toMethod: 'send', note: 'x' })
+  expect(() => uncheckGap(c, id)).toThrow('noRecord')
 })

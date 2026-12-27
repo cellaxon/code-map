@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 
 /** Things people do with the map because they want to decide something, not mere viewing. */
-export type UsageAction = 'open' | 'confirm' | 'method-path' | 'method-apis'
+export type UsageAction = 'open' | 'confirm' | 'check' | 'method-path' | 'method-apis'
 
 /**
  * Notes on this computer which actions were used, to judge later whether the map earns its place.

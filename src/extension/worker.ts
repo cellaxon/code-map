@@ -37,8 +37,8 @@ async function handle({ method, params }: WorkerRequest): Promise<WorkerRequests
   }
   if (method === 'entryMethods') return a.entryMethods((params as { file: string }).file)
   const result = await answer(a, method, params)
-  // The view asks for the map right after confirming a record.
-  if (method === 'confirm') await refresh(false)
+  // The view asks for the map right after changing a record.
+  if (method === 'confirm' || method === 'check' || method === 'uncheck') await refresh(false)
   return result
 }
 

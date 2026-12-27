@@ -41,6 +41,10 @@ export interface Requests {
   find: { params: { text: string }; result: FoundCode }
   open: { params: { file: string; line: number }; result: null }
   confirm: { params: { id: string }; result: null }
+  /** Notes that a gap needs nothing: an uncertain connection by its label, or without one an entry point candidate. */
+  check: { params: { file: string; line: number; label?: string; note: string }; result: null }
+  /** Takes that back. */
+  uncheck: { params: { id: string }; result: null }
   /** Shows something in the map tab, which is opened if need be. The next eight are for the views of VS Code only. */
   show: { params: { target: ShowTarget }; result: null }
   /** The map tab tells which path it shows, so that the list can mark it. */
@@ -65,7 +69,7 @@ export type Method = keyof Requests
 export const VIEW_METHODS = ['show', 'shown', 'list', 'fill', 'method', 'settings', 'reveal', 'layout'] as const satisfies Method[]
 export type ViewMethod = (typeof VIEW_METHODS)[number]
 /** Requests about the project, which every host answers. */
-export const METHODS: readonly Exclude<Method, ViewMethod>[] = ['project', 'flow', 'reach', 'table', 'impact', 'find', 'open', 'confirm', 'source']
+export const METHODS: readonly Exclude<Method, ViewMethod>[] = ['project', 'flow', 'reach', 'table', 'impact', 'find', 'open', 'confirm', 'check', 'uncheck', 'source']
 
 export interface RequestMessage {
   id: number
