@@ -35,6 +35,8 @@ const SENDERS = new Map<string, { way: Way; methods: Record<string, string> }>([
   ...['RedisTemplate', 'StringRedisTemplate'].map((n) => [n, message('convertAndSend')] as const),
   ['RocketMQTemplate', message('send', 'convertAndSend', 'syncSend', 'asyncSend', 'sendOneWay', 'syncSendOrderly')],
   ...['SqsTemplate', 'SnsTemplate'].map((n) => [n, message('send', 'sendAsync', 'convertAndSend', 'sendNotification')] as const),
+  ['QueueMessagingTemplate', template],
+  ['PulsarTemplate', message('send', 'sendAsync')],
   ['StreamBridge', message('send')],
   ...['JavaMailSender', 'MailSender', 'JavaMailSenderImpl'].map((n) => [n, message('send')] as const),
 ])
@@ -64,7 +66,7 @@ const TELLING = /ur[il]|address|endpoint|host|path|topic|queue|channel|exchange|
 /** An address or the name of a queue: what is not known in it stays as "${name}" or "{}". Empty when nothing is known. */
 export function targetText(program: Program, raw: string, from: ClassInfo): string {
   const text = program
-    .sqlText(raw, from)
+    .valueText(raw, from)
     .replace(/%\d*\$?[a-z]|\$\{\.\.\.\}/g, '{}')
     .replace(/\$\{this\./g, '${')
     // The first of the values that a variable may have.
@@ -107,6 +109,12 @@ const textIn = (a: AnnotationData | undefined, ...names: string[]): string => {
 
 /** The request that a method of such an interface makes: "GET orders/api/orders/{id}". */
 export function clientRequest(program: Program, cls: ClassInfo, method: MethodInfo): string {
+  const { verb, service, path } = clientAddress(program, cls, method)
+  return [verb, `${service}${path === '/' && service ? '' : path}`].filter(Boolean).join(' ')
+}
+
+/** `service` is a name or the start of an address. */
+export function clientAddress(program: Program, cls: ClassInfo, method: MethodInfo): { verb?: string; service: string; path: string } {
   const own = program.effectiveAnnotations(cls.annotations, cls)
   const feign = own.find((a) => a.name === 'FeignClient')
   const wanted = signatureOf(program, method, undefined)
@@ -124,5 +132,5 @@ export function clientRequest(program: Program, cls: ClassInfo, method: MethodIn
   const verb = mapping && (CLIENT_METHODS[mapping.name] || /\b[A-Z]{3,}\b/.exec(mapping.args.method?.[0] ?? '')?.[0])
   const path = `${prefix && !prefix.startsWith('/') && !prefix.includes('://') ? '/' : ''}${prefix}/${textIn(mapping, 'value', 'path', 'url')}`.replace(/(?<!:)\/+/g, '/').replace(/(.)\/$/, '$1')
   const service = textIn(feign, 'url') || textIn(feign, 'name', 'value')
-  return [verb, `${service}${path === '/' && service ? '' : path}`].filter(Boolean).join(' ')
+  return { ...(verb ? { verb } : {}), service, path }
 }

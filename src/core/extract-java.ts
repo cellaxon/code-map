@@ -55,8 +55,9 @@ const SQL_CALLS = new Set([
 const SENDING = /^(?:(?:get|post|patch)For(?:Object|Entity|Location)|headForHeaders|optionsForAllow|exchange|execute|put|delete|uri|newCall|send\w*|(?:sync|async)Send\w*|convert\w*Send\w*)$/
 /** These names mean many other things as well. */
 const VAGUE = new Set(['put', 'delete', 'execute'])
-/** Calls that set up a schedule: what the first argument says is kept. */
-const SETTING_UP = /^(?:cronSchedule\w*|setCronExpression|withIntervalIn\w+)$/
+/** Calls that set up a schedule, a queue or an exchange: what the first argument says is kept. */
+const SETTING_UP = /^(?:cronSchedule\w*|setCronExpression|withIntervalIn\w+|with|durable|nonDurable|(?:topic|direct|fanout|headers)Exchange)$/
+const NAMED_TYPES = /^(?:Queue|(?:Topic|Direct|Fanout|Headers|Custom)Exchange)$/
 const URL_LIKE = /ur[il]|https?:|\/[\w{$]|host|endpoint/i
 /** Types of variables that hold an address or a request. */
 const URL_TYPES = new Set(['URI', 'URL', 'UriComponents', 'UriComponentsBuilder', 'UriBuilder'])
@@ -621,6 +622,7 @@ class BodyExtractor {
     const args = argumentsOf(n)
     const call: CallData = { name: '<init>', argc: args.length, obj, args: [], line: lineOf(n) }
     const i = this.calls.push(call) - 1
+    if (args[0] && obj.k === 'type' && NAMED_TYPES.test(obj.type)) call.text = this.textOf(args[0])
     call.args = args.map((a) => (a.type === 'lambda_expression' ? this.visitLambdaOf(a, i) : this.visit(a)))
   }
 
@@ -639,6 +641,7 @@ class BodyExtractor {
     else if (call.name === 'append') this.append(obj, args[0])
     const to = args[0] && obj && SENDING.test(call.name) ? this.sent(call.name, args[0]) : undefined
     if (to) call.to = to
+    if (to?.text && args[1] && args.length > 2 && call.name.startsWith('convert')) to.key = this.textOf(args[1])
     if (args[0] && SETTING_UP.test(call.name)) call.text = args[0].type.endsWith('integer_literal') ? args[0].text : this.textOf(args[0])
     return { k: 'call', i }
   }

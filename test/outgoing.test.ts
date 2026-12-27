@@ -17,14 +17,14 @@ const sent = async (body: string, members = ''): Promise<string[]> => {
 it('shows what RestTemplate asks for', async () => {
   const run = (body: string): Promise<string[]> => sent(body, 'RestTemplate rest;')
   expect(await run('rest.getForObject(BASE + "/orders/" + id, Order.class);')).toEqual(['RestTemplate.getForObject | GET https://pay.example/orders/${id}'])
-  expect(await run('String url = stockUrl + "/items"; rest.postForEntity(url + "?all=true", order, String.class);')).toEqual(['RestTemplate.postForEntity | POST ${stockUrl}/items'])
+  expect(await run('String url = stockUrl + "/items"; rest.postForEntity(url + "?all=true", order, String.class);')).toEqual(['RestTemplate.postForEntity | POST ${stock.url}/items'])
   expect(await run('rest.exchange("/orders/{id}", HttpMethod.PUT, null, Order.class, id);')).toEqual(['RestTemplate.exchange | PUT /orders/{id}'])
   expect(await run('rest.delete(String.format("%s/orders/%d", stockUrl, 1));')).toEqual(['RestTemplate.delete | DELETE {}/orders/{}'])
-  expect(await run('URI uri = UriComponentsBuilder.fromHttpUrl(stockUrl).path("/items").queryParam("id", id).build().toUri(); rest.getForEntity(uri, String.class);')).toEqual(['RestTemplate.getForEntity | GET ${stockUrl}/items'])
+  expect(await run('URI uri = UriComponentsBuilder.fromHttpUrl(stockUrl).path("/items").queryParam("id", id).build().toUri(); rest.getForEntity(uri, String.class);')).toEqual(['RestTemplate.getForEntity | GET ${stock.url}/items'])
   expect(await run('rest.exchange(RequestEntity.post(URI.create("/orders")).body(order), Order.class);')).toEqual(['RestTemplate.exchange | POST /orders'])
   // A request in a variable is not an address, and one whose address is not known only has a method.
   expect(await run('RequestEntity<Order> request = make(); rest.exchange(request, Order.class); } RequestEntity<Order> make() { return null;')).toEqual(['RestTemplate.exchange | '])
-  expect(await run('this.rest.getForObject(this.stockUrl + get(), Order.class); } String get() { return null;')).toEqual(['RestTemplate.getForObject | GET ${stockUrl}{}'])
+  expect(await run('this.rest.getForObject(this.stockUrl + get(), Order.class); } String get() { return null;')).toEqual(['RestTemplate.getForObject | GET ${stock.url}{}'])
   expect(await run('rest.getForObject(find(), Order.class); } String find() { return null;')).toEqual(['RestTemplate.getForObject | GET'])
 })
 

@@ -39,8 +39,8 @@ export interface CallData {
   /** Source of the first argument of a call that may run SQL, with local variables replaced by what they hold. */
   sql?: string
   /** Of a call that may send something: the source of the address or the name of the queue, and the HTTP method. */
-  to?: { text?: string; http?: string }
-  /** Of a call that sets up a schedule: the source of its first argument. */
+  to?: { text?: string; http?: string; /** Source of the second argument, when there are more: the routing key of RabbitMQ. */ key?: string }
+  /** Of a call that sets up a schedule, a queue or an exchange: the source of its first argument. */
   text?: string
   /** Number of arguments, or -1 for a method reference. */
   argc: number

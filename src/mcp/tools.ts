@@ -1,7 +1,7 @@
 import type { Analysis } from '../core/analyze'
 import { addEntryPoint, addLink, markChecked } from '../core/record-edits'
 import { ENTRY_TYPES, removeRecord } from '../core/records'
-import type { EndpointInfo, FlowEdge, FlowNode, RecordInfo, TypeRef } from '../core/types'
+import type { EndpointInfo, FlowEdge, FlowNode, Note, RecordInfo, TypeRef } from '../core/types'
 import { openGaps } from '../core/types'
 import { fill, translator, type Locale } from '../shared/messages'
 import { mcpText } from './text'
@@ -20,6 +20,8 @@ const short = (methodId: string): string => {
   const [cls = '', method = ''] = methodId.split('#')
   return `${cls.slice(cls.lastIndexOf('.') + 1)}.${method}`
 }
+/** Certain, but worth a word: the next step is not a plain call. */
+const LEADING = new Set<Note>(['event', 'anyImpl', 'received', 'handledHere'])
 const MAX_USAGES = 40
 const MAX_TRACES = 3
 /** APIs, and changes, listed by find_impact. */
@@ -69,7 +71,7 @@ export function createTools(locale: Locale): Tool[] {
       const n = byId.get(id)
       if (!n) return
       const again = seen.has(id)
-      const doubt = via?.uncertain && !n.uncertain ? `,${t('uncertain')}${via.note ? `: ${t(`note.${via.note}`)}` : ''}` : via?.note === 'event' || via?.note === 'anyImpl' ? `,${t(`note.${via.note}`)}` : ''
+      const doubt = via?.uncertain && !n.uncertain ? `,${t('uncertain')}${via.note ? `: ${t(`note.${via.note}`)}` : ''}` : via?.note && LEADING.has(via.note) ? `,${t(`note.${via.note}`)}` : ''
       const added = via?.source && !n.source ? `,${via.confirmed ? m.addedConfirmed : m.added}${via.via ? `: ${via.via}` : ''}${via.stale ? `,${t('stale')}` : ''}` : ''
       lines.push(`${'  '.repeat(indent)}[${tag(n)}${doubt}${added}] ${n.label}  ${n.file}:${n.line}${remark(n)}${again ? `  ${m.sameAsAbove}` : ''}`)
       if (again) return

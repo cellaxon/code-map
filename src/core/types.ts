@@ -28,6 +28,10 @@ export type Note =
   | 'httpCall'
   /** Certain: something is sent that another program receives. */
   | 'message'
+  /** Certain: the method listens to the topic or queue that something is sent to. */
+  | 'received'
+  /** Certain: a controller of another module of the project handles the request. */
+  | 'handledHere'
   | 'query'
   | 'derivedQuery'
   | 'inheritedMethod'

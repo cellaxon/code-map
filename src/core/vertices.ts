@@ -1,4 +1,6 @@
 import { selfType, SQL_ANNOTATIONS, SUPERTYPES_OF_ANYTHING, type ClassInfo, type MethodInfo, type Program, type RType } from './program'
+import type { Handler } from './endpoints'
+import { Onward } from './onward'
 import type { LinkRecord } from './records'
 import { Cascades, repositoryChange, type Change } from './cascades'
 import { isPlusType, plusOperation, redeclaredOperation } from './mybatis-plus'
@@ -66,6 +68,7 @@ export class Vertices {
   private readonly byMethod = new Map<MethodInfo, Vertex>()
   private readonly versionsOf = new Map<string, Vertex[]>()
   private readonly versions: Versions
+  private readonly onward: Onward
   private readonly calls: Map<MethodInfo, ResolvedCall[]>
   private readonly reachesData: Set<MethodInfo>
   /** Classes without source that only hold data, such as those generated from a schema, by full name. */
@@ -84,12 +87,13 @@ export class Vertices {
     private readonly program: Program,
     private readonly resolver: Resolver,
     private readonly links: Map<string, AppliedLink[]>,
-    starts: { method: MethodInfo; controller: ClassInfo }[],
+    starts: Handler[],
   ) {
     this.tables = new Tables(program)
     this.cascades = new Cascades(program, this.tables)
     this.versions = new Versions(program, resolver, starts)
     this.calls = this.versions.calls
+    this.onward = new Onward(program, starts, (m, on) => this.versions.of(m, on))
     this.reachesData = this.computeReachesData()
     this.dataTypes = this.computeDataTypes()
     this.collectAnswers()
@@ -148,6 +152,7 @@ export class Vertices {
     return this.useful[index] === 1
   }
 
+  /** By calls alone: what a message or a request to another service leads to is not a reason to ask who calls the method. */
   leadsToData(m: MethodInfo): boolean {
     return this.reachesData.has(m)
   }
@@ -417,7 +422,9 @@ export class Vertices {
     if (t.kind === 'external') {
       const target = t.to ? targetText(this.program, t.to, m.owner) : ''
       const sub = [t.http, target].filter(Boolean).join(' ')
-      this.connect(from, this.use({ id: `ext:${m.id}:${nth}${m.self ? `@${m.self.id}` : ''}`, kind: 'external', label: `${t.api}.${name}`, note: t.way, ...(sub ? { sub } : {}), ...here }), edge)
+      const to = this.use({ id: `ext:${m.id}:${nth}${m.self ? `@${m.self.id}` : ''}`, kind: 'external', label: `${t.api}.${name}`, note: t.way, ...(sub ? { sub } : {}), ...here })
+      this.connect(from, to, edge)
+      for (const { method, note } of this.onward.of(t, m.owner)) this.connect(to, this.method(method), { note })
       return
     }
     if (t.kind === 'client') return this.connect(from, this.client(t.cls, t.decl), edge)
@@ -431,7 +438,11 @@ export class Vertices {
   /** A method that calls another service, under the name of the interface that says which one. */
   private client(cls: ClassInfo, decl: MethodInfo): Vertex {
     const id = `m:${cls.id}${decl.id.slice(decl.id.indexOf('#'))}`
-    return this.byId.get(id) ?? this.use({ id, kind: 'external', label: `${cls.name}.${decl.name}`, note: 'httpCall', sub: clientRequest(this.program, cls, decl), file: decl.owner.file, line: decl.line })
+    const known = this.byId.get(id)
+    if (known) return known
+    const v = this.use({ id, kind: 'external', label: `${cls.name}.${decl.name}`, note: 'httpCall', sub: clientRequest(this.program, cls, decl), file: decl.owner.file, line: decl.line })
+    for (const { method, note } of this.onward.client(cls, decl)) this.connect(v, this.method(method), { note })
+    return v
   }
 
   /** The XML statement or the annotation that holds the SQL of a mapper method. */

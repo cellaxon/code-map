@@ -69,7 +69,7 @@ export type Terminal =
   /** `op` is set for a method with a body that works on the table of `cls` through inherited methods. */
   | { kind: 'mapper' | 'repository'; cls: ClassInfo; decl?: MethodInfo; op?: 'read' | 'write' }
   /** A request to another service, or a message. `to` is the source of the address or the name of the queue. */
-  | { kind: 'external'; api: string; way: Way; to?: string; http?: string }
+  | { kind: 'external'; api: string; way: Way; to?: string; http?: string; /** The routing key, when it is known apart from the exchange. */ key?: string }
   /** A method of an interface that Spring implements with such requests. */
   | { kind: 'client'; cls: ClassInfo; decl: MethodInfo }
   /** A method that a service or an entity of the project inherits from MyBatis-Plus. */
@@ -634,7 +634,7 @@ export class Resolver {
     const sends = sender(on.base, name)
     if (!sends) return null
     const http = sends.way === 'httpCall' ? (sends.http ?? httpMethodIn(call) ?? to?.http) : undefined
-    return { ret: orNull(this.libraryResult(on, call, m)), terminal: { kind: 'external', api: on.base, way: sends.way, ...(http ? { http } : {}), ...(to?.text ? { to: to.text } : {}) } }
+    return { ret: orNull(this.libraryResult(on, call, m)), terminal: { kind: 'external', api: on.base, way: sends.way, ...(http ? { http } : {}), ...(to?.text ? { to: to.text } : {}), ...(to?.key ? { key: to.key } : {}) } }
   }
 
   private publish(call: CallData, m: MethodInfo): Pick<ResolvedCall, 'targets' | 'event'> {

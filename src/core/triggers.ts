@@ -58,17 +58,58 @@ function schedule({ args }: AnnotationData): string {
   return `${key.replace(/String$/, '')} ${value}${/^[\d_]+L?$/.test(value) ? ` ${unit}` : ''}`
 }
 
-/** Name of a topic or queue. It may be wrapped: @TopicPartition(topic = "a"), @QueueBinding(value = @Queue("a"), ...). */
-function sourceName(raw: string): string {
-  if (!raw.startsWith('@')) return textOf(raw)
-  const wrapper = /@Queue\b.*/s.exec(raw)?.[0] ?? raw
-  const inner = /^@[\w.]+\s*\((.*)/s.exec(wrapper)?.[1]
-  if (inner === undefined) return ''
-  const value = /(?:^|\b(?:topic|value|name)\s*=)\s*("(?:[^"\\]|\\.)*"|[\w.]+(?=\s*[,)]))/.exec(inner)?.[1]
-  return value ? textOf(value) : ''
+/** Name of a topic or queue, as it is written. It may be wrapped: @TopicPartition(topic = "a"), @QueueBinding(value = @Queue("a"), ...). */
+function sourceOf(raw: string): string {
+  return raw.startsWith('@') ? inside(/@Queue\b.*/s.exec(raw)?.[0] ?? raw) : raw
+}
+/** The name that such an annotation gives. */
+function inside(annotation: string): string {
+  const inner = /^@[\w.]+\s*\((.*)/s.exec(annotation)?.[1] ?? ''
+  return /(?:^|\b(?:topic|value|name)\s*=)\s*("(?:[^"\\]|\\.)*"|[\w.]+(?=\s*[,)]))/.exec(inner)?.[1] ?? ''
 }
 
-const sources = ({ args }: AnnotationData): string[] => SOURCES.flatMap((k) => args[k] ?? []).map(sourceName)
+const sources = ({ args }: AnnotationData): string[] => SOURCES.flatMap((k) => args[k] ?? []).map(sourceOf)
+const VALUE = /"(?:[^"\\]|\\.)*"|[A-Za-z][\w.]*/g
+
+/** A method that receives messages, with the source texts of where from. */
+export interface Listening {
+  method: MethodInfo
+  cls: ClassInfo
+  /** Name of the annotation, which says through what the messages come. */
+  broker: string
+  sources: string[]
+  /** Regular expressions for the names of topics. */
+  patterns: string[]
+  /** What the queue of a listener is told to take from an exchange. */
+  bindings: { exchange: string; keys: string[] }[]
+  /** The class listens, and has a method for each type of message. */
+  oneOfSeveral: boolean
+}
+
+const listeningCache = new WeakMap<Program, Listening[]>()
+export function listening(program: Program): Listening[] {
+  let out = listeningCache.get(program)
+  if (out) return out
+  listeningCache.set(program, (out = []))
+  for (const cls of program.classes) {
+    const onClass = program.effectiveAnnotations(cls.annotations, cls).filter((a) => LISTENERS[a.name])
+    for (const method of cls.methods) {
+      if (!method.hasBody || !method.annotations.length) continue
+      const own = program.effectiveAnnotations(method.annotations, cls)
+      const handles = (a: AnnotationData, m = own): boolean => m.some((o) => o.name === LISTENERS[a.name])
+      for (const a of [...own.filter((x) => x.name in LISTENERS), ...onClass.filter((x) => handles(x))]) {
+        const handlers = onClass.includes(a) ? cls.methods.filter((m) => m.hasBody && handles(a, program.effectiveAnnotations(m.annotations, cls))) : []
+        const bindings = (a.args.bindings ?? []).flatMap((raw) => {
+          const exchange = /@Exchange\b.*/s.exec(raw)?.[0]
+          const keys = /\bkey\s*=\s*(\{[^}]*\}|"(?:[^"\\]|\\.)*"|[\w.]+)/.exec(raw)?.[1]
+          return exchange ? [{ exchange: inside(exchange), keys: keys?.match(VALUE) ?? [] }] : []
+        })
+        out.push({ method, cls, broker: a.name, sources: sources(a), patterns: a.args.topicPattern ?? [], bindings, oneOfSeveral: handlers.length > 1 })
+      }
+    }
+  }
+  return out
+}
 
 /** Methods that run once, when the application starts, and what makes them. */
 function startups(program: Program): Map<MethodInfo, string> {
@@ -111,6 +152,8 @@ function hooked(program: Program): { hook: Hook; method: MethodInfo; cls: ClassI
   return out
 }
 
+const join = (parts: string[], separator: string): string => [...new Set(parts)].filter(Boolean).join(separator)
+
 /** One entry for each method, however many schedules or topics it has: the path below it is the same. */
 export function findTriggers(program: Program): Handler[] {
   const out: Handler[] = []
@@ -119,21 +162,18 @@ export function findTriggers(program: Program): Handler[] {
     out.push({ id: `ep:${entryType}:${on}${method.id}`, http: entryType.toUpperCase(), path, pathLiteral: true, entryType, method, controller })
   }
   for (const cls of program.classes) {
-    const onClass = program.effectiveAnnotations(cls.annotations, cls).filter((a) => LISTENERS[a.name])
     for (const m of cls.methods) {
       if (!m.hasBody || !m.annotations.length) continue
       const own = program.effectiveAnnotations(m.annotations, cls)
       const name = `${cls.name}.${m.name}`
-      const join = (parts: string[], separator: string): string => [...new Set(parts)].filter(Boolean).join(separator)
       const scheduled = own.filter((a) => a.name === 'Scheduled')
       if (scheduled.length) {
         const times = join(scheduled.map(schedule), '; ')
         add('scheduler', times ? `${name} (${times})` : name, m, cls)
       }
-      const listening = [...own.filter((a) => a.name in LISTENERS), ...onClass.filter((a) => own.some((o) => o.name === LISTENERS[a.name]))]
-      if (listening.length) add('listener', join(listening.flatMap(sources), ', ') || name, m, cls)
     }
   }
+  for (const [method, list] of Map.groupBy(listening(program), (l) => l.method)) add('listener', join(list.flatMap((l) => l.sources).map(textOf), ', ') || `${method.owner.name}.${method.name}`, method, method.owner)
   for (const [method, why] of startups(program)) add('startup', `${method.owner.name}.${method.name} (${why})`, method, method.owner)
   const times = quartzTimes(program)
   for (const { hook, method, cls } of hooked(program)) {

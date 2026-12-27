@@ -509,13 +509,23 @@ export class Program {
     return out
   }
 
+  /** The same as `valueText`, or null when a part of it is known only while the program runs. */
+  configuredText(raw: string, from: ClassInfo, writtenIn: 'code' | 'annotation' = 'code'): string | null {
+    let known = true
+    const text = this.valueText(raw, from, () => (known = false))
+    // A variable that is not known is kept as "${name}", see extract-java. In an annotation that is the configuration.
+    return known && (writtenIn === 'annotation' || !raw.includes('${')) ? placeholders(text) : null
+  }
+
   /** A text in which a field that Spring fills from the configuration stands for what it looks up: "${shop.url}/items". */
-  valueText(raw: string, from: ClassInfo): string {
+  valueText(raw: string, from: ClassInfo, onUnknown?: () => void): string {
     return this.sqlText(raw, from, 0, (part) => {
       const name = part.replace(/\s+/g, '').replace(/^this\./, '')
       const owner = PLAIN_NAME.test(name) ? this.fieldOwner(from, name)?.cls : undefined
       const value = owner?.values && Object.hasOwn(owner.values, name) ? owner.values[name] : undefined
-      return owner && value !== undefined ? placeholders(this.sqlText(value, owner)) : `\${${part}}`
+      if (owner && value !== undefined) return placeholders(this.sqlText(value, owner))
+      onUnknown?.()
+      return `\${${part}}`
     })
   }
 
