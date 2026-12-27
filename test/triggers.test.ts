@@ -157,6 +157,59 @@ class Helper { M m; void execute(JobExecutionContext c) { m.read(); } }`
   expect(a.summary.gaps.entryCandidates.map((c) => c.class)).toEqual(['a.Batch', 'a.Helper'])
 })
 
+it('tells when a job of Quartz runs, where the code ties the two together', async () => {
+  const job = (name: string): string => `class ${name} implements Job { M m; public void execute(JobExecutionContext c) { m.write(); } }`
+  const java = `package a;
+${['Beans', 'Called', 'Named', 'Direct', 'First', 'Second', 'Factory', 'Lost', 'Unclear'].map((n) => job(`${n}Job`)).join('\n')}
+@Configuration class One {
+  @Value("\${jobs.cron:0 0 * * * ?}") String cron;
+  @Bean JobDetail beans() { return JobBuilder.newJob(BeansJob.class).storeDurably().build(); }
+  @Bean Trigger trigger(JobDetail detail) { return TriggerBuilder.newTrigger().forJob(detail).withSchedule(CronScheduleBuilder.cronSchedule(cron)).build(); }
+}
+@Configuration class Two {
+  static final String NIGHT = "0 0 3 * * ?";
+  @Bean JobDetail called() { return JobBuilder.newJob().ofType(CalledJob.class).build(); }
+  @Bean JobDetail named() { return JobBuilder.newJob(NamedJob.class).build(); }
+  @Bean Trigger calledTrigger() { return newTrigger().forJob(called()).withSchedule(cronSchedule(NIGHT)).build(); }
+  @Bean Trigger namedTrigger(@Qualifier("named") JobDetail job) { return newTrigger().forJob(job).withSchedule(simpleSchedule().withIntervalInMinutes(5).repeatForever()).build(); }
+  @Bean Trigger other(JobDetail nobody) { return newTrigger().forJob(nobody).withSchedule(cronSchedule("1 1 1 * * ?")).build(); }
+}
+class Three {
+  void direct(Scheduler s) { JobDetail d = newJob(DirectJob.class).build(); s.scheduleJob(d, newTrigger().withSchedule(cronSchedule("0 1 * * * ?")).build()); }
+  void both(Scheduler s) {
+    s.scheduleJob(newJob(FirstJob.class).build(), newTrigger().withSchedule(cronSchedule("0 2 * * * ?")).build());
+    s.scheduleJob(newJob(SecondJob.class).build(), newTrigger().withSchedule(cronSchedule("0 3 * * * ?")).build());
+  }
+  void unclear(Scheduler s) { JobDetail a = newJob(LostJob.class).build(); JobDetail b = newJob(UnclearJob.class).build(); s.scheduleJob(b, newTrigger().withSchedule(cronSchedule("0 4 * * * ?")).build()); }
+}
+@Configuration class Four {
+  @Bean JobDetailFactoryBean factoryDetail() { JobDetailFactoryBean f = new JobDetailFactoryBean(); f.setJobClass(FactoryJob.class); return f; }
+  @Bean CronTriggerFactoryBean factoryTrigger(JobDetail factoryDetail) { CronTriggerFactoryBean f = new CronTriggerFactoryBean(); f.setJobDetail(factoryDetail); f.setCronExpression("0 5 * * * ?"); return f; }
+}`
+  expect(await listed({ 'src/a/Jobs.java': java })).toEqual(
+    [
+      'BeansJob.execute (Quartz; cron ${jobs.cron})', 'CalledJob.execute (Quartz; cron 0 0 3 * * ?)', 'DirectJob.execute (Quartz; cron 0 1 * * * ?)', 'FactoryJob.execute (Quartz; cron 0 5 * * * ?)',
+      'FirstJob.execute (Quartz; cron 0 2 * * * ?)', 'LostJob.execute (Quartz)', 'NamedJob.execute (Quartz; every 5 min)', 'SecondJob.execute (Quartz; cron 0 3 * * * ?)', 'UnclearJob.execute (Quartz)',
+    ].map((x) => `SCHEDULER ${x} -> ${x.split(' ')[0]}`),
+  )
+})
+
+it('finds interceptors that lead to data', async () => {
+  const java = `package a;
+@Component class Auth implements HandlerInterceptor {
+  M m;
+  public boolean preHandle(HttpServletRequest q, HttpServletResponse s, Object handler) { return m.read() > 0; }
+  public void afterCompletion(HttpServletRequest q, HttpServletResponse s, Object handler, Exception e) { m.write(); }
+  public void postHandle(HttpServletRequest q, HttpServletResponse s, Object handler, ModelAndView v) { }
+}
+class Old extends HandlerInterceptorAdapter { M m; public boolean preHandle(HttpServletRequest q, HttpServletResponse s, Object handler) { return m.read() > 0; } }
+class Web implements WebRequestInterceptor { M m; public void preHandle(WebRequest q) { m.read(); } }
+class Other implements HandlerInterceptor { M m; public void preHandle(String name) { m.read(); } }`
+  const a = await analyzeAt(tempProject({ 'src/a/M.java': mapper, 'src/a/Auth.java': java }).root)
+  expect(a.summary.endpoints.map((e) => `${e.http} ${e.path}${e.writes ? ' writes' : ''}`)).toEqual(['INTERCEPTOR Auth.afterCompletion writes', 'INTERCEPTOR Auth.preHandle', 'INTERCEPTOR Old.preHandle', 'INTERCEPTOR Web.preHandle'])
+  expect(a.summary.gaps.entryCandidates.map((c) => c.class)).toEqual(['a.Other'])
+})
+
 it('finds filters that lead to data, apart from the requests they run on', async () => {
   const java = `package a;
 @Component class Once extends OncePerRequestFilter { M m; protected void doFilterInternal(HttpServletRequest q, HttpServletResponse s, FilterChain c) { m.read(); c.doFilter(q, s); } }

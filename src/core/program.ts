@@ -495,18 +495,28 @@ export class Program {
    * The SQL an expression gives: literals, text blocks and constants joined with "+". A part that is not
    * known becomes "${name}", which is how MyBatis writes a part that is put in while the program runs.
    */
-  sqlText(raw: string, from: ClassInfo, depth = 0): string {
+  sqlText(raw: string, from: ClassInfo, depth = 0, unknown = (name: string): string => `\${${name}}`): string {
     let out = ''
     for (const [part, block, line] of raw.matchAll(SQL_PART)) {
       if (block !== undefined) out += unescape(block)
       else if (line !== undefined) out += unescape(line)
       else {
         const found = depth < 10 ? this.constant(part.replace(/\s+/g, ''), from) : null
-        out += found ? this.sqlText(found.raw, found.owner, depth + 1) : `\${${part}}`
+        out += found ? this.sqlText(found.raw, found.owner, depth + 1, unknown) : unknown(part)
       }
       if (out.length > MAX_SQL) return ''
     }
     return out
+  }
+
+  /** A text in which a field that Spring fills from the configuration stands for what it looks up: "${shop.url}/items". */
+  valueText(raw: string, from: ClassInfo): string {
+    return this.sqlText(raw, from, 0, (part) => {
+      const name = part.replace(/\s+/g, '').replace(/^this\./, '')
+      const owner = PLAIN_NAME.test(name) ? this.fieldOwner(from, name)?.cls : undefined
+      const value = owner?.values && Object.hasOwn(owner.values, name) ? owner.values[name] : undefined
+      return owner && value !== undefined ? placeholders(this.sqlText(value, owner)) : `\${${part}}`
+    })
   }
 
   private constant(name: string, from: ClassInfo): { raw: string; owner: ClassInfo } | null {
@@ -626,6 +636,10 @@ export class Program {
     return 'class'
   }
 }
+
+const PLAIN_NAME = /^[\w$]+$/
+/** "${shop.url:http://localhost}" without what holds when nothing is configured. */
+export const placeholders = (text: string): string => text.replace(/\$\{([^{}:]+):[^{}]*\}/g, '${$1}')
 
 /** For MapStruct, which has an annotation of the same name as MyBatis. */
 const isConverter = (cls: ClassInfo): boolean =>

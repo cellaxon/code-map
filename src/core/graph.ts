@@ -89,8 +89,8 @@ export class Graph {
       })
     }
     for (const h of handlers) {
-      // Most of what runs at the start only prepares the class it is in, and most filters only look at the request.
-      if ((h.entryType === 'startup' || h.entryType === 'filter') && !this.vertices.leadsToData(this.vertices.start(h.method, h.controller).method ?? h.method)) continue
+      // Most of what runs at the start only prepares the class it is in, and most filters and interceptors only look at the request.
+      if ((h.entryType === 'startup' || h.entryType === 'filter' || h.entryType === 'interceptor') && !this.vertices.leadsToData(this.vertices.start(h.method, h.controller).method ?? h.method)) continue
       entry({ id: h.id, http: h.http, path: h.path, pathLiteral: h.pathLiteral, handler: `${h.controller.name}.${h.method.name}`, file: h.method.owner.file, line: h.method.line }, h.method, undefined, h.controller)
     }
     for (const r of records) {

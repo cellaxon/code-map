@@ -55,6 +55,8 @@ const SQL_CALLS = new Set([
 const SENDING = /^(?:(?:get|post|patch)For(?:Object|Entity|Location)|headForHeaders|optionsForAllow|exchange|execute|put|delete|uri|newCall|send\w*|(?:sync|async)Send\w*|convert\w*Send\w*)$/
 /** These names mean many other things as well. */
 const VAGUE = new Set(['put', 'delete', 'execute'])
+/** Calls that set up a schedule: what the first argument says is kept. */
+const SETTING_UP = /^(?:cronSchedule\w*|setCronExpression|withIntervalIn\w+)$/
 const URL_LIKE = /ur[il]|https?:|\/[\w{$]|host|endpoint/i
 /** Types of variables that hold an address or a request. */
 const URL_TYPES = new Set(['URI', 'URL', 'UriComponents', 'UriComponentsBuilder', 'UriBuilder'])
@@ -157,6 +159,9 @@ const beanName = (annotations: AnnotationData[]): { bean?: string } => {
   return bean ? { bean } : {}
 }
 
+/** What Spring puts there from the configuration: @Value("${shop.url}"). */
+const valueOf = (annotations: AnnotationData[]): string | undefined => annotations.find((a) => a.name === 'Value')?.args.value?.[0]
+
 const hasModifier = (node: Node, word: string): boolean =>
   kids(node).find((c) => c.type === 'modifiers')?.children.some((c) => c?.type === word) ?? false
 
@@ -257,6 +262,8 @@ function declareClass(n: Node, outer: string | undefined, data: JavaFileData): v
         const type = declaredType(m.childForFieldName('type'), d)
         cls.fields[field] = type
         if (asks.length) (cls.injected ??= nameTable())[field] = { ...beanName(asks), ...(asks.some((a) => a.name === 'Resource') ? { resource: true } : {}) }
+        const configured = valueOf(annotations)
+        if (configured) (cls.values ??= nameTable())[field] = configured
         relate(m, annotations, field, type)
         const value = d.childForFieldName('value')
         noteInPlace(value, type, inPlace)
@@ -265,6 +272,8 @@ function declareClass(n: Node, outer: string | undefined, data: JavaFileData): v
     } else if (['method_declaration', 'constructor_declaration', 'annotation_type_element_declaration'].includes(m.type)) {
       const method = extractMethod(m)
       cls.methods.push(method)
+      // The constructor puts it into the field of that name.
+      if (method.name === '<init>') for (const p of method.params) if (p.value) (cls.values ??= nameTable())[p.name] ??= p.value
       const property = /^get([A-Z].*)$/.exec(method.name)?.[1]
       if (property && method.annotations.some((a) => RELATIONS.has(a.name))) relate(m, method.annotations, property.charAt(0).toLowerCase() + property.slice(1), method.ret)
     } else if (m.type === 'compact_constructor_declaration') {
@@ -284,7 +293,7 @@ export function paramsOf(list: Node | null): ParamData[] {
     } else if (p.type === 'formal_parameter') {
       const name = p.childForFieldName('name')
       const annotations = annotationsOf(p)
-      if (name) out.push({ name: name.text, type: declaredType(p.childForFieldName('type'), p), annotations: annotations.map((a) => a.name), ...beanName(annotations) })
+      if (name) out.push({ name: name.text, type: declaredType(p.childForFieldName('type'), p), annotations: annotations.map((a) => a.name), ...beanName(annotations), ...(valueOf(annotations) ? { value: valueOf(annotations) as string } : {}) })
     }
   }
   return out
@@ -630,6 +639,7 @@ class BodyExtractor {
     else if (call.name === 'append') this.append(obj, args[0])
     const to = args[0] && obj && SENDING.test(call.name) ? this.sent(call.name, args[0]) : undefined
     if (to) call.to = to
+    if (args[0] && SETTING_UP.test(call.name)) call.text = args[0].type.endsWith('integer_literal') ? args[0].text : this.textOf(args[0])
     return { k: 'call', i }
   }
 

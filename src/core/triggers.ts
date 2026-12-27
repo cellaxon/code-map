@@ -1,7 +1,8 @@
-// Code that runs without a controller: jobs, message listeners, filters and what runs when the application starts.
+// Code that runs without a controller: jobs, message listeners, filters, interceptors and what runs when the application starts.
 import { stringValue, type Handler } from './endpoints'
 import { Listeners } from './events'
 import type { AnnotationData } from './model'
+import { quartzTimes } from './quartz'
 import { selfType, type ClassInfo, type MethodInfo, type Program } from './program'
 
 /** Listener annotations, and the one that marks the methods when the listener is the class. */
@@ -23,22 +24,22 @@ const RUNNERS: Record<string, string> = { ApplicationRunner: 'run', CommandLineR
 
 /** Methods that a library calls on classes that extend one of its types. */
 interface Hook {
-  entryType: 'scheduler' | 'filter'
+  entryType: 'scheduler' | 'filter' | 'interceptor'
   /** Name of a type of the library that the class is or extends. */
   type: RegExp
   /** Only the first of these that a class has: it is the one that calls the others. */
   names: string[]
   /** A parameter that tells the method from others with its name. */
   param: RegExp
-  by?: string
 }
 const FILTER = /Filter(Bean)?$/
 const REQUEST = /^(Http)?ServletRequest$/
 const HOOKS: Hook[] = [
-  { entryType: 'scheduler', type: /Job(Bean)?$/, names: ['execute', 'executeInternal'], param: /^JobExecutionContext$/, by: 'Quartz' },
+  { entryType: 'scheduler', type: /Job(Bean)?$/, names: ['execute', 'executeInternal'], param: /^JobExecutionContext$/ },
   { entryType: 'filter', type: FILTER, names: ['doFilter', 'doFilterInternal', 'filter'], param: /^(Web|Gateway)?FilterChain$/ },
   // A login of Spring Security: its filter calls these one after the other.
   ...['attemptAuthentication', 'successfulAuthentication', 'unsuccessfulAuthentication'].map((name): Hook => ({ entryType: 'filter', type: FILTER, names: [name], param: REQUEST })),
+  ...['preHandle', 'postHandle', 'afterCompletion'].map((name): Hook => ({ entryType: 'interceptor', type: /(?:Handler|WebRequest)Interceptor(?:Adapter)?$/, names: [name], param: /^(?:HttpServletRequest|ServerHttpRequest|WebRequest)$/ })),
 ]
 
 const textOf = (raw: string): string => {
@@ -92,7 +93,7 @@ function startups(program: Program): Map<MethodInfo, string> {
   return out
 }
 
-/** Jobs of Quartz and filters. A method that several classes inherit is one entry for each of them: they fill in different steps. */
+/** Jobs of Quartz, filters and interceptors. A method that several classes inherit is one entry for each of them: they fill in different steps. */
 function hooked(program: Program): { hook: Hook; method: MethodInfo; cls: ClassInfo }[] {
   const out: { hook: Hook; method: MethodInfo; cls: ClassInfo }[] = []
   for (const cls of program.classes) {
@@ -134,6 +135,10 @@ export function findTriggers(program: Program): Handler[] {
     }
   }
   for (const [method, why] of startups(program)) add('startup', `${method.owner.name}.${method.name} (${why})`, method, method.owner)
-  for (const { hook, method, cls } of hooked(program)) add(hook.entryType, `${cls.name}.${method.name}${hook.by ? ` (${hook.by})` : ''}`, method, cls)
+  const times = quartzTimes(program)
+  for (const { hook, method, cls } of hooked(program)) {
+    const why = hook.entryType === 'scheduler' ? ` (${['Quartz', ...(times.get(cls) ?? [])].join('; ')})` : ''
+    add(hook.entryType, `${cls.name}.${method.name}${why}`, method, cls)
+  }
   return out.sort((a, b) => a.http.localeCompare(b.http, 'en') || a.path.localeCompare(b.path, 'en') || (a.id < b.id ? -1 : 1))
 }

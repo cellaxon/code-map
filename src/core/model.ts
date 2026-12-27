@@ -40,6 +40,8 @@ export interface CallData {
   sql?: string
   /** Of a call that may send something: the source of the address or the name of the queue, and the HTTP method. */
   to?: { text?: string; http?: string }
+  /** Of a call that sets up a schedule: the source of its first argument. */
+  text?: string
   /** Number of arguments, or -1 for a method reference. */
   argc: number
   obj?: Expr
@@ -61,6 +63,8 @@ export interface ParamData {
   annotations: string[]
   /** Source text of the name of the bean that is asked for: @Qualifier("x"). */
   bean?: string
+  /** Source text of @Value. */
+  value?: string
 }
 
 /**
@@ -128,6 +132,8 @@ export interface ClassData {
   relations?: RelationData[]
   /** Source text of the values of String constants. */
   constants: Record<string, string>
+  /** Fields that Spring fills from the configuration, and the source text of what it looks up: @Value("${shop.url}"). */
+  values?: Record<string, string>
   /** In the values of fields. */
   inPlace?: InPlace
   methods: MethodData[]
