@@ -327,7 +327,11 @@ export class Resolver {
       return arg && libraryType('Stream', [arg])
     }
     if (on.base === 'String') return name === 'length' || name === 'indexOf' ? libraryType('int') : /^(trim|substring|replace|toLowerCase|toUpperCase|concat|strip)/.test(name) ? on : null
-    if (!CONTAINERS.has(on.base) || !element) return null
+    if (!element) return null
+    // Retrofit: orders.find(id).execute().body()
+    if (on.base === 'Call') return name === 'execute' ? libraryType('Response', [element]) : null
+    if (on.base === 'Response') return name === 'body' ? element : null
+    if (!CONTAINERS.has(on.base)) return null
     if (TO_ELEMENT.has(name)) return element
     if (TO_SAME.has(name)) return on
     if (TO_OPTIONAL.has(name)) return libraryType('Optional', [element])

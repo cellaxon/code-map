@@ -80,3 +80,29 @@ it('follows the project to where it sends something, but takes only data for dat
   expect(a.summary.gaps.entryCandidates).toEqual([])
   expect(a.find('/x').items.map((x) => x.label)).toEqual(['RestTemplate.postForObject'])
 })
+
+it('shows what an interface of Retrofit asks for', async () => {
+  const run = async (method: string, call: string, header = 'import retrofit2.http.*;'): Promise<string[]> => {
+    const a = await analyze(header, `interface Stock { ${method} }`, controller(`${call};`, 'Stock stock;'))
+    expect(a.summary.gaps.uncertain).toEqual([])
+    return ends(a)
+  }
+  expect(await run('@GET("items/{id}") Call<Order> find(@Path("id") String id);', 'stock.find(id).execute()')).toEqual(['Stock.find | GET /items/{id}'])
+  expect(await run('@HTTP(method = "DELETE", path = "items/{id}", hasBody = true) Call<Void> drop(String id);', 'stock.drop(id)')).toEqual(['Stock.drop | DELETE /items/{id}'])
+  expect(await run('@POST("https://pay.example/orders") Call<Order> pay(@Body Order order);', 'stock.pay(order)', 'import retrofit2.http.POST;')).toEqual(['Stock.pay | POST https://pay.example/orders'])
+  // The address is an argument.
+  expect(await run('@GET Call<Order> at(@Url String url);', 'stock.at(id)')).toEqual(['Stock.at | GET'])
+  // JAX-RS has annotations of the same name, with the path in another one.
+  const other = await analyze('import javax.ws.rs.*;', 'interface Stock { @GET Order find(String id); }', controller('stock.find(id);', 'Stock stock;'))
+  expect(ends(other)).toEqual([])
+})
+
+it('follows what an answer of Retrofit is used for', async () => {
+  const a = await analyze(
+    'import retrofit2.http.GET;',
+    'interface Stock { @GET("items") Call<Reply> all(); } @Mapper interface Items { @Select("select 1 from item") int all(); } class Reply { Items items; int store() { return items.all(); } }',
+    controller('stock.all().execute().body().store();', 'Stock stock;'),
+  )
+  expect(a.summary.gaps.uncertain).toEqual([])
+  expect(a.summary.endpoints[0]?.data).toBe(true)
+})

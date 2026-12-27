@@ -92,11 +92,14 @@ const CLIENT_METHODS: Record<string, string> = {
   PatchExchange: 'PATCH',
   HttpExchange: '',
 }
+/** Of Retrofit, whose names JAX-RS has as well. */
+const RETROFIT: Record<string, string> = { GET: 'GET', POST: 'POST', PUT: 'PUT', DELETE: 'DELETE', PATCH: 'PATCH', HEAD: 'HEAD', OPTIONS: 'OPTIONS', HTTP: '' }
+const isRetrofit = (cls: ClassInfo, a: AnnotationData): boolean => Object.hasOwn(RETROFIT, a.name) && (cls.unit.imports[a.name]?.startsWith('retrofit2.') || cls.unit.stars.includes('retrofit2.http'))
 const isExchange = (a: AnnotationData): boolean => a.name.endsWith('Exchange') && Object.hasOwn(CLIENT_METHODS, a.name)
 
 /** An interface that Spring implements by calling another service. */
 export function isClient(cls: ClassInfo, annotations: AnnotationData[]): boolean {
-  return cls.kind === 'interface' && (annotations.some((a) => a.name === 'FeignClient' || a.name === 'HttpExchange') || cls.methods.some((m) => m.annotations.some(isExchange)))
+  return cls.kind === 'interface' && (annotations.some((a) => a.name === 'FeignClient' || a.name === 'HttpExchange') || cls.methods.some((m) => m.annotations.some((a) => isExchange(a) || isRetrofit(cls, a))))
 }
 
 const textIn = (a: AnnotationData | undefined, ...names: string[]): string => {
@@ -115,22 +118,26 @@ export function clientRequest(program: Program, cls: ClassInfo, method: MethodIn
 
 /** `service` is a name or the start of an address. */
 export function clientAddress(program: Program, cls: ClassInfo, method: MethodInfo): { verb?: string; service: string; path: string } {
-  const own = program.effectiveAnnotations(cls.annotations, cls)
-  const feign = own.find((a) => a.name === 'FeignClient')
+  const feign = program.effectiveAnnotations(cls.annotations, cls).find((a) => a.name === 'FeignClient')
   const wanted = signatureOf(program, method, undefined)
   // The mapping may be on an interface that the client extends, which can be shared with the controller.
   const lineage = program.lineage(selfType(cls))
   let mapping: AnnotationData | undefined
   let prefix = textIn(feign, 'path')
   for (const t of lineage) {
-    if (!t.cls) continue
-    const base = program.effectiveAnnotations(t.cls.annotations, t.cls).find((a) => a.name === 'RequestMapping' || a.name === 'HttpExchange')
+    const { cls: declaring } = t
+    if (!declaring) continue
+    const base = program.effectiveAnnotations(declaring.annotations, declaring).find((a) => a.name === 'RequestMapping' || a.name === 'HttpExchange')
     prefix ||= textIn(base, 'value', 'path', 'url')
-    const declared = t.cls.methods.find((x) => x.name === method.name && signatureOf(program, x, bindingsOf(t)) === wanted)
-    mapping ??= declared && program.effectiveAnnotations(declared.annotations, t.cls).find((a) => Object.hasOwn(CLIENT_METHODS, a.name))
+    const declared = declaring.methods.find((x) => x.name === method.name && signatureOf(program, x, bindingsOf(t)) === wanted)
+    mapping ??= declared && program.effectiveAnnotations(declared.annotations, declaring).find((a) => Object.hasOwn(CLIENT_METHODS, a.name) || isRetrofit(declaring, a))
   }
-  const verb = mapping && (CLIENT_METHODS[mapping.name] || /\b[A-Z]{3,}\b/.exec(mapping.args.method?.[0] ?? '')?.[0])
-  const path = `${prefix && !prefix.startsWith('/') && !prefix.includes('://') ? '/' : ''}${prefix}/${textIn(mapping, 'value', 'path', 'url')}`.replace(/(?<!:)\/+/g, '/').replace(/(.)\/$/, '$1')
+  const verb = mapping && (CLIENT_METHODS[mapping.name] || RETROFIT[mapping.name] || /\b[A-Z]{3,}\b/.exec(mapping.args.method?.[0] ?? '')?.[0])
+  const own = textIn(mapping, 'value', 'path', 'url')
+  // Such a method may ask for another address than the rest of its interface.
+  // Without a path of its own, Retrofit gets the address as an argument.
+  if (own.includes('://') || (!own && mapping && Object.hasOwn(RETROFIT, mapping.name))) return { ...(verb ? { verb } : {}), service: own, path: '' }
+  const path = `${prefix && !prefix.startsWith('/') && !prefix.includes('://') ? '/' : ''}${prefix}/${own}`.replace(/(?<!:)\/+/g, '/').replace(/(.)\/$/, '$1')
   const service = textIn(feign, 'url') || textIn(feign, 'name', 'value')
   return { ...(verb ? { verb } : {}), service, path }
 }
