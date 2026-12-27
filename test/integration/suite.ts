@@ -191,6 +191,30 @@ const trusted: Record<string, () => Promise<void>> = {
     rmSync(folder, { recursive: true })
     await until('the endpoint to go', () => project.overview?.endpoints === before)
   },
+  'notes that a gap needs nothing, and takes it back': async () => {
+    const api = await start()
+    const [, project] = only(api.projects)
+    const { link, answers } = answersOf(api.sidebar.link)
+    const file = `${JAVA}/Unused.java`
+    const gaps = async () => (await project.request('project', {})).gaps.entryCandidates.filter((c) => c.file === file)
+    const before = project.overview?.gaps ?? 0
+    writeFileSync(join(root(), file), 'package shop;\nclass Unused {\n  OrderMapper orderMapper;\n  void old() { orderMapper.deleteExpired(); }\n}\n')
+    await until('the gap', () => project.overview?.gaps === before + 1)
+    const [gap] = await gaps()
+    assert.ok(gap)
+    await link.receive({ id: -1, method: 'check', params: { file, line: gap.line, note: '' } })
+    assert.deepEqual(await gaps(), [])
+    const records = join(root(), '.codemap', 'links.json')
+    const { entries } = JSON.parse(readFileSync(records, 'utf8')) as { entries: { id: string; type: string; addedBy: string }[] }
+    assert.deepEqual(entries.map((r) => [r.type, r.addedBy]), [['checked', 'human']])
+    await link.receive({ id: -2, method: 'uncheck', params: { id: entries[0]?.id ?? '' } })
+    assert.equal((await gaps()).length, 1)
+    // The page has read the project again in between.
+    assert.equal(answers.filter((x) => x === null).length, 2)
+    rmSync(join(root(), file))
+    rmSync(join(root(), '.codemap'), { recursive: true })
+    await until('the gap to go', () => project.overview?.gaps === before)
+  },
   'tells which APIs a change affects, and notices a commit': async () => {
     const api = await start()
     const [, project] = only(api.projects)
@@ -252,7 +276,7 @@ const trusted: Record<string, () => Promise<void>> = {
   'notes the actions without naming anything': async () => {
     const { usageFile } = await start()
     const text = await until('the log', () => existsSync(usageFile) && readFileSync(usageFile, 'utf8'))
-    assert.deepEqual(new Set(text.trim().split('\n').map((l) => (JSON.parse(l) as { action: string }).action)), new Set(['open', 'method-path']))
+    assert.deepEqual(new Set(text.trim().split('\n').map((l) => (JSON.parse(l) as { action: string }).action)), new Set(['open', 'method-path', 'check']))
     assert.doesNotMatch(text, /shop|Order/)
   },
 }
