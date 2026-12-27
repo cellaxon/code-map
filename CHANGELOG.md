@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: links and notes were saved with the date in UTC, so in Korea anything saved before 9 in the morning showed the day before. They now have the date of your computer. Dates saved earlier stay as they are.
+
 ## 0.5.0
 
 - A message leads on to the listeners in the same project that receive it: Kafka, RabbitMQ, JMS, SQS and Pulsar, by the name of the topic or queue, a constant or a property such as `${orders.topic}`.

@@ -2,11 +2,11 @@ import { build } from 'esbuild'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { Worker } from 'node:worker_threads'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { nodeBundle } from '../scripts/bundle-options.mjs'
 import type { Analysis } from '../src/core/analyze'
 import { addEntryPoint, addLink, confirmRecord } from '../src/core/record-edits'
-import { loadRecords, removeRecord, STORE_FILE } from '../src/core/records'
+import { loadRecords, removeRecord, STORE_FILE, today } from '../src/core/records'
 import { analyzeAt, tempProject } from './helpers/project'
 
 const LISTENER = `package a;
@@ -211,5 +211,25 @@ describe('the record file', () => {
     removeRecord(root, id)
     expect(loadRecords(root).entries).toEqual([])
     expect(code(() => removeRecord(root, id))).toBe('noRecord')
+  })
+})
+
+describe('the date of a record', () => {
+  const zone = process.env['TZ']
+  afterEach(() => {
+    vi.useRealTimers()
+    if (zone === undefined) delete process.env['TZ']
+    else process.env['TZ'] = zone
+  })
+
+  it.each([
+    ['Asia/Seoul', '2026-12-27T15:30:00Z', '2026-12-28'],
+    ['Asia/Seoul', '2026-12-31T15:00:00Z', '2027-01-01'],
+    ['America/Los_Angeles', '2026-03-01T07:59:00Z', '2026-02-28'],
+    ['UTC', '2026-01-05T00:00:00Z', '2026-01-05'],
+  ])('is the day it is in %s at %s', (tz, now, day) => {
+    process.env['TZ'] = tz
+    vi.useFakeTimers({ now: new Date(now), toFake: ['Date'] })
+    expect(today()).toBe(day)
   })
 })
