@@ -12,12 +12,12 @@ Pick an API of your Java Spring project and see the code it runs through, from t
 ## What you can do
 
 - **Follow an API to its data.** See the controller, services, MyBatis mappers or Spring Data repositories, and the SQL, entities and DTOs behind each endpoint. Click any step to open its code.
-- **See where it leaves your application.** Requests to other services and messages are at the end of a path, with their address or topic.
-- **See what runs without a request.** Scheduled jobs, message listeners, filters and code that runs at the start are in the same list.
+- **See where it leaves your application.** Requests to other services and messages are at the end of a path, with their address or topic. When the listener or the controller is in the same project, the path goes on there.
+- **See what runs without a request.** Scheduled jobs, message listeners, filters, interceptors and code that runs at the start are in the same list.
 - **See what your changes affect.** The Changes tab lists the APIs that run through code you have changed, before you commit or for a whole branch.
 - **Check before you change.** Pick a mapper, a query or the method at the cursor to see which APIs, jobs and listeners use it.
 - **Find the APIs of a table.** Search for a table to see which APIs write it, which only read it, and the SQL they use.
-- **Fill in what analysis cannot see.** Have a coding agent add filters, aspects and uncertain calls. You check the evidence and confirm.
+- **Fill in what analysis cannot see.** Have a coding agent add aspects and uncertain calls. You check the evidence and confirm.
 - **Put a path into a pull request.** Copy it as a Mermaid diagram, which GitHub and GitLab draw.
 - **Share it with your team.** Additions are kept in one file that you commit with your code.
 - **Let agents query the map.** Coding agents can look up the same paths through the included MCP server.
@@ -41,17 +41,17 @@ message, or right-click any method in a Java file.
 | Part | Support |
 |---|---|
 | Endpoints | Spring MVC and WebFlux annotations in Java controllers |
-| Scheduled jobs | `@Scheduled`, Quartz jobs |
+| Scheduled jobs | `@Scheduled`, Quartz jobs, with their time as far as the source tells it |
 | Message listeners | `@KafkaListener`, `@RabbitListener`, `@JmsListener`, `@SqsListener`, `@PulsarListener` |
 | Code at the start | `@PostConstruct`, `ApplicationRunner`, `CommandLineRunner`, `InitializingBean`, `SmartInitializingSingleton` |
-| Filters | Servlet, Spring Security and WebFlux filters that lead to data. They are listed on their own: which requests they run on is not worked out |
+| Filters and interceptors | Servlet, Spring Security and WebFlux filters and `HandlerInterceptor` classes that lead to data. They are listed on their own: which requests they run on is not worked out |
 | Events | `publishEvent` to `@EventListener`, `@TransactionalEventListener` and `ApplicationListener` |
 | Calls | Injected beans and their implementations; between several, by `@Primary`, `@Qualifier`, `@Resource`, the name of the field or type arguments; inherited methods as the class of the object runs them |
 | Transactions | `@Transactional` on methods and classes, shown on each step |
 | Data access | MyBatis XML and annotations, MyBatis-Plus, Spring Data repositories, `JdbcTemplate`, `EntityManager` |
 | Tables | Names in the SQL and JPQL of the above, of entities, and those JPA changes through cascades, join tables and collections; no columns |
-| Requests to other services | `@FeignClient`, `@HttpExchange`, `RestTemplate`, `RestClient`, `WebClient`, the HTTP clients of Java and Apache, OkHttp |
-| Messages sent | Kafka, RabbitMQ, JMS, SQS, SNS, RocketMQ, Redis, WebSocket, Spring Cloud Stream, mail |
+| Requests to other services | `@FeignClient`, `@HttpExchange`, `RestTemplate`, `RestClient`, `WebClient`, Retrofit, the HTTP clients of Java and Apache, OkHttp. A request goes on to the controller of another module when exactly one matches its method, path and service name |
+| Messages sent | Kafka, RabbitMQ, JMS, SQS, SNS, RocketMQ, Redis, WebSocket, Spring Cloud Stream, mail. Kafka, RabbitMQ, JMS, SQS and Pulsar messages go on to their listeners in the project when the source tells the name of the queue or topic |
 | Not on its own | Aspects, functional routes, events published by a library |
 | Not supported | Kotlin and Groovy sources, frameworks other than Spring |
 
@@ -81,7 +81,7 @@ and can review additions in a pull request. The file holds class and method name
 entry is based on.
 
 Where there is nothing to add, for example a method that nobody calls any more, the agent says so with its reason. The
-place is not counted as a gap until its code changes. Everyone who shares the file then needs 0.4.0 or later; earlier
+place is not counted as a gap until its code changes. You can say the same yourself with the ✓ button of a gap. Everyone who shares the file then needs 0.4.0 or later; earlier
 versions show the map, but report an invalid entry and do not save additions.
 
 ## Privacy
@@ -89,7 +89,7 @@ versions show the map, but report an invalid entry and do not save additions.
 - Your code is analyzed on your computer. The extension makes no network requests and needs no account.
 - The Changes tab runs Git on your computer to read earlier versions of your files. It changes nothing in the repository.
 - An agent you start reads your code under its own terms and may send it to its provider.
-- The extension notes on your computer when you open a file from the map, look up a method or confirm an entry: the time,
+- The extension notes on your computer when you open a file from the map, look up a method, confirm an entry or note that a gap needs nothing: the time,
   the action and a short hash that stands for the project, no names or paths. It is never sent. You can delete the file,
   `usage.jsonl` in the extension's storage folder, at any time.
 - In a folder you do not trust, the map works, but changes are not compared, the MCP server is not offered to agents in

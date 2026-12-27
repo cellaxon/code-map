@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.0
+
+- A message leads on to the listeners in the same project that receive it: Kafka, RabbitMQ, JMS, SQS and Pulsar, by the name of the topic or queue, a constant or a property such as `${orders.topic}`.
+- A request to another service leads on to its controller when that is in another module of the same project, and exactly one endpoint matches the method, the path and the name of the service.
+- Interceptors (`HandlerInterceptor`) that lead to data are in the list. Like filters, they are listed on their own, not as a part of each API.
+- Quartz jobs show when they run, such as `cron 0 0 6 * * ?` or `every 5 min`, when the source tells it.
+- Requests made with Retrofit are shown with their method and path.
+- The ✓ button of a gap notes that there is nothing to add, with a reason if you like. The gap comes back when its code changes, and a button in "Looked at, nothing to add" takes the note back.
+- A connection that skips a row of the map is drawn around the steps between. It ran behind them and looked as if it started there.
+- An address that comes from a setting is shown by the name of the property, `${stock.url}`, instead of the field that holds it.
+
 ## 0.4.1
 
 - Quartz jobs are in the list without an agent: classes that implement `Job` or extend `QuartzJobBean`. Classes that share a base job are listed one by one, each with its own path.
