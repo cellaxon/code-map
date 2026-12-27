@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Fixed: links and notes were saved with the date in UTC, so in Korea anything saved before 9 in the morning showed the day before. They now have the date of your computer. Dates saved earlier stay as they are.
+- Fixed: links and notes showed the date in UTC, so in Korea anything saved before 9 in the morning had the date of the day before. `.codemap/links.json` now keeps the time in UTC, and everyone who shares the file sees the date in their own time zone. Dates saved earlier are shown as they are.
 
 ## 0.5.0
 

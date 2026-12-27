@@ -1,4 +1,5 @@
 import { type EndpointRef, type Flow, type FlowEdge, type FlowNode, type Marks, type ProjectSummary, type RecordInfo, type TypeRef } from '../core/types'
+import { localDay } from '../shared/dates'
 import { errorText, toLocale, translator } from '../shared/messages'
 import { h, icon, iconButton } from './dom'
 import { describe, GraphView, transaction, type Direction, type View } from './graph'
@@ -218,13 +219,13 @@ function recordBox(r: RecordInfo): HTMLElement {
     { className: 'record small' },
     h('b', {}, t(r.type === 'checked' ? 'ui.checked' : 'ui.added')),
     h('div', { className: 'break' }, recordTitle(t, r)),
-    h('div', { className: 'muted' }, t('ui.addedBy', { who: t(r.addedBy === 'agent' ? 'ui.agent' : 'ui.human'), date: r.addedAt })),
+    h('div', { className: 'muted' }, t('ui.addedBy', { who: t(r.addedBy === 'agent' ? 'ui.agent' : 'ui.human'), date: localDay(r.addedAt) })),
     r.status !== 'ok' && h('div', { className: 'warning' }, `${t(r.status)}. ${t('ui.staleHint')}`),
     h('div', { className: 'break' }, `${t('ui.evidence')}: `, h('button', { className: 'break', onclick: () => run(openAt(r.file, r.line)) }, `${r.file}:${r.line}`)),
     r.snippet && h('code', { className: 'break' }, r.snippet),
     r.note && h('div', { className: 'break' }, r.note),
     agreed
-      ? h('div', { className: 'muted' }, t('ui.confirmedOn', { date: r.confirmedAt ?? '' }))
+      ? h('div', { className: 'muted' }, t('ui.confirmedOn', { date: localDay(r.confirmedAt ?? '') }))
       : r.status !== 'broken' && h('button', { className: 'action', onclick: () => run(confirm(r.id)) }, t('ui.confirm')),
   )
 }

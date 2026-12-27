@@ -10,7 +10,7 @@ import {
   rangeHash,
   removeRecord,
   snippetAt,
-  today,
+  timestamp,
   updateRecord,
   updateRecords,
   WHO_CALLS,
@@ -91,7 +91,7 @@ export function addEntryPoint(a: Analysis, input: EntryPointInput, by: Author = 
     hash: rangeHash(linesOf(a, m), m),
     note: input.note ?? '',
     addedBy: by,
-    addedAt: today(),
+    addedAt: timestamp(),
   }
   updateRecords(a.root, (entries) => {
     const same = entries.find((e) => e.type === 'entry' && e.method === record.method && e.name === name)
@@ -134,7 +134,7 @@ export function addLink(a: Analysis, input: LinkInput, by: Author = 'agent'): Li
     hash: rangeHash(lines, from),
     note: input.note ?? '',
     addedBy: by,
-    addedAt: today(),
+    addedAt: timestamp(),
   }
   updateRecords(a.root, (entries) => {
     const same = entries.find((e) => e.type === 'link' && e.from === record.from && e.to === record.to)
@@ -175,9 +175,9 @@ export function checkGap(a: Analysis, { file, line, label, note }: { file: strin
 function addChecked(a: Analysis, m: MethodInfo, line: number, about: string[], note: string, by: Author): CheckedRecord {
   const lines = linesOf(a, m)
   const record: CheckedRecord = {
-    id: newRecordId(), type: 'checked', method: m.id, about, file: m.owner.file, line, snippet: snippetAt(lines, line), hash: rangeHash(lines, m), note, addedBy: by, addedAt: today(),
+    id: newRecordId(), type: 'checked', method: m.id, about, file: m.owner.file, line, snippet: snippetAt(lines, line), hash: rangeHash(lines, m), note, addedBy: by, addedAt: timestamp(),
     // Whoever says it has looked at the code.
-    ...(by === 'human' ? { confirmed: true, confirmedAt: today() } : {}),
+    ...(by === 'human' ? { confirmed: true, confirmedAt: timestamp() } : {}),
   }
   // What was said about the same place before is about code that has changed since.
   const outdated = new Set(a.records.filter((r) => r.type === 'checked' && r.status === 'stale' && r.method === m.id && r.line === line).map((r) => r.id))
@@ -218,7 +218,7 @@ export function confirmRecord(a: Analysis, id: string): void {
   if (r.type === 'entry' && !r.appliesTo.every((e) => known.has(e))) throw new CodeMapError('evidenceGone', { id })
   updateRecord(a.root, id, {
     confirmed: true,
-    confirmedAt: today(),
+    confirmedAt: timestamp(),
     file: evidence.owner.file,
     line: r.line,
     snippet: snippetAt(lines, r.line),

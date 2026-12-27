@@ -168,12 +168,8 @@ export function updateRecords(root: string, change: (entries: CodeRecord[]) => C
 }
 
 export const newRecordId = (): string => `r${randomBytes(5).toString('hex')}`
-/** The date where the user is. `toISOString` gives the date in UTC, which is another day for part of the day. */
-export function today(): string {
-  const now = new Date()
-  const two = (n: number): string => String(n).padStart(2, '0')
-  return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`
-}
+/** The present time in UTC, to the second. The view shows it as a date of the reader's own time zone (`localDay`). */
+export const timestamp = (): string => `${new Date().toISOString().slice(0, 19)}Z`
 
 export function removeRecord(root: string, id: string): void {
   updateRecords(root, (entries) => {
