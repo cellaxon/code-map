@@ -83,7 +83,7 @@ entry is based on.
 Where there is nothing to add, for example a method that nobody calls any more, the agent says so with its reason. The
 place is not counted as a gap until its code changes. You can say the same yourself with the ✓ button of a gap. Everyone who shares the file then needs 0.4.0 or later; earlier
 versions show the map, but report an invalid entry and do not save additions. For a gap at the declaration of a class,
-versions before 0.5.1 still list the gap.
+versions before 0.5.1 still list the gap and tell agents that the note can be deleted.
 
 ## Privacy
 
