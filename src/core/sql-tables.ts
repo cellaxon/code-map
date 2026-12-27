@@ -13,6 +13,8 @@ export interface SqlTable {
 
 /** Marks the end of one alternative and the start of the next: only one of the two is used. */
 export const ALTERNATIVE = '\u0001'
+/** In a text of the code, where "${name}" is a variable that is not known: what Spring fills in from the configuration. */
+export const CONFIGURED = '\uE000{'
 
 const PART = String.raw`(?:(?:\$\{[^}]*\}|[\p{L}\p{N}_$#@])+|"[^"]+"|${'`[^`]+`'}|\[[^\]]+\])`
 const TOKEN = new RegExp(String.raw`${PART}(?:\s*\.\s*${PART})*|[(),;${ALTERNATIVE}]`, 'gu')

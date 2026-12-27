@@ -53,6 +53,7 @@ export class Graph {
   private readonly reached: Uint32Array
   private readonly cut = new Set<Vertex>()
   private typeUsers?: Map<string, { type: TypeRef; users: Vertex[] }>
+  private methodLines?: Map<string, MethodInfo[]>
   private callers?: { from: Vertex; uncertain: boolean }[][]
 
   constructor(private readonly input: GraphInput) {
@@ -333,12 +334,19 @@ export class Graph {
     const ids = (status: RecordStatus): string[] => this.input.records.filter((r) => r.type !== 'checked' && r.status === status).map((r) => r.id)
     return {
       entryCandidates: this.entryCandidates().filter((c) => !this.isChecked([c], WHO_CALLS)),
-      uncertain: this.uncertain().filter((u) => !this.isChecked([u, ...(u.also ?? [])], questionOf(u))),
+      uncertain: this.uncertain()
+        .filter((u) => !this.isChecked([u, ...(u.also ?? [])], questionOf(u)))
+        .map((u) => (this.isInMethod(u) ? u : { ...u, ofClass: true })),
       broken: ids('broken'),
       stale: ids('stale'),
       files: this.input.files,
       unusedStatements: this.unusedStatements(),
     }
+  }
+
+  private isInMethod({ file, line }: { file: string; line: number }): boolean {
+    this.methodLines ??= Map.groupBy(this.input.program.classes.flatMap((c) => c.methods), (m) => m.owner.file)
+    return !!this.methodLines.get(file)?.some((m) => line >= m.start && line <= m.endLine)
   }
 
   /** Whether someone has looked at a question that comes up at some places, and found nothing to add. */

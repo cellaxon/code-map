@@ -60,11 +60,25 @@ function schedule({ args }: AnnotationData): string {
 
 /** Name of a topic or queue, as it is written. It may be wrapped: @TopicPartition(topic = "a"), @QueueBinding(value = @Queue("a"), ...). */
 function sourceOf(raw: string): string {
-  return raw.startsWith('@') ? inside(/@Queue\b.*/s.exec(raw)?.[0] ?? raw) : raw
+  return raw.startsWith('@') ? inside(nested(raw, 'Queue') ?? raw) : raw
+}
+/** An annotation within another one, up to its own closing bracket. */
+function nested(raw: string, name: string): string | undefined {
+  const at = new RegExp(`@(?:[\\w.]+\\.)?${name}\\b\\s*`).exec(raw)
+  if (!at) return undefined
+  const from = at.index + at[0].length
+  if (raw[from] !== '(') return at[0]
+  let depth = 0
+  for (const { 0: part, index } of raw.slice(from).matchAll(/"(?:[^"\\]|\\.)*"|[()]/g)) {
+    if (part === '(') depth++
+    else if (part === ')' && !--depth) return raw.slice(at.index, from + index + 1)
+  }
+  return raw.slice(at.index)
 }
 /** The name that such an annotation gives. */
 function inside(annotation: string): string {
-  const inner = /^@[\w.]+\s*\((.*)/s.exec(annotation)?.[1] ?? ''
+  // What is in brackets of its own belongs to another one: arguments = @Argument(name = "x-ttl", value = "1").
+  const inner = (/^@[\w.]+\s*\((.*)/s.exec(annotation)?.[1] ?? '').replace(/@[\w.]+\s*\([^()]*\)/g, '')
   return /(?:^|\b(?:topic|value|name)\s*=)\s*("(?:[^"\\]|\\.)*"|[\w.]+(?=\s*[,)]))/.exec(inner)?.[1] ?? ''
 }
 
@@ -100,8 +114,8 @@ export function listening(program: Program): Listening[] {
       for (const a of [...own.filter((x) => x.name in LISTENERS), ...onClass.filter((x) => handles(x))]) {
         const handlers = onClass.includes(a) ? cls.methods.filter((m) => m.hasBody && handles(a, program.effectiveAnnotations(m.annotations, cls))) : []
         const bindings = (a.args.bindings ?? []).flatMap((raw) => {
-          const exchange = /@Exchange\b.*/s.exec(raw)?.[0]
-          const keys = /\bkey\s*=\s*(\{[^}]*\}|"(?:[^"\\]|\\.)*"|[\w.]+)/.exec(raw)?.[1]
+          const exchange = nested(raw, 'Exchange')
+          const keys = /\bkey\s*=\s*(\{(?:"(?:[^"\\]|\\.)*"|[^"}])*\}|"(?:[^"\\]|\\.)*"|[\w.]+)/.exec(raw)?.[1]
           return exchange ? [{ exchange: inside(exchange), keys: keys?.match(VALUE) ?? [] }] : []
         })
         out.push({ method, cls, broker: a.name, sources: sources(a), patterns: a.args.topicPattern ?? [], bindings, oneOfSeveral: handlers.length > 1 })

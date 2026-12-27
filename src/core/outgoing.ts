@@ -61,12 +61,13 @@ export function httpMethodIn(call: CallData): string | undefined {
 }
 
 const MAX_TARGET = 160
-/** A variable by itself says something only if it is called after an address or a queue, unlike "request" and "message". */
+/** A variable by itself says something only if it is called after an address or a queue, unlike "request" and "message". A property always does. */
 const TELLING = /ur[il]|address|endpoint|host|path|topic|queue|channel|exchange|destination|binding|routing/i
 /** An address or the name of a queue: what is not known in it stays as "${name}" or "{}". Empty when nothing is known. */
 export function targetText(program: Program, raw: string, from: ClassInfo): string {
+  let known = !raw.includes('${')
   const text = program
-    .valueText(raw, from)
+    .valueText(raw, from, () => (known = false))
     .replace(/%\d*\$?[a-z]|\$\{\.\.\.\}/g, '{}')
     .replace(/\$\{this\./g, '${')
     // The first of the values that a variable may have.
@@ -75,7 +76,7 @@ export function targetText(program: Program, raw: string, from: ClassInfo): stri
     .replace(/\s+/g, ' ')
     .trim()
   const [, alone] = /^\$\{([^}]*)\}$/.exec(text) ?? []
-  return /^(?:\{\})*$/.test(text) || (alone !== undefined && !TELLING.test(alone)) ? '' : text.slice(0, MAX_TARGET)
+  return /^(?:\{\})*$/.test(text) || (alone !== undefined && !known && !TELLING.test(alone)) ? '' : text.slice(0, MAX_TARGET)
 }
 
 const CLIENT_METHODS: Record<string, string> = {
@@ -98,8 +99,10 @@ const isRetrofit = (cls: ClassInfo, a: AnnotationData): boolean => Object.hasOwn
 const isExchange = (a: AnnotationData): boolean => a.name.endsWith('Exchange') && Object.hasOwn(CLIENT_METHODS, a.name)
 
 /** An interface that Spring implements by calling another service. */
-export function isClient(cls: ClassInfo, annotations: AnnotationData[]): boolean {
-  return cls.kind === 'interface' && (annotations.some((a) => a.name === 'FeignClient' || a.name === 'HttpExchange') || cls.methods.some((m) => m.annotations.some((a) => isExchange(a) || isRetrofit(cls, a))))
+export function isClient(program: Program, cls: ClassInfo): boolean {
+  if (cls.kind !== 'interface') return false
+  if (program.effectiveAnnotations(cls.annotations, cls).some((a) => a.name === 'FeignClient' || a.name === 'HttpExchange')) return true
+  return program.lineage(selfType(cls)).some(({ cls: c }) => c?.methods.some((m) => m.annotations.some((a) => isExchange(a) || isRetrofit(c, a))))
 }
 
 const textIn = (a: AnnotationData | undefined, ...names: string[]): string => {
@@ -116,8 +119,8 @@ export function clientRequest(program: Program, cls: ClassInfo, method: MethodIn
   return [verb, `${service}${path === '/' && service ? '' : path}`].filter(Boolean).join(' ')
 }
 
-/** `service` is a name or the start of an address. */
-export function clientAddress(program: Program, cls: ClassInfo, method: MethodInfo): { verb?: string; service: string; path: string } {
+/** `service` is the name or the start of an address; with an address, there may be a name as well. */
+export function clientAddress(program: Program, cls: ClassInfo, method: MethodInfo): { verb?: string; service: string; name?: string; path: string } {
   const feign = program.effectiveAnnotations(cls.annotations, cls).find((a) => a.name === 'FeignClient')
   const wanted = signatureOf(program, method, undefined)
   // The mapping may be on an interface that the client extends, which can be shared with the controller.
@@ -137,7 +140,7 @@ export function clientAddress(program: Program, cls: ClassInfo, method: MethodIn
   // Such a method may ask for another address than the rest of its interface.
   // Without a path of its own, Retrofit gets the address as an argument.
   if (own.includes('://') || (!own && mapping && Object.hasOwn(RETROFIT, mapping.name))) return { ...(verb ? { verb } : {}), service: own, path: '' }
-  const path = `${prefix && !prefix.startsWith('/') && !prefix.includes('://') ? '/' : ''}${prefix}/${own}`.replace(/(?<!:)\/+/g, '/').replace(/(.)\/$/, '$1')
-  const service = textIn(feign, 'url') || textIn(feign, 'name', 'value')
-  return { ...(verb ? { verb } : {}), service, path }
+  const path = `${prefix && !prefix.startsWith('/') && !/^\$\{|:\/\//.test(prefix) ? '/' : ''}${prefix}/${own}`.replace(/(?<!:)\/+/g, '/').replace(/(.)\/$/, '$1')
+  const [url, name] = [textIn(feign, 'url'), textIn(feign, 'name', 'value')]
+  return { ...(verb ? { verb } : {}), service: url || name, ...(url && name ? { name } : {}), path }
 }

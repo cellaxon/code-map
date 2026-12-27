@@ -252,3 +252,28 @@ it('does not offer a default method that every implementation replaces', async (
   const { summary } = await analyzeAt(tempProject({ 'src/a/M.java': mapper, 'src/a/Port.java': port, 'src/a/P.java': 'package a; class P implements Port { public int one() { return 1; } }' }).root)
   expect(summary.gaps.entryCandidates.map((c) => c.method)).toEqual(['two'])
 })
+
+const jobs = async (config: string, ...names: string[]) => (await analyzeAt(tempProject({ 'src/a/M.java': mapper, 'src/a/C.java': ['package a;', ...names.map((n) => `class ${n} implements Job { M m; public void execute(JobExecutionContext c) { m.read(); } }`), config].join('\n') }).root)).summary.endpoints.map((e) => e.path)
+it('tells the time of a job from the parameter of a bean', async () => {
+  expect(await jobs('@Configuration class Q { @Bean JobDetail job() { return JobBuilder.newJob(A.class).build(); } @Bean Trigger t(JobDetail job, @Value("${jobs.cron}") String cron) { return TriggerBuilder.newTrigger().forJob(job).withSchedule(CronScheduleBuilder.cronSchedule(cron)).build(); } }', 'A')).toEqual(['A.execute (Quartz; cron ${jobs.cron})'])
+})
+
+it('gives no time to a job that has none', async () => {
+  expect(await jobs('class Q { void s(Scheduler s) { s.scheduleJob(newJob(A.class).build(), newTrigger().withSchedule(cronSchedule("0 2 * * * ?")).build()); s.addJob(newJob(B.class).storeDurably().build(), true); } }', 'A', 'B')).toEqual(['A.execute (Quartz; cron 0 2 * * * ?)', 'B.execute (Quartz)'])
+})
+
+it('says nothing about a time that the code does not tell', async () => {
+  expect(await jobs('class Q { void s(Scheduler s, Props p) { s.scheduleJob(newJob(A.class).build(), newTrigger().withSchedule(cronSchedule(p.getCron())).build()); } }', 'A')).toEqual(['A.execute (Quartz)'])
+  expect(await jobs('class Q { void s(Scheduler s, String expr) { s.scheduleJob(newJob(A.class).build(), newTrigger().withSchedule(cronSchedule(expr)).build()); } }', 'A')).toEqual(['A.execute (Quartz)'])
+})
+
+it('finds a job by the name of its bean', async () => {
+  const t = (q: string) => `@Bean Trigger t(@Qualifier("${q}") JobDetail job) { return newTrigger().forJob(job).withSchedule(cronSchedule("0 0 1 * * ?")).build(); }`
+  expect(await jobs(`@Configuration class Q { @Bean("cleanup") JobDetail make() { return newJob(A.class).build(); } ${t('other')} }`, 'A')).toEqual(['A.execute (Quartz)'])
+  expect(await jobs(`@Configuration class Q { @Bean("cleanup") JobDetail make() { return newJob(A.class).build(); } @Bean JobDetail b() { return newJob(B.class).build(); } ${t('cleanup')} }`, 'A', 'B')).toEqual(['A.execute (Quartz; cron 0 0 1 * * ?)', 'B.execute (Quartz)'])
+  expect(await jobs('@Configuration class Q { @Bean JobDetail a() { return newJob(A.class).build(); } @Bean Trigger t() { return newTrigger().forJob(this.a()).withSchedule(cronSchedule("0 0 1 * * ?")).build(); } }', 'A')).toEqual(['A.execute (Quartz; cron 0 0 1 * * ?)'])
+})
+
+it('reads an interval that is a long', async () => {
+  expect(await jobs('class Q { void s(Scheduler s) { s.scheduleJob(newJob(A.class).build(), newTrigger().withSchedule(simpleSchedule().withIntervalInMilliseconds(5_000L)).build()); } }', 'A')).toEqual(['A.execute (Quartz; every 5000 ms)'])
+})

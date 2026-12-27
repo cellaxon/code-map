@@ -106,3 +106,13 @@ it('follows what an answer of Retrofit is used for', async () => {
   expect(a.summary.gaps.uncertain).toEqual([])
   expect(a.summary.endpoints[0]?.data).toBe(true)
 })
+
+it('shows the name of a property, whatever it is called', async () => {
+  const a = await analyze(controller('rest.getForObject(stockUrl, String.class); kafka.send(topic, id);', '@Value("${services.stock}") String stockUrl; @Value("${app.orders}") String topic; RestTemplate rest; KafkaTemplate<String, String> kafka;'))
+  expect(ends(a)).toEqual(['RestTemplate.getForObject | GET ${services.stock}', 'KafkaTemplate.send | ${app.orders} | message'])
+})
+
+it('knows a client by what it inherits', async () => {
+  const a = await analyze('import retrofit2.http.GET;', 'interface BaseStock { @GET("items/{id}") Call<Order> find(@Path("id") String id); } interface Stock extends BaseStock { }', controller('stock.find(id);', 'Stock stock;'))
+  expect(a.summary.gaps.uncertain).toEqual([]); expect(ends(a)).toEqual(['Stock.find | GET /items/{id}'])
+})

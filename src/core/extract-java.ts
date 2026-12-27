@@ -11,7 +11,7 @@ import type {
   MethodData,
   ParamData,
 } from './model'
-import { ALTERNATIVE } from './sql-tables'
+import { ALTERNATIVE, CONFIGURED } from './sql-tables'
 
 /** Without a prototype: looking up a Java name such as "toString" must not find a method of Object. */
 const nameTable = <T = string>(): Record<string, T> => Object.create(null) as Record<string, T>
@@ -241,7 +241,11 @@ function declareClass(n: Node, outer: string | undefined, data: JavaFileData): v
     if (c.type !== 'super_interfaces' && c.type !== 'extends_interfaces') continue
     for (const list of kids(c)) cls.interfaces.push(...kids(list).map((t) => t.text))
   }
-  for (const p of paramsOf(n.childForFieldName('parameters'))) cls.fields[p.name] = p.type // record components
+  // record components
+  for (const p of paramsOf(n.childForFieldName('parameters'))) {
+    cls.fields[p.name] = p.type
+    if (p.value) (cls.values ??= nameTable())[p.name] = p.value
+  }
   const body = n.childForFieldName('body')
   const relate = (m: Node, annotations: AnnotationData[], name: string, type: string): void => {
     const kind = annotations.find((a) => RELATIONS.has(a.name))?.name
@@ -340,6 +344,7 @@ class BodyExtractor {
   constructor(params: ParamData[], private ret: string) {
     this.locals = params.map(({ name, type }) => ({ name, type }))
     this.scopes = [new Map(params.map((p, i) => [p.name, i]))]
+    params.forEach((p, i) => p.value && this.texts.set(i, p.value.replaceAll('${', CONFIGURED)))
   }
 
   run(body: Node | null): Pick<MethodData, 'calls' | 'locals' | 'returns'> & { inPlace: InPlace } {
@@ -641,7 +646,7 @@ class BodyExtractor {
     else if (call.name === 'append') this.append(obj, args[0])
     const to = args[0] && obj && SENDING.test(call.name) ? this.sent(call.name, args[0]) : undefined
     if (to) call.to = to
-    if (to?.text && args[1] && args.length > 2 && call.name.startsWith('convert')) to.key = this.textOf(args[1])
+    if (to?.text && args[1] && args.length > 2) to.key = this.textOf(args[1])
     if (args[0] && SETTING_UP.test(call.name)) call.text = args[0].type.endsWith('integer_literal') ? args[0].text : this.textOf(args[0])
     return { k: 'call', i }
   }

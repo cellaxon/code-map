@@ -78,14 +78,14 @@ export class Onward {
   }
 
   client(cls: ClassInfo, decl: MethodInfo): Next[] {
-    const { verb, service, path } = clientAddress(this.program, cls, decl)
-    return this.request(verb, service, path, cls)
+    const { verb, service, name, path } = clientAddress(this.program, cls, decl)
+    return this.request(verb, service, path, cls, name)
   }
 
   // --- requests --------------------------------------------------------------------------------------------
 
   /** Only a controller of another module is meant: a service does not call itself this way, but may well have the same path. */
-  private request(verb: string | undefined, name: string, address: string, from: ClassInfo): Next[] {
+  private request(verb: string | undefined, name: string, address: string, from: ClassInfo, called = ''): Next[] {
     if (this.modules.size < 2 && this.modules.has(moduleOf(from))) return []
     const whole = /^(?:\w+:\/\/|\$?\{)/.test(name) ? `${name}${address}` : address
     const [, host, rest] = /^\w+:\/\/([^/]*)(.*)$/s.exec(whole) ?? /^(\$?\{[^}]*\})(\/.*)$/s.exec(whole) ?? ['', name, whole]
@@ -94,12 +94,14 @@ export class Onward {
     const module = moduleOf(from)
     const others = (this.byPath().get(key) ?? []).filter((h) => moduleOf(h.controller) !== module && (!verb || h.http === verb || h.http === 'ANY'))
     // The name of a service is often that of its folder.
-    const service = host && !/[{}$]|^localhost|^[\d.:]+$/.test(host) ? serviceKey(host.replace(/:\d+$/, '')) : ''
-    const named = service && [...this.modules].some((m) => serviceKey(m) === service)
-    const found = named ? others.filter((h) => serviceKey(moduleOf(h.controller)) === service) : others
+    const domain = host && !/[{}$]|^localhost|^[\d.:]+$/.test(host) ? host.replace(/:\d+$/, '') : ''
+    const service = [called, domain.replace(/\..*/s, '')].map((n) => (/[{}$]/.test(n) ? '' : serviceKey(n))).find((n) => n && [...this.modules].some((m) => serviceKey(m) === n))
+    // "api.partner.example" is not a part of this project, whatever its paths are.
+    if (!service && domain.includes('.') && !/\.(?:svc|internal|local|localhost)$/.test(domain)) return []
+    const found = service ? others.filter((h) => serviceKey(moduleOf(h.controller)) === service) : others
     const [first] = found
     // With several, nothing tells which one it is.
-    return first && new Set(found.map((h) => h.method)).size === 1 ? [{ method: this.versionOf(first.method, first.controller), note: 'handledHere' }] : []
+    return first && new Set(found.map((h) => `${h.controller.id}>${h.method.id}`)).size === 1 ? [{ method: this.versionOf(first.method, first.controller), note: 'handledHere' }] : []
   }
 
   private byPath(): Map<string, Handler[]> {
@@ -117,10 +119,12 @@ export class Onward {
   private message({ api, to, key }: Extract<Terminal, { kind: 'external' }>, from: ClassInfo): Next[] {
     const broker = BROKERS.find(([type]) => type.test(api))?.[1]
     const name = broker && to ? this.program.configuredText(to, from) : null
-    if (!broker || !name) return []
+    if (!broker || name === null) return []
     const direct = this.receivers(broker, name)
     if (broker !== 'RabbitListener' || key === undefined) return this.toListeners(direct)
     const routing = this.program.configuredText(key, from)
+    // The exchange without a name takes the key for the name of a queue.
+    if (!name) return routing ? this.toListeners(this.receivers(broker, routing)) : []
     const bound = (this.bindings ??= this.findBindings()).filter((b) => b.exchange === name && (b.key == null || routing === null || takes(b.key, routing)))
     const sure = bound.every((b) => b.key === undefined || (b.key !== null && routing !== null))
     const listeners = bound.flatMap((b) => (b.listener ? [b.listener] : b.queue ? this.receivers(broker, b.queue) : []))
@@ -188,29 +192,33 @@ export class Onward {
 
   /** The name that a queue or an exchange has, which a bean method makes. */
   private namedBeans(): (e: Expr | undefined, m: MethodInfo, kind: 'Queue' | 'Exchange') => string | null {
-    const made: { kind: string; bean: string; owner: ClassInfo; name: string | null }[] = []
-    for (const owner of this.program.classes) {
-      for (const m of owner.methods) {
-        const kind = /(Queue|Exchange)$/.exec(m.ret)?.[1]
-        const bean = kind && m.annotations.find((a) => a.name === 'Bean')
-        if (!kind || !bean) continue
-        const text = m.calls.find((c) => c.text !== undefined)?.text
-        const given = (bean.args.name ?? bean.args.value ?? []).map((n) => n.replace(/"/g, ''))
-        for (const name of given.length ? given : [m.name]) made.push({ kind, bean: name, owner, name: text === undefined ? null : this.program.configuredText(text, owner) })
-        if (given.length) made.push({ kind, bean: `${m.name}()`, owner, name: made.at(-1)?.name ?? null })
+    const { program } = this
+    const made: { kind: string; method: MethodInfo; beans: string[]; name: string | null }[] = []
+    for (const owner of program.classes) {
+      for (const method of owner.methods) {
+        const kind = /(Queue|Exchange)$/.exec(method.ret)?.[1]
+        if (!kind || !method.annotations.some((a) => a.name === 'Bean')) continue
+        // new Queue("mail"), QueueBuilder.durable("mail"), ExchangeBuilder.topicExchange("orders").durable(true)
+        const names = kind === 'Queue' ? /^(?:<init>|durable|nonDurable)$/ : /^(?:<init>|\w+Exchange)$/
+        const text = method.calls.find((c) => c.text !== undefined && names.test(c.name))?.text
+        made.push({ kind, method, beans: program.beanNames(method), name: text === undefined ? null : program.configuredText(text, owner) })
       }
     }
-    const find = (kind: string, bean: string, from: ClassInfo): string | null | undefined => {
-      const all = made.filter((b) => b.kind === kind && (b.bean === bean || b.bean === `${bean}()`))
-      return (all.find((b) => b.owner === from) ?? (all.length === 1 ? all[0] : undefined))?.name
+    const find = (kind: string, from: ClassInfo, is: (b: (typeof made)[number]) => boolean): string | null | undefined => {
+      const all = made.filter((b) => b.kind === kind && is(b))
+      return (all.find((b) => b.method.owner === from) ?? (all.length === 1 ? all[0] : undefined))?.name
     }
     const nameOf = (e: Expr | undefined, m: MethodInfo, kind: 'Queue' | 'Exchange', depth = 0): string | null => {
-      if (e?.k === 'call') return (!m.calls[e.i]?.obj && find(kind, m.calls[e.i]?.name ?? '', m.owner)) || null
+      if (e?.k === 'call') {
+        const { obj, name } = m.calls[e.i] ?? {}
+        return ((!obj || obj.k === 'this') && find(kind, m.owner, (b) => b.method.name === name)) || null
+      }
       if (e?.k !== 'local' || depth > 5) return null
       const p = m.params[e.i]
       if (!p) return nameOf(m.locals[e.i]?.init, m, kind, depth + 1)
-      const named = find(kind, p.bean?.replace(/"/g, '') ?? p.name, m.owner)
-      const only = made.filter((b) => b.kind === kind)
+      const asked = program.askedBean(p, m.owner)
+      const named = find(kind, m.owner, (b) => b.beans.includes(asked ?? p.name))
+      const only = asked === undefined ? made.filter((b) => b.kind === kind) : []
       // Spring takes the only one there is, whatever the parameter is called.
       return named ?? (only.length === 1 ? (only[0]?.name ?? null) : null)
     }

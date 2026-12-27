@@ -29,6 +29,9 @@ async function update(full: boolean): Promise<Overview> {
 async function handle({ method, params }: WorkerRequest): Promise<WorkerRequests[keyof WorkerRequests]['result']> {
   if (method === 'refresh') return refresh((params as { full: boolean }).full)
   if (!analysis) await refresh(false)
+  const isChange = method === 'confirm' || method === 'check' || method === 'uncheck'
+  // What is about to be changed may have been changed a moment ago.
+  if (isChange) await last
   const a = analysis as unknown as Analysis
   if (method === 'locate') return knownFile(a, params)
   if (method === 'methodAt') {
@@ -38,7 +41,7 @@ async function handle({ method, params }: WorkerRequest): Promise<WorkerRequests
   if (method === 'entryMethods') return a.entryMethods((params as { file: string }).file)
   const result = await answer(a, method, params)
   // The view asks for the map right after changing a record.
-  if (method === 'confirm' || method === 'check' || method === 'uncheck') await refresh(false)
+  if (isChange) await refresh(false)
   return result
 }
 

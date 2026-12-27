@@ -37,7 +37,7 @@ export function answer(a: Analysis, method: AnalysisMethod, params: Params): Req
       confirmRecord(a, String(params.id))
       return null
     case 'check':
-      checkGap(a, { ...knownFile(a, params), note: String(params.note ?? ''), ...(params.label === undefined ? {} : { label: String(params.label) }) })
+      checkGap(a, { ...knownFile(a, params), note: String(params.note ?? ''), ...(params.label === undefined || params.label === null ? {} : { label: String(params.label) }) })
       return null
     case 'uncheck':
       uncheckGap(a, String(params.id))

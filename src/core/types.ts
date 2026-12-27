@@ -145,6 +145,8 @@ export interface UncertainItem {
   also?: { file: string; line: number }[]
   /** The others are on the same bean, so that one link settles all of them. */
   sameBean?: true
+  /** It is about a class, not about a place in a method, so nobody can note that it needs nothing. */
+  ofClass?: true
 }
 export interface UnusedStatement {
   statement: string

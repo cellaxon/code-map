@@ -124,3 +124,65 @@ it('does not ask who calls a method that reaches data only through another servi
   const a = await analyze({ ...caller('@FeignClient("stock") interface Stock { @PostMapping("/api/take") void take(String id); }', 'id.trim();'), 'order/src/main/java/order/Client.java': `package order; ${client}`, ...service('stock', '/take') })
   expect(a.summary.gaps.entryCandidates).toEqual([])
 })
+
+const feignOf = (at: string): Record<string, string> => caller(`@FeignClient(${at}) interface Stock { @PostMapping("/api/items/{id}/take") void take(@PathVariable String id); }`)
+const on = (listens: string): string => `@Component class On { M m; ${listens} void on(String s) { m.read(); } }`
+const rabbit = async (listens: string, body: string, members = ''): Promise<string[]> => next(await one(listens, api(body, `RabbitTemplate rabbit; ${members}`)))
+
+it('tells the queue of a listener from its exchange', async () => {
+  const l = on('@RabbitListener(bindings = @QueueBinding(value = @Queue(durable = "false"), exchange = @Exchange(value = "orders", type = "topic"), key = "order.paid"))')
+  expect(await rabbit(l, 'rabbit.convertAndSend("orders", "order.cancelled", id);')).toEqual([])
+  const r = on('@RabbitListener(bindings = @QueueBinding(exchange = @Exchange(type = "fanout"), value = @Queue(name = "q")))')
+  expect(await rabbit(r, 'rabbit.convertAndSend("q", "x", id);')).toEqual(['On.on (received)'])
+})
+
+it('reads the name of an exchange from its builder', async () => {
+  const l = `${on('@RabbitListener(queues = "mail")')} @Configuration class Config { @Bean Queue q() { return QueueBuilder.durable("mail").build(); } @Bean TopicExchange orders() { return ExchangeBuilder.topicExchange("orders").durable(true).build(); } @Bean Binding b(Queue q, TopicExchange orders) { return BindingBuilder.bind(q).to(orders).with("order.paid"); } }`
+  expect(await rabbit(l, 'rabbit.convertAndSend("orders", "order.paid", id);')).toEqual(['On.on (received)'])
+})
+
+it('takes several keys, also from the configuration', async () => {
+  const l = on('@RabbitListener(bindings = @QueueBinding(value = @Queue("audit"), exchange = @Exchange(value = "orders", type = "topic"), key = {"${orders.key}", "order.#"}))')
+  expect(await rabbit(l, 'rabbit.convertAndSend("orders", "order.eu", id);')).toEqual(['On.on (received)'])
+  expect(await rabbit(l, 'rabbit.convertAndSend("orders", k, id);', '@Value("${orders.key}") String k;')).toEqual(['On.on (received)'])
+})
+
+it('knows a client by its name when its address is configured', async () => {
+  expect(next(await analyze({ ...feignOf('name = "stock", url = "${stock.url}"'), ...service('stock', '/other'), ...service('archive', '/items/{id}/take') }))).toEqual([])
+  const both = await analyze({ ...feignOf('name = "stock", url = "http://localhost:80"'), ...service('stock', '/items/{id}/take'), ...service('archive', '/items/{id}/take') })
+  expect(both.flow(both.summary.endpoints.find((e) => e.path === '/go')?.id ?? '').nodes.some((n) => n.file.startsWith('stock/'))).toBe(true)
+})
+
+it('does not choose between two services that share a controller', async () => {
+  const mod = (n: string) => ({ [`${n}/src/main/java/${n}/A.java`]: `package ${n}; import common.BaseApi; @RestController @RequestMapping("/api") class ${n}Api extends BaseApi { protected void handle(String id) { } }` })
+  expect(next(await analyze({ 'common/src/main/java/common/BaseApi.java': 'package common; public abstract class BaseApi { @PostMapping("/items/{id}/take") public void run(String id) { handle(id); } protected abstract void handle(String id); }', ...mod('stock'), ...mod('archive'), ...caller('', 'web.post().uri("/api/items/{id}/take", id).retrieve();', 'WebClient web;') }))).toEqual([])
+})
+
+it('does not take the address of someone else for a service of the project', async () => {
+  expect(next(await analyze({ ...caller('', 'rest.postForObject("https://api.stripe.com/api/charges", null, String.class);', 'RestTemplate rest;'), ...service('billing', '/charges') }))).toEqual([])
+})
+
+it('follows a plain message, and one to a queue without an exchange', async () => {
+  const l = on('@RabbitListener(bindings = @QueueBinding(value = @Queue("mail"), exchange = @Exchange("orders"), key = "order.paid"))')
+  expect(await rabbit(l, 'rabbit.send("orders", "order.paid", null);')).toEqual(['On.on (received)'])
+  expect(await rabbit(l, 'rabbit.convertAndSend("", "mail", id);')).toEqual(['On.on (received)'])
+})
+
+it('reads the address of a client from the configuration', async () => {
+  const a = await analyze({ ...caller('@HttpExchange("${stock.url}") interface Stock { @PostExchange("/api/items/{id}/take") void take(@PathVariable String id); }'), ...service('stock', '/items/{id}/take') })
+  expect(a.flow(a.summary.endpoints.find((e) => e.path === '/go')?.id ?? '').nodes.find((n) => n.kind === 'external')?.sub).toBe('POST ${stock.url}/api/items/{id}/take')
+  expect(next(a)).toEqual(['Api.run (handledHere)'])
+})
+
+it('reads a name that a record is given', async () => {
+  const a = await one(on('@KafkaListener(topics = "${shop.topic}")'), '@RestController record OrderApi(KafkaTemplate<String, String> kafka, @Value("${shop.topic}") String topic) { @GetMapping("/go") void go(String id) { kafka.send(topic, id); } }')
+  expect(next(a)).toEqual(['On.on (received)'])
+})
+
+it('finds a queue by the name of its bean', async () => {
+  const l = (q: string, b: string) => `${on('@RabbitListener(queues = "mail")')} class Names { static final String MAILS = "mails"; } @Configuration class Config { @Bean(${q}) Queue mailQueue() { return QueueBuilder.durable("mail").build(); } @Bean TopicExchange orders() { return new TopicExchange("orders"); } ${b} }`
+  const send = 'rabbit.convertAndSend("orders", "mail", id);'
+  expect(await rabbit(l('"mails"', '@Bean Binding b(Queue q, TopicExchange orders) { return BindingBuilder.bind(q).to(orders).with("mail"); }'), send)).toEqual(['On.on (received)'])
+  expect(await rabbit(l('Names.MAILS', '@Bean Queue x() { return new Queue("x"); } @Bean Binding b(@Qualifier(Names.MAILS) Queue q, TopicExchange orders) { return BindingBuilder.bind(q).to(orders).with("mail"); }'), send)).toEqual(['On.on (received)'])
+  expect(await rabbit(l('"mails"', '@Bean Binding b() { return BindingBuilder.bind(this.mailQueue()).to(this.orders()).with("mail"); }'), send)).toEqual(['On.on (received)'])
+})

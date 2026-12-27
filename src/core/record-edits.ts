@@ -15,6 +15,7 @@ import {
   updateRecords,
   WHO_CALLS,
   type CheckedRecord,
+  type CodeRecord,
   type EntryRecord,
   type EntryType,
   type LinkRecord,
@@ -180,7 +181,9 @@ function addChecked(a: Analysis, m: MethodInfo, line: number, about: string[], n
   }
   // What was said about the same place before is about code that has changed since.
   const outdated = new Set(a.records.filter((r) => r.type === 'checked' && r.status === 'stale' && r.method === m.id && r.line === line).map((r) => r.id))
-  updateRecords(a.root, (entries) => [...entries.filter((e) => !outdated.has(e.id)), record])
+  // The same may be said twice before the code is analysed again.
+  const isSame = (e: CodeRecord): boolean => e.type === 'checked' && e.method === m.id && e.line === line && e.about.join() === about.join()
+  updateRecords(a.root, (entries) => [...entries.filter((e) => !outdated.has(e.id) && !isSame(e)), record])
   return record
 }
 

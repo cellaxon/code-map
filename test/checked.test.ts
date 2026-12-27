@@ -118,3 +118,17 @@ it('takes the word of a person for one gap, without a reason, and takes it back'
   const { id } = addLink(c, { fromClass: 'C', fromMethod: 'a', line: 9, toClass: 'Mail', toMethod: 'send', note: 'x' })
   expect(() => uncheckGap(c, id)).toThrow('noRecord')
 })
+
+it('takes the same answer once', async () => {
+  const { root } = tempProject({ 'src/a/M.java': 'package a; @Mapper interface M { @Select("select 1 from t") int read(); }', 'src/a/L.java': 'package a; class L { M m; void old() { m.read(); } }' })
+  const a = await analyzeAt(root); const c = a.graph.gaps.entryCandidates[0]!
+  checkGap(a, { file: c.file, line: c.line, note: '' }); checkGap(a, { file: c.file, line: c.line, note: '' })
+  const b = await analyzeAt(root); expect(b.records).toHaveLength(1)
+  uncheckGap(b, b.records[0]!.id); expect((await analyzeAt(root)).graph.gaps.entryCandidates).toHaveLength(1)
+})
+
+it('tells the gaps that nobody can answer', async () => {
+  const a = await analyzeAt(tempProject({ 'src/a/M.java': 'package a; @Mapper interface M { @Select("select 1 from t") int read(); }', 'src/a/O.java': 'package a; public class Form { String id; }', 'src/b/O.java': 'package b; public class Form { String id; }', 'src/w/C.java': 'package w; import a.*; import b.*; @RestController class C { @PostMapping("/x") void x(@RequestBody Form f) { } }',
+    'src/k/K.java': 'package k; @RestController class K { Om om; @GetMapping("/k") void k() { om.selectByPrimaryKey(1); } }', 'src/k/Om.java': 'package k;\n@Mapper interface Om extends tk.mybatis.mapper.common.Mapper<Order> {}' }).root)
+  expect(a.graph.gaps.uncertain.map((u) => [u.note, u.ofClass])).toEqual([['sqlNotFound', true], ['ambiguousClass', true]])
+})

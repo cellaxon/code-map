@@ -1,6 +1,7 @@
 import type { AnnotationData, ClassData, InPlace, JavaFileData, MapperFileData, MethodData, StatementData } from './model'
 import { plusOf, type Plus } from './mybatis-plus'
 import { isClient } from './outgoing'
+import { CONFIGURED } from './sql-tables'
 import { parseType, simpleTypeName, type TypeText } from './type-text'
 
 export interface MethodInfo extends MethodData {
@@ -467,6 +468,18 @@ export class Program {
     return /^[A-Z]{2}/.test(cls.name) ? cls.name : cls.name.charAt(0).toLowerCase() + cls.name.slice(1)
   }
 
+  /** The names of the bean that a method makes. */
+  beanNames(m: MethodInfo): string[] {
+    const args = this.effectiveAnnotations(m.annotations, m.owner).find((a) => a.name === 'Bean')?.args
+    const given = (args?.name ?? args?.value ?? []).map((n) => n.replace(/"/g, ''))
+    return given.length ? given : [m.name]
+  }
+
+  /** The bean that a parameter asks for by name. */
+  askedBean(p: { bean?: string }, from: ClassInfo): string | undefined {
+    return p.bean === undefined ? undefined : this.withConstants(p.bean, from).replace(/"/g, '')
+  }
+
   /** The source text of an annotation value, with constants replaced by their text: `Api.BASE + "/x"` as `"/api/x"`. */
   withConstants(raw: string, from: ClassInfo): string {
     if (PLAIN.test(raw) || !CONSTANT_EXPRESSION.test(raw)) return raw
@@ -506,7 +519,7 @@ export class Program {
       }
       if (out.length > MAX_SQL) return ''
     }
-    return out
+    return out.replaceAll(CONFIGURED, '${')
   }
 
   /** The same as `valueText`, or null when a part of it is known only while the program runs. */
@@ -519,7 +532,7 @@ export class Program {
 
   /** A text in which a field that Spring fills from the configuration stands for what it looks up: "${shop.url}/items". */
   valueText(raw: string, from: ClassInfo, onUnknown?: () => void): string {
-    return this.sqlText(raw, from, 0, (part) => {
+    const text = this.sqlText(raw, from, 0, (part) => {
       const name = part.replace(/\s+/g, '').replace(/^this\./, '')
       const owner = PLAIN_NAME.test(name) ? this.fieldOwner(from, name)?.cls : undefined
       const value = owner?.values && Object.hasOwn(owner.values, name) ? owner.values[name] : undefined
@@ -527,6 +540,7 @@ export class Program {
       onUnknown?.()
       return `\${${part}}`
     })
+    return raw.includes(CONFIGURED) ? placeholders(text) : text
   }
 
   private constant(name: string, from: ClassInfo): { raw: string; owner: ClassInfo } | null {
@@ -634,7 +648,7 @@ export class Program {
   private computeRole(cls: ClassInfo): Role {
     const has = (...names: string[]): boolean => this.hasAnnotation(cls, ...names)
     if (has('RestController', 'Controller')) return 'controller'
-    if (isClient(cls, this.effectiveAnnotations(cls.annotations, cls)) && (has('FeignClient') || !this.implementersOf(cls).length)) return 'external'
+    if (isClient(this, cls) && (has('FeignClient') || !this.implementersOf(cls).length)) return 'external'
     if (cls.kind === 'interface' && ((has('Mapper') && !isConverter(cls)) || this.namespaces.has(cls.fqn) || cls.methods.some((m) => m.annotations.some((a) => SQL_ANNOTATIONS[a.name])))) return 'mapper'
     if (cls.kind === 'interface' && this.plus(selfType(cls))?.kind === 'mapper') return 'mapper'
     if (this.repositoryEntity(cls)) return 'repository'

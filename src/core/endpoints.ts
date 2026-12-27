@@ -57,7 +57,7 @@ function mappingOf(annotations: AnnotationData[]): Mapping | null {
 export function findEndpoints(program: Program): Handler[] {
   const out: Handler[] = []
   for (const cls of program.classes) {
-    if (cls.kind !== 'class' || cls.abstract || program.role(cls) !== 'controller') continue
+    if ((cls.kind !== 'class' && cls.kind !== 'record') || cls.abstract || program.role(cls) !== 'controller') continue
     out.push(...controllerEndpoints(program, cls))
   }
   return out.sort((a, b) => a.path.localeCompare(b.path, 'en') || a.http.localeCompare(b.http, 'en') || (a.id < b.id ? -1 : 1))
