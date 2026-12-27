@@ -50,8 +50,8 @@ message, or right-click any method in a Java file.
 | Transactions | `@Transactional` on methods and classes, shown on each step |
 | Data access | MyBatis XML and annotations, MyBatis-Plus, Spring Data repositories, `JdbcTemplate`, `EntityManager` |
 | Tables | Names in the SQL and JPQL of the above, of entities, and those JPA changes through cascades, join tables and collections; no columns |
-| Requests to other services | `@FeignClient`, `@HttpExchange`, `RestTemplate`, `RestClient`, `WebClient`, Retrofit, the HTTP clients of Java and Apache, OkHttp. A request goes on to the controller of another module when exactly one matches its method, path and service name |
-| Messages sent | Kafka, RabbitMQ, JMS, SQS, SNS, RocketMQ, Redis, WebSocket, Spring Cloud Stream, mail. Kafka, RabbitMQ, JMS, SQS and Pulsar messages go on to their listeners in the project when the source tells the name of the queue or topic |
+| Requests to other services | `@FeignClient`, `@HttpExchange`, `RestTemplate`, `RestClient`, `WebClient`, Retrofit, the HTTP clients of Java and Apache, OkHttp. A request goes on to the controller of another module when exactly one matches its method and path. The name of the service decides where a module has that name, and a request to another domain does not go on |
+| Messages sent | Kafka, RabbitMQ, JMS, SQS, SNS, Pulsar, RocketMQ, Redis, WebSocket, Spring Cloud Stream, mail. Kafka, RabbitMQ, JMS, SQS and Pulsar messages go on to their listeners in the project when the source tells the name of the queue or topic |
 | Not on its own | Aspects, functional routes, events published by a library |
 | Not supported | Kotlin and Groovy sources, frameworks other than Spring |
 

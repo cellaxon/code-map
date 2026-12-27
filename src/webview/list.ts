@@ -61,6 +61,7 @@ export class ListView {
   private readonly filter: HTMLInputElement
   private readonly chips: HTMLElement
   private readonly list = h('div', { id: 'list' })
+  private gapContent = ''
 
   constructor(private readonly o: ListOptions) {
     const { t, saved } = o
@@ -133,10 +134,12 @@ export class ListView {
 
   private listenToKeys(): void {
     this.list.addEventListener('keydown', (e) => {
-      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+      if ((e.key !== 'ArrowDown' && e.key !== 'ArrowUp') || !(e.target instanceof Element) || e.target.closest('form, select')) return
       e.preventDefault()
-      const buttons = [...this.list.querySelectorAll<HTMLElement>('button:not(.icon-button)')]
-      buttons[buttons.indexOf(document.activeElement as HTMLElement) + (e.key === 'ArrowDown' ? 1 : -1)]?.focus()
+      const buttons = [...this.list.querySelectorAll<HTMLElement>('button:not(.icon-button, form button)')]
+      // From the small button of a line, as from the line itself.
+      const from = e.target.closest('.gap')?.querySelector<HTMLElement>('.item') ?? (e.target as HTMLElement)
+      buttons[buttons.indexOf(from) + (e.key === 'ArrowDown' ? 1 : -1)]?.focus()
     })
     this.filter.addEventListener('keydown', (e) => {
       if (e.key !== 'ArrowDown') return
@@ -231,25 +234,32 @@ export class ListView {
     const { t } = this
     const note = h('input', { type: 'text', placeholder: t('gaps.reason'), maxLength: 300 })
     note.setAttribute('aria-label', t('gaps.reason'))
-    const button = iconButton('done', t('gaps.check'), () => {
-      form.hidden = !form.hidden
-      if (!form.hidden) note.focus()
-    })
-    const close = (): void => {
-      form.hidden = true
-      button.focus()
+    const open = (isOpen: boolean): void => {
+      form.hidden = !isOpen
+      button.setAttribute('aria-expanded', String(isOpen))
+      ;(isOpen ? note : button).focus()
     }
+    const button = iconButton('done', t('gaps.check'), () => open(form.hidden !== false))
+    button.setAttribute('aria-expanded', 'false')
     const save = h('button', { className: 'action', type: 'submit' }, t('gaps.check'))
-    const form = h('form', { hidden: true }, note, h('div', { className: 'buttons' }, save, h('button', { type: 'button', className: 'quiet', onclick: close }, t('gaps.cancel'))))
+    const form = h('form', { hidden: true }, note, h('div', { className: 'buttons' }, save, h('button', { type: 'button', className: 'quiet', onclick: () => open(false) }, t('gaps.cancel'))))
     form.addEventListener('submit', (e) => {
       e.preventDefault()
       save.disabled = true
       this.record('check', { file: at.file, line: at.line, ...(at.label === undefined ? {} : { label: at.label }), note: note.value }).finally(() => (save.disabled = false))
     })
     form.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') close()
+      if (e.key === 'Escape') open(false)
     })
     return h('div', { className: 'gap' }, item, button, form)
+  }
+
+  private uncheckButton(id: string): HTMLElement {
+    const button = iconButton('undo', this.t('gaps.undo'), () => {
+      button.disabled = true
+      void this.record('uncheck', { id }).finally(() => (button.disabled = false))
+    })
+    return button
   }
 
   private async record<M extends 'check' | 'uncheck'>(method: M, params: Requests[M]['params']): Promise<void> {
@@ -290,30 +300,36 @@ export class ListView {
     const { project } = this
     if (!project) return
     const g = project.gaps
+    // The same list again: a reason that someone is typing stays.
+    const content = JSON.stringify([project.name, g, project.annotations])
+    if (content === this.gapContent && this.list.querySelector('#gap-list')) return
+    this.gapContent = content
     const group = (title: string, items: HTMLElement[], hint = ''): Node[] =>
       items.length ? [h('h3', { className: 'section' }, `${title} ${items.length}`), ...(hint ? [h('div', { className: 'hint muted small' }, hint)] : []), ...items] : []
     const records = [...g.broken, ...g.stale].flatMap((id) => project.annotations.find((r) => r.id === id) ?? [])
     // Those that need another look are listed as gaps.
     const filled = project.annotations.filter((r) => r.status === 'ok' && r.type !== 'checked').toSorted((a, c) => Number(a.confirmed ?? false) - Number(c.confirmed ?? false))
     const checked = project.annotations.filter((r) => r.status === 'ok' && r.type === 'checked')
-    this.list.replaceChildren(
+    const { scrollTop } = this.list
+    this.list.replaceChildren(h('div', { id: 'gap-list' },
       this.fillCard(filled, openGaps(g)),
       ...group(this.t('fill.done'), filled.map((r) => this.recordItem(r))),
       ...group(this.t('gaps.candidates'), g.entryCandidates.map((c) => this.openGap(this.gapItem(shortMethod(c.id), `→ ${c.reaches.join(', ')}`, c.file, c.line), { file: c.file, line: c.line })), `${this.t('gaps.candidatesHint')} ${this.t('gaps.checkHint')}`),
       ...group(this.t('gaps.uncertain'), g.uncertain.map((u) => {
         const item = this.gapItem(u.label, [this.t(`note.${u.note}`), u.detail, u.also && this.t(u.sameBean ? 'gaps.sameBean' : 'gaps.also', { count: u.also.length })].filter(Boolean).join(' · '), u.file, u.line)
-        // What is noted belongs to a method, and this is about a class.
-        return u.note === 'entityNotFound' ? item : this.openGap(item, u)
-      }), this.t('gaps.checkHint')),
+        return u.ofClass ? item : this.openGap(item, u)
+      }), g.uncertain.some((u) => !u.ofClass) ? this.t('gaps.checkHint') : ''),
       ...group(this.t('gaps.records'), records.map((r) => this.recordItem(r))),
       ...group(this.t('gaps.files'), g.files.map((f) => this.gapItem(f.file, this.t(`file.${f.reason}`), f.file, f.line ?? 1))),
-      ...group(this.t('gaps.checked'), checked.map((r) => h('div', { className: 'gap' }, this.gapItem(recordTitle(this.t, r), r.note, r.file, r.line, () => this.o.onRecord(r)), iconButton('undo', this.t('gaps.undo'), () => void this.record('uncheck', { id: r.id })))), this.t('gaps.checkedHint')),
+      ...group(this.t('gaps.checked'), checked.map((r) => h('div', { className: 'gap' }, this.gapItem(recordTitle(this.t, r), r.note, r.file, r.line, () => this.o.onRecord(r)), this.uncheckButton(r.id))), this.t('gaps.checkedHint')),
       ...group(this.t('gaps.unused'), g.unusedStatements.map((u) => this.gapItem(u.statement, `${u.file}:${u.line}`, u.file, u.line))),
-    )
+    ))
+    this.list.scrollTop = scrollTop
   }
 
   private showTab(tab: Tab): void {
-    const again = tab === this.showing && tab === 'changes'
+    // The place in the list stays when the same tab is drawn again.
+    const again = tab === this.showing
     this.showing = tab
     for (const b of [this.endpointsTab, this.changesTab, this.gapsTab]) b.setAttribute('aria-selected', String(b.id === tab))
     this.chips.hidden = tab !== 'endpoints'

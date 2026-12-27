@@ -3,7 +3,7 @@
 ## 0.5.0
 
 - A message leads on to the listeners in the same project that receive it: Kafka, RabbitMQ, JMS, SQS and Pulsar, by the name of the topic or queue, a constant or a property such as `${orders.topic}`.
-- A request to another service leads on to its controller when that is in another module of the same project, and exactly one endpoint matches the method, the path and the name of the service.
+- A request to another service leads on to its controller when that is in another module of the same project and exactly one endpoint matches the method and the path. The name of the service decides where a module has that name.
 - Interceptors (`HandlerInterceptor`) that lead to data are in the list. Like filters, they are listed on their own, not as a part of each API.
 - Quartz jobs show when they run, such as `cron 0 0 6 * * ?` or `every 5 min`, when the source tells it.
 - Requests made with Retrofit are shown with their method and path.
