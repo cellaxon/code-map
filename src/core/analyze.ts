@@ -6,7 +6,7 @@ import { extractMapper } from './extract-mapper'
 import { Graph, type AppliedRecord } from './graph'
 import type { JavaFileData, MapperFileData } from './model'
 import { Program, type ClassInfo, type MethodInfo } from './program'
-import { evidenceOf, findSnippet, loadRecords, rangeHash, WHO_CALLS, type CodeRecord, type StoreProblem } from './records'
+import { evidenceOf, findSnippet, loadRecords, rangeHash, snippetAt, WHO_CALLS, type CodeRecord, type StoreProblem } from './records'
 import { Resolver } from './resolver'
 import { listSources, loadSource, readAhead, readSource, splitLines, type SourceFile, type SourceText } from './source-files'
 import { createJavaParser } from './syntax'
@@ -159,6 +159,9 @@ function applyRecords(root: string, program: Program, handlers: Handler[], entri
   }
   return entries.map((r): AppliedRecord => {
     const evidence = program.methodById.get(evidenceOf(r))
+    const cls = r.type === 'checked' ? program.classById.get(r.method) : undefined
+    // It is about the declaration. As below, the map tells which gaps, if any.
+    if (cls) return { ...r, file: cls.file, line: snippetAt(linesOf(cls.file), cls.line) === r.snippet ? cls.line : 0, status: 'stale', gaps: [] }
     if (!evidence || (r.type === 'link' && !program.methodById.has(r.to))) return { ...r, status: 'broken' }
     const { file } = evidence.owner
     const lines = linesOf(file)
@@ -261,6 +264,11 @@ export class Analysis {
     if (!best) return null
     const id = `m:${best.id}`
     return { id, label: `${best.owner.name}.${best.name}`, handles: this.graph.handledBy(best).map(reference), reach: this.reach(id) }
+  }
+
+  /** The class that is declared at a line. */
+  classAt(file: string, line: number): ClassInfo | undefined {
+    return this.program.classes.find((c) => c.file === file && c.line === line)
   }
 
   /** The methods of a file that handle an endpoint. */

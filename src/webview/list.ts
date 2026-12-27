@@ -317,8 +317,8 @@ export class ListView {
       ...group(this.t('gaps.candidates'), g.entryCandidates.map((c) => this.openGap(this.gapItem(shortMethod(c.id), `→ ${c.reaches.join(', ')}`, c.file, c.line), { file: c.file, line: c.line })), `${this.t('gaps.candidatesHint')} ${this.t('gaps.checkHint')}`),
       ...group(this.t('gaps.uncertain'), g.uncertain.map((u) => {
         const item = this.gapItem(u.label, [this.t(`note.${u.note}`), u.detail, u.also && this.t(u.sameBean ? 'gaps.sameBean' : 'gaps.also', { count: u.also.length })].filter(Boolean).join(' · '), u.file, u.line)
-        return u.ofClass ? item : this.openGap(item, u)
-      }), g.uncertain.some((u) => !u.ofClass) ? this.t('gaps.checkHint') : ''),
+        return this.openGap(item, u)
+      }), this.t('gaps.checkHint')),
       ...group(this.t('gaps.records'), records.map((r) => this.recordItem(r))),
       ...group(this.t('gaps.files'), g.files.map((f) => this.gapItem(f.file, this.t(`file.${f.reason}`), f.file, f.line ?? 1))),
       ...group(this.t('gaps.checked'), checked.map((r) => h('div', { className: 'gap' }, this.gapItem(recordTitle(this.t, r), r.note, r.file, r.line, () => this.o.onRecord(r)), this.uncheckButton(r.id))), this.t('gaps.checkedHint')),

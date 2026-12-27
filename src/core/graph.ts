@@ -13,7 +13,7 @@ import { Vertices, type AppliedLink, type Arc, type EdgeData, type Vertex } from
 export const DEFAULT_MAX_DEPTH = 40
 
 /** A record after it was matched against the current code. */
-export type AppliedRecord = CodeRecord & { status: RecordStatus }
+export type AppliedRecord = CodeRecord & { status: RecordStatus; /** Labels of the gaps that a note about a class settles. */ gaps?: string[] }
 
 export interface GraphInput {
   program: Program
@@ -53,7 +53,6 @@ export class Graph {
   private readonly reached: Uint32Array
   private readonly cut = new Set<Vertex>()
   private typeUsers?: Map<string, { type: TypeRef; users: Vertex[] }>
-  private methodLines?: Map<string, MethodInfo[]>
   private callers?: { from: Vertex; uncertain: boolean }[][]
 
   constructor(private readonly input: GraphInput) {
@@ -335,8 +334,7 @@ export class Graph {
     return {
       entryCandidates: this.entryCandidates().filter((c) => !this.isChecked([c], WHO_CALLS)),
       uncertain: this.uncertain()
-        .filter((u) => !this.isChecked([u, ...(u.also ?? [])], questionOf(u)))
-        .map((u) => (this.isInMethod(u) ? u : { ...u, ofClass: true })),
+        .filter((u) => !this.isChecked([u, ...(u.also ?? [])], questionOf(u), u.label)),
       broken: ids('broken'),
       stale: ids('stale'),
       files: this.input.files,
@@ -344,15 +342,13 @@ export class Graph {
     }
   }
 
-  private isInMethod({ file, line }: { file: string; line: number }): boolean {
-    this.methodLines ??= Map.groupBy(this.input.program.classes.flatMap((c) => c.methods), (m) => m.owner.file)
-    return !!this.methodLines.get(file)?.some((m) => line >= m.start && line <= m.endLine)
-  }
-
   /** Whether someone has looked at a question that comes up at some places, and found nothing to add. */
-  private isChecked(places: { file: string; line: number }[], question: string): boolean {
+  private isChecked(places: { file: string; line: number }[], question: string, label?: string): boolean {
     const answers = this.input.records.filter((r) => r.type === 'checked' && r.status !== 'broken' && r.about.includes(question) && places.some((p) => p.file === r.file && p.line === r.line))
-    for (const r of answers) r.status = 'ok'
+    for (const r of answers) {
+      r.status = 'ok'
+      if (label && r.type === 'checked' && this.input.program.classById.has(r.method)) (r.gaps ??= []).push(label)
+    }
     return answers.length > 0
   }
 

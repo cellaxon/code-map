@@ -12,6 +12,7 @@ export type ErrorCode =
   | 'duplicate'
   | 'lineOutside'
   | 'noGap'
+  | 'noClassGap'
   | 'reasonRequired'
   | 'noRecord'
   | 'recordBroken'

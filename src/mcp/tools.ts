@@ -17,8 +17,9 @@ export interface Tool {
 const text = (v: unknown): string => (typeof v === 'string' ? v : v === undefined || v === null ? '' : String(v))
 const string = (description?: string): Record<string, unknown> => ({ type: 'string', ...(description ? { description } : {}) })
 const short = (methodId: string): string => {
-  const [cls = '', method = ''] = methodId.split('#')
-  return `${cls.slice(cls.lastIndexOf('.') + 1)}.${method}`
+  const [cls = '', method] = methodId.split('#')
+  const name = cls.slice(cls.lastIndexOf('.') + 1)
+  return method === undefined ? name : `${name}.${method}`
 }
 /** Certain, but worth a word: the next step is not a plain call. */
 const LEADING = new Set<Note>(['event', 'anyImpl', 'received', 'handledHere'])
@@ -253,12 +254,12 @@ export function createTools(locale: Locale): Tool[] {
       description: m.markChecked,
       inputSchema: {
         type: 'object',
-        properties: { class: string(), method: string(m.argMethod), line: { type: 'integer', description: m.argGapLine }, note: string(m.argReason) },
-        required: ['class', 'method', 'note'],
+        properties: { class: string(), method: string(m.argGapMethod), line: { type: 'integer', description: m.argGapLine }, note: string(m.argReason) },
+        required: ['class', 'note'],
       },
       annotations: { readOnlyHint: false, destructiveHint: false },
       run: (a, args) => {
-        const r = markChecked(a, { class: text(args.class), method: text(args.method), note: text(args.note), ...(args.line === undefined ? {} : { line: Number(args.line) }) })
+        const r = markChecked(a, { class: text(args.class), note: text(args.note), ...(args.method === undefined ? {} : { method: text(args.method) }), ...(args.line === undefined ? {} : { line: Number(args.line) }) })
         return `${m.recorded} ${r.id}: ${short(r.method)}  ${r.file}:${r.line}`
       },
     },

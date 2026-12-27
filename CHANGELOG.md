@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The ✓ button is there for every uncertain connection, also for those at the declaration of a class: SQL that was not found for a method the mapper inherits, an entity that was not found, or several classes of the same name. The note goes when the declaration changes. Agents can do the same with `mark_checked`, for one gap or for all of the class. Versions before 0.5.1 still list these gaps.
 - Fixed: links and notes showed the date in UTC, so in Korea anything saved before 9 in the morning had the date of the day before. `.codemap/links.json` now keeps the time in UTC, and everyone who shares the file sees the date in their own time zone. Dates saved earlier are shown as they are.
 
 ## 0.5.0

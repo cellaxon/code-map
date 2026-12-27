@@ -127,8 +127,61 @@ it('takes the same answer once', async () => {
   uncheckGap(b, b.records[0]!.id); expect((await analyzeAt(root)).graph.gaps.entryCandidates).toHaveLength(1)
 })
 
-it('tells the gaps that nobody can answer', async () => {
-  const a = await analyzeAt(tempProject({ 'src/a/M.java': 'package a; @Mapper interface M { @Select("select 1 from t") int read(); }', 'src/a/O.java': 'package a; public class Form { String id; }', 'src/b/O.java': 'package b; public class Form { String id; }', 'src/w/C.java': 'package w; import a.*; import b.*; @RestController class C { @PostMapping("/x") void x(@RequestBody Form f) { } }',
-    'src/k/K.java': 'package k; @RestController class K { Om om; @GetMapping("/k") void k() { om.selectByPrimaryKey(1); } }', 'src/k/Om.java': 'package k;\n@Mapper interface Om extends tk.mybatis.mapper.common.Mapper<Order> {}' }).root)
-  expect(a.graph.gaps.uncertain.map((u) => [u.note, u.ofClass])).toEqual([['sqlNotFound', true], ['ambiguousClass', true]])
+const OM = 'src/k/Om.java'
+const MAPPER = 'package k;\n@Mapper\npublic interface Om extends tk.mybatis.mapper.common.Mapper<Order> {}\n'
+const classes = () => {
+  const { root, write } = tempProject({
+    'src/a/Form.java': 'package a; public class Form { String id; }',
+    'src/b/Form.java': 'package b; public class Form { String id; }',
+    'src/w/C.java': 'package w; import a.*; import b.*; @RestController class C { @PostMapping("/x") void x(@RequestBody Form f) { } }',
+    'src/k/K.java': 'package k; @RestController class K { Om om; @GetMapping("/k") void k() { om.selectByPrimaryKey(1); om.deleteByPrimaryKey(1); } }',
+    [OM]: MAPPER,
+  })
+  return { root, write, now: () => analyzeAt(root) }
+}
+const OF_CLASS = ['Om.selectByPrimaryKey', 'Om.deleteByPrimaryKey', 'Form']
+
+it('takes the word of a person for a gap about a class', async () => {
+  const p = classes()
+  const a = await p.now()
+  expect(asked(a)).toEqual(OF_CLASS)
+  for (const u of a.graph.gaps.uncertain.filter((x) => x.label !== 'Om.deleteByPrimaryKey')) checkGap(a, { file: u.file, line: u.line, label: u.label, note: '' })
+  const b = await p.now()
+  expect(asked(b)).toEqual(['Om.deleteByPrimaryKey'])
+  expect(b.summary.annotations).toMatchObject([
+    { type: 'checked', status: 'ok', method: 'k.Om', file: OM, line: 3, gaps: ['Om.selectByPrimaryKey'] },
+    { type: 'checked', status: 'ok', method: 'a.Form', gaps: ['Form'] },
+  ])
+  uncheckGap(b, b.records[0]?.id ?? '')
+  expect(asked(await p.now())).toEqual(['Om.selectByPrimaryKey', 'Om.deleteByPrimaryKey'])
+})
+
+it('asks about a class again when its declaration has changed', async () => {
+  const p = classes()
+  markChecked(await p.now(), { class: 'Om', note: 'built in' })
+  expect(asked(await p.now())).toEqual(['Form'])
+  // Moved, but still the same.
+  p.write(OM, MAPPER.replace('@Mapper', '/** Orders. */\n\n@Mapper'))
+  const moved = await p.now()
+  expect(asked(moved)).toEqual(['Form'])
+  confirmRecord(moved, moved.records[0]?.id ?? '')
+  expect((await p.now()).summary.annotations).toMatchObject([{ line: 5, confirmed: true, status: 'ok' }])
+  p.write(OM, MAPPER.replace('common.Mapper<Order>', 'common.BaseMapper<Order>'))
+  const changed = await p.now()
+  expect(asked(changed)).toEqual(OF_CLASS)
+  expect(states(changed)).toEqual(['stale'])
+  p.write(OM, MAPPER.replaceAll('Om', 'Other'))
+  expect(states(await p.now())).toEqual(['broken'])
+})
+
+it('lets an agent answer for a class, or for one method that the class inherits', async () => {
+  const p = classes()
+  const a = await p.now()
+  expect(markChecked(a, { class: 'Om', method: 'selectByPrimaryKey', note: 'built in' }).about).toHaveLength(1)
+  expect(asked(await p.now())).toEqual(['Om.deleteByPrimaryKey', 'Form'])
+  expect(markChecked(a, { class: 'k.Om', note: 'built in' }).about).toHaveLength(2)
+  markChecked(a, { class: 'a.Form', note: 'both are the same' })
+  expect(asked(await p.now())).toEqual([])
+  expect(() => markChecked(a, { class: 'Om', method: 'nope', note: 'x' })).toThrow('methodNotFound')
+  expect(() => markChecked(a, { class: 'K', note: 'x' })).toThrow('noClassGap')
 })

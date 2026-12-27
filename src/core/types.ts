@@ -145,8 +145,6 @@ export interface UncertainItem {
   also?: { file: string; line: number }[]
   /** The others are on the same bean, so that one link settles all of them. */
   sameBean?: true
-  /** It is about a class, not about a place in a method, so nobody can note that it needs nothing. */
-  ofClass?: true
 }
 export interface UnusedStatement {
   statement: string
@@ -189,7 +187,10 @@ export interface RecordInfo {
   confirmedAt?: string
   entryType?: string
   name?: string
+  /** Of a class if someone looked at a gap about the class itself. */
   method?: string
+  /** The gaps about a class that need nothing. */
+  gaps?: string[]
   appliesTo?: string[]
   from?: string
   to?: string

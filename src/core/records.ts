@@ -46,7 +46,7 @@ export interface LinkRecord extends RecordBase {
 /** Someone looked at a gap and found nothing to add. It is listed again when the question is another one. */
 export interface CheckedRecord extends RecordBase {
   type: 'checked'
-  /** Method ID. */
+  /** Method ID, or the ID of the class when the gap is about the class itself. */
   method: string
   /** What was asked at this line, see `questionOf`. */
   about: string[]

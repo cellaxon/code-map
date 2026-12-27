@@ -137,3 +137,14 @@ it('keeps a note on a gap that needs nothing, and tells which notes are not need
   write('src/a/Old.java', code('0'))
   expect(await c.call('list_gaps')).toContain(`## Notes on gaps that are not there any more: 1 (remove_annotation deletes them)\n- ${id} Old.run()`)
 })
+
+it('settles the gaps of a class without a method', async () => {
+  const { root } = tempProject({
+    'src/k/K.java': 'package k; @RestController class K { Om om; @GetMapping("/k") void k() { om.selectByPrimaryKey(1); } }',
+    'src/k/Om.java': 'package k;\n@Mapper interface Om extends tk.mybatis.mapper.common.Mapper<Order> {}',
+  })
+  const c = client(new Session(root, { wasmDir }))
+  expect(await c.call('list_gaps')).toContain('- Om.selectByPrimaryKey  src/k/Om.java:2')
+  expect(await c.call('mark_checked', { class: 'Om', note: 'built in' })).toMatch(/Recorded r\w+: Om {2}src\/k\/Om\.java:2/)
+  expect(await c.call('list_gaps')).toBe('Looked at before, nothing to add: 1 (not listed)')
+})

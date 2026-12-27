@@ -18,7 +18,7 @@ const en = {
   addLink:
     'Records a call the static analysis missed (AOP, reflection, an event whose type is only known at run time). line is the line inside the calling method that shows the connection; a line outside the method is refused.',
   markChecked:
-    'Records that you read the code of a gap and that there is nothing to add: a method that nothing calls, or a call whose implementation is really chosen while the program runs. The gap is not listed again until its code or its candidates change; the map stays as it is. class and method are those of the gap. line is needed for an uncertain connection. Do not use it for something you could not find out.',
+    'Records that you read the code of a gap and that there is nothing to add: a method that nothing calls, or a call whose implementation is really chosen while the program runs. The gap is not listed again until its code or its candidates change; the map stays as it is. class and method are those of the gap. line is needed for an uncertain connection in a method. Where the gap is at the declaration of a class, such as SQL that was not found for an inherited method, leave method out to settle all gaps of the class, or give the method to settle one. Do not use it for something you could not find out.',
   removeAnnotation: 'Deletes a record. The id is given when it is recorded and by list_gaps.',
   argType: 'Kind of entry point',
   argName: 'Text to display, for example "mutation updateArticle" or "JWT check on every request"',
@@ -26,6 +26,7 @@ const en = {
   argEntryNote: 'One line on why this is an entry point',
   argLimit: 'Most lines to list of each kind of gap; 40 when absent',
   argLine: 'Line number of the evidence in the calling method',
+  argGapMethod: 'Method name; with parameter types when it is overloaded, for example "handle(String)". Leave it out for all gaps at the declaration of the class',
   argGapLine: 'Line of the uncertain connection, as list_gaps gives it; leave it out for an entry point candidate',
   argReason: 'One line on what the code shows',
   writes: 'writes',
@@ -83,7 +84,7 @@ const ko: McpText = {
     '정적 분석이 못 잡은 진입점을 기록한다. 그 메서드 아래의 경로는 도구가 정적 분석으로 이어 준다. class와 method는 프로젝트에 실제로 있어야 하며 없으면 거절된다. 다른 엔드포인트의 일부로 실행되는 것(모든 요청에 도는 필터, 특정 요청의 검증기)은 applies_to에 "METHOD /path" 또는 "*"를 적어 그 엔드포인트의 경로에 합친다. 코드를 읽어 확인한 것만 기록할 것.',
   addLink: '정적 분석이 못 잡은 호출 연결을 기록한다(AOP, 리플렉션, 실행할 때 타입이 정해지는 이벤트 등). line은 from 메서드 안에서 그 연결의 근거가 되는 줄이며, 메서드 범위 밖이면 거절된다.',
   markChecked:
-    '빈 곳의 코드를 읽었고 넣을 것이 없음을 기록한다. 아무도 부르지 않는 메서드이거나, 구현이 정말로 실행할 때 정해지는 호출일 때 쓴다. 그 코드나 후보가 바뀌기 전까지 목록에 다시 나오지 않고, 지도는 그대로다. class와 method는 그 빈 곳의 것이고, 불확실한 연결이면 line도 필요하다. 알아내지 못한 것에는 쓰지 않는다.',
+    '빈 곳의 코드를 읽었고 넣을 것이 없음을 기록한다. 아무도 부르지 않는 메서드이거나, 구현이 정말로 실행할 때 정해지는 호출일 때 쓴다. 그 코드나 후보가 바뀌기 전까지 목록에 다시 나오지 않고, 지도는 그대로다. class와 method는 그 빈 곳의 것이고, 메서드 안의 불확실한 연결이면 line도 필요하다. 빈 곳이 클래스 선언 줄에 있으면(예: SQL을 찾지 못한 상속 메서드) method를 비워 그 클래스의 빈 곳을 모두 정하거나, method를 적어 하나만 정한다. 알아내지 못한 것에는 쓰지 않는다.',
   removeAnnotation: '기록 하나를 지운다. id는 기록할 때와 list_gaps에서 알려 준다.',
   argType: '진입점의 종류',
   argName: '표시 이름. 예: "mutation updateArticle", "모든 요청의 JWT 인증"',
@@ -91,6 +92,7 @@ const ko: McpText = {
   argEntryNote: '왜 진입점인지 한 줄 근거',
   argLimit: '빈 곳의 종류마다 보여 줄 최대 줄 수. 없으면 40',
   argLine: '호출하는 메서드 안에서 근거가 되는 줄 번호',
+  argGapMethod: '메서드 이름. 오버로드가 있으면 매개변수 타입까지. 예: "handle(String)". 클래스 선언 줄의 빈 곳 전부면 비운다',
   argGapLine: 'list_gaps가 알려 준 불확실한 연결의 줄 번호. 진입점 후보면 비운다',
   argReason: '코드에서 확인한 것 한 줄',
   writes: '쓰기',
