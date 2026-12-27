@@ -240,7 +240,7 @@ export class ListView {
       button.focus()
     }
     const save = h('button', { className: 'action', type: 'submit' }, t('gaps.check'))
-    const form = h('form', { hidden: true }, note, h('div', { className: 'line' }, save, h('button', { type: 'button', className: 'quiet', onclick: close }, t('gaps.cancel'))))
+    const form = h('form', { hidden: true }, note, h('div', { className: 'buttons' }, save, h('button', { type: 'button', className: 'quiet', onclick: close }, t('gaps.cancel'))))
     form.addEventListener('submit', (e) => {
       e.preventDefault()
       save.disabled = true

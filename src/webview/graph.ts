@@ -1,7 +1,8 @@
-import cytoscape, { type Core, type ElementDefinition, type EventObject, type NodeSingular, type StylesheetJson } from 'cytoscape'
+import cytoscape, { type Core, type ElementDefinition, type EdgeSingular, type EventObject, type NodeSingular, type StylesheetJson } from 'cytoscape'
 import dagre from 'cytoscape-dagre'
 import type { Flow, FlowEdge, FlowNode, Marks, NodeKind } from '../core/types'
 import type { Translate } from '../shared/messages'
+import { around, besides, type Place } from './route'
 
 cytoscape.use(dagre)
 
@@ -95,7 +96,10 @@ export class GraphView {
     })
     this.cy.on('tap', 'edge', (e: EventObject) => o.onEdge((e.target as NodeSingular).data('edge') as FlowEdge))
     this.cy.on('viewport dragfree', () => o.onViewChange())
-    this.cy.on('dragfree', 'node', () => this.remember())
+    this.cy.on('dragfree', 'node', () => {
+      this.remember()
+      this.route()
+    })
     this.cy.on('tap', (e: EventObject) => {
       if (e.target === this.cy) this.cy.elements().removeClass('dim')
     })
@@ -229,6 +233,29 @@ export class GraphView {
   }
 
   private layout(): void {
+    this.place()
+    this.route()
+  }
+
+  /** Leads connections that skip a row around the steps between. */
+  private route(): void {
+    const across = this.direction === 'LR'
+    const placeOf = ({ x, y }: Point): Place => (across ? { along: x, across: y } : { along: y, across: x })
+    const pointOf = (p: Place): Point => (across ? { x: p.along, y: p.across } : { x: p.across, y: p.along })
+    const size = across ? { along: WIDTH, across: HEIGHT } : { along: HEIGHT, across: WIDTH }
+    const places = new Map(this.cy.nodes().map((n) => [n.id(), placeOf(n.position())]))
+    this.cy.batch(() => {
+      for (const e of this.cy.edges().toArray() as EdgeSingular[]) {
+        const [from, to] = [e.source(), e.target()]
+        const others = [...places].filter(([id]) => id !== from.id() && id !== to.id()).map(([, place]) => place)
+        const corners = around(placeOf(from.position()), placeOf(to.position()), others, size)
+        if (corners) e.data('corners', besides(from.position(), to.position(), corners.map(pointOf)))
+        else e.removeData('corners')
+      }
+    })
+  }
+
+  private place(): void {
     const key = `${this.direction} ${this.key}`
     const saved = this.positions.get(key)
     if (saved && this.cy.nodes().toArray().every((n) => n.id() in saved)) {
@@ -320,6 +347,15 @@ export class GraphView {
           'curve-style': 'taxi',
           'taxi-direction': this.direction === 'LR' ? 'horizontal' : 'vertical',
           'taxi-turn': '50%',
+        },
+      },
+      {
+        selector: 'edge[corners]',
+        style: {
+          'curve-style': 'segments',
+          'edge-distances': 'node-position',
+          'segment-weights': (e: EdgeSingular) => e.data('corners').weights,
+          'segment-distances': (e: EdgeSingular) => e.data('corners').distances,
         },
       },
       {
