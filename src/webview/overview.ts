@@ -29,8 +29,8 @@ export const PADDING = 8
 const LARGEST_SCALE = 0.2
 /** Of the space of the map, in each direction. */
 const LARGEST_SHARE = 0.45
-/** With less space the minimap would cover too much. */
-const SMALLEST_STAGE = { width: 420, height: 300 }
+/** With less space the minimap would be too small to be of use. Beside an open file the map is often this narrow. */
+const SMALLEST_STAGE = { width: 240, height: 240 }
 const DEFAULT = { width: 210, height: 140 }
 
 export interface Scale {

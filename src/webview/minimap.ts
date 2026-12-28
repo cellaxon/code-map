@@ -50,6 +50,10 @@ export class Minimap {
     this.resizeByGrip(grip)
   }
 
+  get isShown(): boolean {
+    return !!this.size
+  }
+
   /** Takes over the layout and the space there is. */
   apply(): void {
     const stage = this.element.parentElement

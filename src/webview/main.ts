@@ -114,7 +114,9 @@ const mapButton = iconButton('map', t('ui.mapToggle'), () => {
 })
 function showMinimap(): void {
   minimap.apply()
-  mapButton.setAttribute('aria-pressed', String(!layout.mapHidden))
+  mapButton.setAttribute('aria-pressed', String(minimap.isShown))
+  // There is no room for it.
+  mapButton.disabled = !layout.mapHidden && !minimap.isShown
 }
 const controls = h(
   'div',
@@ -525,7 +527,7 @@ async function start(): Promise<void> {
   showMinimap()
   new ResizeObserver(() => {
     graph.resize()
-    minimap.apply()
+    showMinimap()
   }).observe(graphBox)
   // VS Code changes the class and the variables of the page when the theme changes.
   const themed = new MutationObserver(() => graph.restyle())

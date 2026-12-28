@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.0
+
+- New: a minimap of the whole path at the lower right of the map. Drag on it to move, turn the wheel to zoom, and drag its upper left corner to change its size. A button below it hides it. The size is kept.
+- New: fold what comes after a node with the − on it, with the space bar or in the details, and show it again with the +. A folded node tells how much data, how many writes and how many calls are behind it.
+- Paths with more than 100 nodes now open folded, with the nodes closest to the API. That is also much faster: a path with 2,000 nodes opens in less than a second.
+- New: find a node on the path that is shown, with the magnifier above the map or Ctrl+F. It also finds nodes that are folded away, and unfolds the way to them.
+- When you pick a table in the details, the nodes that use it stand out on the map.
+- The Mermaid diagram is copied as the path is shown, with its folded nodes.
+- Fixed: when a new analysis finished while you moved or zoomed the map, the map jumped back. The details of a table no longer close when that happens.
+- The README and the screens use the same terms throughout.
+
 ## 0.8.0
 
 - Rust: queries of Diesel and diesel_async. The map leads to the tables that a query starts from, joins or changes, as `table!` declares them, and a change of a table in the schema leads to the APIs that use it.

@@ -18,6 +18,7 @@ Pick an API of your Java Spring or Rust axum project and see the code it runs th
 - **See what your changes affect.** The Changes tab lists the APIs that run through code you have changed, before you commit or for a whole branch.
 - **Check before you change.** Pick a mapper, a query or the method at the cursor to see which APIs, jobs and listeners use it.
 - **Find the APIs of a table.** Search for a table to see which APIs write it, which only read it, and the SQL they use.
+- **Find your way on a large path.** Fold what you don't need, move around on the minimap, and search for a method or a table on the path.
 - **Fill in what analysis can't see.** Have a coding agent add aspects and uncertain calls. You check the evidence and confirm.
 - **Put a path into a pull request.** Copy it as a Mermaid diagram, which GitHub and GitLab draw.
 - **Share it with your team.** Additions are kept in one file that you commit with your code.
@@ -72,6 +73,18 @@ Support for axum is new. If something is missing or wrong in your project, [tell
 
 Code Map reads the source without running it, so the map can be incomplete. It shows where: uncertain connections are
 dashed, and the **Gaps** tab lists what it couldn't follow.
+
+## Find your way on a large path
+
+A path with more than 100 nodes opens folded, with the nodes closest to the API. A folded node tells how much data, how
+many writes and how many calls are behind it. Click its **+** to show the next nodes, or the **−** that an open node
+shows under the pointer to fold what comes after it. The space bar does the same for the selected node.
+
+The minimap at the lower right shows the whole path. Drag on it to move the map, turn the wheel to zoom, and drag its
+upper left corner to change its size. The first button below it hides it.
+
+Select the magnifier above the map or press Ctrl+F (⌘F on a Mac) to find nodes on this path by method, class, table or
+file name. It also finds nodes that are folded away. The search box of the list looks through the whole project.
 
 ## See what your changes affect
 

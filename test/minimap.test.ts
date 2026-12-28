@@ -22,7 +22,10 @@ it('never takes more than its share of the map', () => {
   const stage = { width: 1000, height: 800 }
   expect(sizeOn(stage, layout)).toEqual({ width: 210, height: 140 })
   expect(sizeOn(stage, { ...layout, mapWidth: 900, mapHeight: 300 })).toEqual({ width: 450, height: 300 })
-  expect(sizeOn({ width: 500, height: 280 }, layout)).toBeUndefined()
-  expect(sizeOn({ width: 400, height: 800 }, layout)).toBeUndefined()
+  // Beside an open file, and above the details.
+  expect(sizeOn({ width: 340, height: 750 }, layout)).toEqual({ width: 153, height: 140 })
+  expect(sizeOn({ width: 700, height: 260 }, layout)).toEqual({ width: 210, height: 117 })
+  expect(sizeOn({ width: 700, height: 200 }, layout)).toBeUndefined()
+  expect(sizeOn({ width: 200, height: 800 }, layout)).toBeUndefined()
   expect(sizeOn(stage, { ...layout, mapHidden: true })).toBeUndefined()
 })
