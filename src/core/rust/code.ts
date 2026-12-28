@@ -4,6 +4,7 @@ import type { ProjectStats } from '../types'
 import type { Vertices } from '../vertices'
 import { RustCalls } from './calls'
 import { compareRust } from './changes'
+import { Places } from './place'
 import { isModule, type Program, type RustFunction } from './program'
 import { Resolver } from './resolver'
 import { Routes, type RustEntry } from './routes'
@@ -27,7 +28,7 @@ export class RustCode implements Code {
 
   constructor(readonly program: Program) {
     this.resolver = new Resolver(program)
-    const texts = new Texts(program, this.resolver)
+    const texts = new Texts(program, this.resolver, new Places(program, this.resolver))
     this.statements = new Statements(program, this.resolver, texts)
     this.counts = { modules: program.modules.size, functions: program.functions.length }
     this.owners = [...program.modules.values(), ...program.types]

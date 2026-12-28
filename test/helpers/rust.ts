@@ -1,5 +1,6 @@
 import { readCargo } from '../../src/core/rust/cargo'
 import { extractRust } from '../../src/core/rust/extract'
+import { Places } from '../../src/core/rust/place'
 import { Program } from '../../src/core/rust/program'
 import { Resolver } from '../../src/core/rust/resolver'
 import { Routes } from '../../src/core/rust/routes'
@@ -24,8 +25,10 @@ export async function rustProgram(files: Record<string, string>): Promise<{ prog
   }
 }
 
+export const textsOf = (program: Program, resolver: Resolver): Texts => new Texts(program, resolver, new Places(program, resolver))
+
 /** Endpoints as "GET /orders <- app::orders#list". */
 export async function routesOf(files: Record<string, string>): Promise<string[]> {
   const { program, resolver } = await rustProgram(files)
-  return new Routes(program, resolver, new Texts(program, resolver)).find().map((e) => `${e.http} ${e.path} <- ${e.method.id}${e.pathLiteral ? '' : ' ?'}`)
+  return new Routes(program, resolver, textsOf(program, resolver)).find().map((e) => `${e.http} ${e.path} <- ${e.method.id}${e.pathLiteral ? '' : ' ?'}`)
 }

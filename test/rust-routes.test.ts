@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { routesOf, rustProgram } from './helpers/rust'
+import { routesOf, rustProgram, textsOf } from './helpers/rust'
 import { Routes } from '../src/core/rust/routes'
-import { Texts } from '../src/core/rust/text'
 
 const USE = 'use axum::{Router, routing::{get, post, any, on, get_service, MethodFilter}, extract::State};\nasync fn a() {} async fn b() {} async fn c() {} async fn d() {}\n'
 const lib = (source: string): Record<string, string> => ({ 'src/lib.rs': USE + source })
@@ -91,14 +90,14 @@ fn app() -> Router { Router::new().route(Home::PATH, get(a)).route(&Home::at(), 
       'ANY /* <- d', 'GET / <- app::{closure}', 'GET /f <- a', 'GET /l <- b', 'GET /w <- c', 'POST /f <- a',
     ])
     const { program, resolver } = await rustProgram(lib('fn app() -> Router { Router::new().route("/m", get(metrics_lib::render)) }'))
-    const found = new Routes(program, resolver, new Texts(program, resolver))
+    const found = new Routes(program, resolver, textsOf(program, resolver))
     expect([found.find().map((e) => e.method.id), found.unknown.map((f) => f.name)]).toEqual([['app#app::metrics_lib::render'], ['render']])
   })
 })
 
 it('gives an endpoint the ID of its function, with the address only where that is not enough', async () => {
   const { program, resolver } = await rustProgram(lib('fn app() -> Router { Router::new().route("/a", get(a)).route("/b", get(b)).route("/b2", get(b)) }'))
-  expect(new Routes(program, resolver, new Texts(program, resolver)).find().map((e) => e.id)).toEqual(['ep:app#a', 'ep:app#b GET /b', 'ep:app#b GET /b2'])
+  expect(new Routes(program, resolver, textsOf(program, resolver)).find().map((e) => e.id)).toEqual(['ep:app#a', 'ep:app#b GET /b', 'ep:app#b GET /b2'])
 })
 
 it('manages a router of a thousand addresses', async () => {

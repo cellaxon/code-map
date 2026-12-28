@@ -72,7 +72,7 @@ export class Extractor {
     }
   }
 
-  private declaration(kind: ItemData['kind'], n: Node, name: string, line: number, attributes: Node[], rename?: (path: string) => string, body?: Body): ItemData {
+  private declaration(kind: ItemData['kind'], n: Node, name: string, line: number, attributes: Node[], rename?: (path: string) => string, body?: Body, shift?: number): ItemData {
     const item: ItemData = { kind, name, line }
     const params = kids(field(n, 'type_parameters')).flatMap((p) => (p.type === 'type_parameter' ? (field(p, 'name')?.text ?? []) : []))
     if (params.length) item.params = params
@@ -92,8 +92,8 @@ export class Extractor {
       const type = typeOf(field(n, 'type'), rename)
       if (type) item.type = type
       if (kind === 'const') {
-        const value = new Body(this, '', body).constant(field(n, 'value'))
-        if (value) item.value = value
+        const isText = [type, ...(type?.args ?? [])].some((t) => t && /^(?:String|str)$/.test(t.name))
+        Object.assign(item, new Body(this, '', body, undefined, shift).constant(field(n, 'value'), isText))
       }
     }
     return item
@@ -165,11 +165,12 @@ export class Extractor {
 
   /** `static ref NAME: Type = value;` in a macro. */
   private statics(macro: Node): void {
-    const text = kids(macro).find((k) => k.type === 'token_tree')?.text ?? ''
-    for (const m of text.matchAll(/\bstatic\s+(?:ref\s+)?([A-Z]\w*)\s*:\s*([\w:]+)(?:<\s*([\w:]+)\s*>)?/g)) {
-      const line = macro.startPosition.row + text.slice(0, m.index).split('\n').length
-      this.here.items.push({ kind: 'const', name: m[1] ?? '', line, type: { name: m[2] ?? '', ...(m[3] ? { args: [{ name: m[3] }] } : {}) } })
-    }
+    const tree = kids(macro).find((k) => k.type === 'token_tree')
+    if (!tree) return
+    const shift = tree.startPosition.row
+    parse(this.parser, tree.text.slice(1, -1).replace(/\bstatic\s+ref\b/g, 'static'), (root) => {
+      for (const n of kids(root)) if (n.type === 'static_item') this.here.items.push(this.declaration('const', n, field(n, 'name')?.text ?? '', shift + n.startPosition.row + 1, [], undefined, undefined, shift))
+    })
   }
 }
 

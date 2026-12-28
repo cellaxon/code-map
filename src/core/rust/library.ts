@@ -53,6 +53,9 @@ const SAME_LIST = /^(?:iter|iter_mut|into_iter|into_par_iter|par_iter|drain|filt
 const ONE = /^(?:next|next_back|first|first_mut|last|last_mut|get|get_mut|pop|pop_front|pop_back|front|back|front_mut|back_mut|find|nth|min|max|min_by\w*|max_by\w*|reduce|peek|peek_mut|recv|try_next)$/
 const TO_TEXT = /^(?:to_string|to_lowercase|to_uppercase|to_ascii_\w+|trim\w*|replace|replacen|repeat|join|concat|as_str|as_mut_str|into_string|to_string_lossy)$/
 
+/** They hand out the text that a builder of the crate sql_builder has put together. */
+export const BUILT = /^(?:sql|query|query_values|subquery|subquery_as)$/
+
 export interface MethodUse {
   name: string
   /** Type arguments that are written in the call. */
@@ -114,6 +117,7 @@ export function resultOf(on: RType, { name, types, args }: MethodUse): RType | u
   }
   if (LOCKS.has(on.name) && /^(?:lock|read|write|lock_owned|read_owned|write_owned|get_mut|try_lock|try_read|try_write|into_inner)$/.test(name)) return held
   if (on.name === 'QueryBuilder') return name === 'build' ? make('SqlQuery', LIBRARY) : name.startsWith('build_query') ? make('SqlQuery', types.at(-1)) : on
+  if (on.name === 'SqlBuilder' && !on.item) return BUILT.test(name) ? make('Result', TEXT) : on
   if (ROUTERS.has(on.name)) return name === 'split_for_parts' ? make('()', make('Router'), LIBRARY) : on
   if (on.name === 'SqlQuery') {
     if (name === 'fetch_one') return make('Result', held)

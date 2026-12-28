@@ -365,12 +365,13 @@ export class Program {
     return undefined
   }
 
-  /** What "Self::Dialect::FIND" may be in a function of a trait, by the types that have the trait. */
+  /** What "Self::TABLE" or "Self::Dialect::FIND" may be in a function of a trait, by the types that have the trait. */
   valuesOfImplementers(path: string, scope: Scope): Found[] {
     const [, type = '', ...rest] = path.split('::')
     const trait = scope.on?.item
-    if (!path.startsWith('Self::') || rest.length !== 1 || trait?.kind !== 'trait') return []
+    if (!path.startsWith('Self::') || rest.length > 1 || trait?.kind !== 'trait') return []
     return trait.implementers.flatMap((i) => {
+      if (!rest.length) return (i.type.item && this.memberOf(i.type.item, type)) ?? []
       const of = this.associated({ name: trait.name, args: [], item: { ...trait, impls: [i] } }, type, scope, 0)
       return (of?.item && this.memberOf(of.item, rest[0] ?? '')) ?? []
     })

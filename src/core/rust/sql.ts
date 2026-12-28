@@ -1,5 +1,5 @@
 // The statements that are run with SQLx.
-import { distinctTables, tableUses, type SqlTable } from '../sql-tables'
+import { ALTERNATIVE, distinctTables, tableUses, type SqlTable } from '../sql-tables'
 import type { Expr } from './model'
 import type { Program, RustFunction } from './program'
 import type { Resolver, RustCall } from './resolver'
@@ -121,6 +121,13 @@ function outermost(sql: string): string {
   return at
 }
 
+/** The table differs by the type or the case that it is run for: "orders / items / …". */
+function severalTables(sql: string): string | undefined {
+  if (!sql.includes(ALTERNATIVE)) return undefined
+  const names = [...new Set(sql.split(ALTERNATIVE).flatMap((one) => (VERB.test(one) ? (tableUses(outermost(one))[0]?.name ?? []) : [])))]
+  return names.length > 1 ? [...names.slice(0, 2), ...(names.length > 2 ? ['…'] : [])].join(' / ') : undefined
+}
+
 function statement(api: string, sql: string | undefined, file?: string): Statement {
   if (sql === undefined) return { api, tables: [], label: api }
   const tables = distinctTables(tableUses(sql))
@@ -128,8 +135,8 @@ function statement(api: string, sql: string | undefined, file?: string): Stateme
   const verb = VERB.exec(sql.replace(/^(?:\s|--[^\n]*\n|\/\*[\s\S]*?\*\/)+/, ''))?.[1]?.toUpperCase()
   // WITH ... INSERT INTO
   const main = verb === 'WITH' ? (changed ? (/\b(insert|update|delete|merge)\b/i.exec(sql)?.[1]?.toUpperCase() ?? verb) : 'SELECT') : verb
-  const [first] = tableUses(outermost(sql))
-  const table = changed ?? tables.find((t) => t.name === first?.name) ?? tables[0] ?? first
+  const first = tableUses(outermost(sql))[0]?.name
+  const table = changed?.name ?? tables.find((t) => t.name === first)?.name ?? tables[0]?.name ?? first
   const op = changed ? 'write' : verb ? (READS.has(verb) ? 'read' : 'write') : undefined
-  return { api, sql, tables, ...(op ? { op } : {}), label: [main ?? 'SQL', table?.name].filter(Boolean).join(' '), ...(file ? { file } : {}) }
+  return { api, sql, tables, ...(op ? { op } : {}), label: [main ?? 'SQL', severalTables(sql) ?? table].filter(Boolean).join(' '), ...(file ? { file } : {}) }
 }

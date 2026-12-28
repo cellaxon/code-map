@@ -34,8 +34,8 @@ export type Expr =
   /** Text put together from parts. */
   | { k: 'join'; of: Expr[] }
   | { k: 'tuple'; of: Expr[] }
-  /** A list with one of its elements. */
-  | { k: 'list'; of?: Expr }
+  /** A list with its first element, and the others if there is text in them. */
+  | { k: 'list'; of?: Expr; more?: Expr[] }
   /** One or the other: the branches of an if or a match. */
   | { k: 'either'; of: Expr[] }
   /** The calls in it are those from `from` up to `to`. */
@@ -110,6 +110,8 @@ export interface ItemData {
   type?: TypeData
   /** Of a constant. */
   value?: Expr
+  /** How the text of a constant is put together, if that takes calls or variables. */
+  made?: FunctionData
   /** Of a trait. */
   functions?: FunctionData[]
   consts?: ItemData[]

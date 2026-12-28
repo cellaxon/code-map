@@ -2,7 +2,7 @@ import type { Node } from 'web-tree-sitter'
 import { parse } from '../syntax'
 import type { Extractor } from './extract'
 import { asArguments } from './macro-text'
-import type { CallData, Expr, FunctionData, LocalData } from './model'
+import type { CallData, Expr, FunctionData, ItemData, LocalData } from './model'
 import { field, isItem, kids, pathOf, readUse, typeOf } from './nodes'
 import { takesHandler } from './verbs'
 
@@ -15,6 +15,8 @@ const SILENT = new Set(['attribute_item', 'inner_attribute_item', 'label', 'life
 const FORMATS = /^(?:format|format_args|formatcp|concat|concatcp|write|writeln|const_format)$/
 /** SQLx: the type of a row comes first. */
 const TYPE_FIRST = /^query_(?:file_)?as(?:_unchecked)?$/
+/** Of a longer list the first ones have to do. */
+const MAX_LIST = 200
 const ESCAPES: Record<string, string> = { n: '\n', t: '\t', r: '\r', '0': '\0' }
 
 const isText = (e: Expr | undefined): boolean => e?.k === 'text' || e?.k === 'join'
@@ -40,8 +42,9 @@ export class Body {
     private readonly name: string,
     private readonly around?: Body,
     private readonly f: FunctionData = { name, line: 0, start: 0, endLine: 0, hasBody: true, params: [], locals: [], calls: [], returns: [] },
+    shift = around?.shift ?? 0,
   ) {
-    this.shift = around?.shift ?? 0
+    this.shift = shift
   }
 
   read(params: (Node | null)[], body: Node | null): void {
@@ -58,9 +61,11 @@ export class Body {
   }
 
   /** The value of a constant as far as it can be told. */
-  constant(n: Node | null): Expr | undefined {
+  constant(n: Node | null, isText: boolean): Pick<ItemData, 'value' | 'made'> {
     const value = this.value(n)
-    return value.k !== 'unknown' && standsAlone(value) ? value : undefined
+    if (value.k === 'unknown') return {}
+    if (standsAlone(value)) return { value }
+    return isText ? { made: { ...this.f, returns: [value] } } : {}
   }
 
   // --- names --------------------------------------------------------------------------------------------------
@@ -307,7 +312,8 @@ export class Body {
 
   private list(of: Expr[]): Expr {
     const first = of.find((e) => e.k !== 'unknown')
-    return { k: 'list', ...(first ? { of: first } : {}) }
+    const more = of.slice(0, MAX_LIST).filter((e) => e !== first && (isText(e) || (e.k === 'tuple' && e.of.some(isText))))
+    return { k: 'list', ...(first ? { of: first } : {}), ...(more.length ? { more } : {}) }
   }
 
   private path(n: Node): Expr {
@@ -454,7 +460,7 @@ export class Body {
       const at = field(callee, 'field')
       const name = at?.text ?? ''
       const args = this.args(given, name, on)
-      if (name === 'push_str' || name === 'push' || name === 'extend') this.add(on, args[0] ?? UNKNOWN)
+      if (/^(?:push_str|push|extend|extend_from_slice)$/.test(name)) this.add(on, args[0] ?? UNKNOWN)
       return this.note({ name, on, args, line: this.line(at ?? n), ...types })
     }
     if (callee && (callee.type === 'identifier' || callee.type === 'scoped_identifier')) {
@@ -464,9 +470,16 @@ export class Body {
         const name = path.slice(path.lastIndexOf(':') + 1)
         return this.note({ name, path, args: this.args(given, name), line: this.line(callee), ...types })
       }
-      this.values(given)
+      const args = this.values(given)
       const init = this.f.locals[i]?.init
-      return init?.k === 'closure' ? init.value : UNKNOWN
+      if (init?.k !== 'closure') return UNKNOWN
+      // let names = |sql| query(sql).fetch_all(db); names("select ...")
+      for (const [at, param] of (this.parameters.get(init) ?? []).entries()) {
+        const local = this.f.locals[param]
+        const arg = args[at]
+        if (local && arg && arg.k !== 'unknown') local.init = local.init ? { k: 'either', of: [...(local.init.k === 'either' ? local.init.of : [local.init]), arg] } : arg
+      }
+      return init.value
     }
     const on = this.value(callee)
     this.values(given)
