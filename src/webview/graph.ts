@@ -4,7 +4,7 @@ import type { Flow, FlowEdge, FlowNode, Marks } from '../core/types'
 import type { Translate } from '../shared/messages'
 import { Folding, type Beyond } from './folding'
 import { BUTTON, COLOR, FONT_SIZE, graphStyle, HEIGHT, TEXT_WIDTH, WIDTH, type Direction } from './graph-style'
-import type { Box, Overview, Point } from './overview'
+import { besideCorner, type Box, type Overview, type Point } from './overview'
 import { around, besides, type Place } from './route'
 
 cytoscape.use(dagre)
@@ -311,18 +311,16 @@ export class GraphView {
     this.cy.panBy(by)
   }
 
-  /** Moves a path that is in sight as a whole out from under the minimap, as far as there is room beside it. */
-  private clearCorner(): void {
-    const corner = this.o.corner()
-    if (!corner) return
-    const [left, top] = [this.cy.width() - corner.width, this.cy.height() - corner.height]
-    const covered = this.cy.nodes().toArray().map((n) => (n as NodeSingular).renderedBoundingBox()).filter((b) => b.x2 > left && b.y2 > top)
-    if (!covered.length) return
-    const all = this.cy.nodes().renderedBoundingBox()
-    const [x, y] = [Math.max(...covered.map((b) => b.x2)) - left, Math.max(...covered.map((b) => b.y2)) - top]
-    const [roomX, roomY] = [all.x1 - MARGIN / 2, all.y1 - MARGIN / 2]
-    if (x <= roomX && (x <= y || y > roomY)) this.cy.panBy({ x: -x, y: 0 })
-    else if (y <= roomY) this.cy.panBy({ x: 0, y: -y })
+  /** The whole path as large as it fits, beside what lies over the lower right corner. */
+  private fitAll(whole: boolean): void {
+    const all = this.cy.elements().boundingBox()
+    const nodes = this.cy.nodes().toArray().map((n) => (n as NodeSingular).boundingBox())
+    const stage = { width: this.cy.width(), height: this.cy.height() }
+    const view = besideCorner(all, nodes, stage, this.o.corner(), MARGIN)
+    // Shown on its own the path stays readable, even if the minimap then covers a part of it.
+    const free = !whole && view.zoom < READABLE_ZOOM ? besideCorner(all, nodes, stage, undefined, MARGIN) : view
+    if (free.zoom < this.cy.minZoom()) this.cy.fit(undefined, MARGIN)
+    else this.cy.viewport({ zoom: free.zoom, pan: { x: free.x, y: free.y } })
   }
 
   // ---------------------------------------------------------------------------------------------------------
@@ -387,17 +385,13 @@ export class GraphView {
 
   /** Shows the whole path if it stays readable, or, with `whole`, in any case. */
   fit(whole = false): void {
-    this.cy.fit(undefined, MARGIN)
-    if (this.cy.zoom() > 1) {
-      this.cy.zoom(1)
-      this.cy.center()
-    }
+    this.fitAll(whole)
     // A long path would shrink until its text is unreadable: keep it readable and start at the endpoint.
     if (!whole && this.cy.zoom() < READABLE_ZOOM) {
       this.cy.zoom(1)
       const b = this.cy.nodes('[kind="endpoint"]').boundingBox()
       this.cy.pan(this.direction === 'LR' ? { x: MARGIN - b.x1, y: this.cy.height() / 2 - (b.y1 + b.y2) / 2 } : { x: this.cy.width() / 2 - (b.x1 + b.x2) / 2, y: MARGIN - b.y1 })
-    } else this.clearCorner()
+    }
   }
 
   private layout(): void {

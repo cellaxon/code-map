@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.1
+
+- Fixed: Show all could leave nodes under the minimap when the path filled the map, for example with the details at the bottom or beside an open file. The path now gets a little smaller when it has to, so that all of it is in sight.
+
 ## 0.9.0
 
 - New: a minimap of the whole path at the lower right of the map. Drag on it to move, turn the wheel to zoom, and drag its upper left corner to change its size. A button below it hides it. The size is kept.

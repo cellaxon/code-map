@@ -49,6 +49,40 @@ export function scaleTo(box: Box, width: number, height: number): Scale {
 export const toMap = (p: Point, s: Scale): Point => ({ x: (p.x - s.x) / s.factor, y: (p.y - s.y) / s.factor })
 export const toSmall = (p: Point, s: Scale): Point => ({ x: p.x * s.factor + s.x, y: p.y * s.factor + s.y })
 
+const inside = (from: number, to: number, space: number): number => (space - (from + to)) / 2
+
+/**
+ * The zoom and place at which the whole path is shown and nothing over the lower right corner covers a node.
+ * It stays in the middle if it can, else it moves to the left or up, and gets smaller only if that is not enough.
+ */
+export function besideCorner(all: Box, nodes: Box[], stage: { width: number; height: number }, corner: { width: number; height: number } | undefined, margin: number): { zoom: number; x: number; y: number } {
+  const room = (space: number): number => Math.max(1, space - 2 * margin)
+  const fits = Math.min(1, room(stage.width) / Math.max(1, all.x2 - all.x1), room(stage.height) / Math.max(1, all.y2 - all.y1))
+  const middle = (zoom: number): { zoom: number; x: number; y: number } => ({ zoom, x: inside(all.x1 * zoom, all.x2 * zoom, stage.width), y: inside(all.y1 * zoom, all.y2 * zoom, stage.height) })
+  if (!corner) return middle(fits)
+  const [left, top] = [stage.width - corner.width, stage.height - corner.height]
+  // At the upper left as many nodes as possible are free. Each has to end left of the corner or above it.
+  const zoom = Math.min(fits, ...nodes.map((n) => Math.max(Math.max(1, left - margin) / Math.max(1, n.x2 - all.x1), Math.max(1, top - margin) / Math.max(1, n.y2 - all.y1))))
+  const at = middle(zoom)
+  const isFree = (x: number, y: number): boolean => nodes.every((n) => n.x2 * zoom + x <= left + 0.5 || n.y2 * zoom + y <= top + 0.5)
+  const [x, y] = [margin - all.x1 * zoom, margin - all.y1 * zoom]
+  const move = (toX: number, toY: number): { zoom: number; x: number; y: number } | undefined => {
+    if (!isFree(toX, toY)) return undefined
+    if (isFree(at.x, at.y)) return at
+    // Only as far as it takes.
+    let [no, yes] = [0, 1]
+    for (let i = 0; i < 20; i++) {
+      const part = (no + yes) / 2
+      if (isFree(at.x + (toX - at.x) * part, at.y + (toY - at.y) * part)) yes = part
+      else no = part
+    }
+    return { zoom, x: at.x + (toX - at.x) * yes, y: at.y + (toY - at.y) * yes }
+  }
+  const ways = [move(x, at.y), move(at.x, y)].filter((v) => v !== undefined)
+  const far = (v: { x: number; y: number }): number => Math.abs(v.x - at.x) + Math.abs(v.y - at.y)
+  return ways.toSorted((a, b) => far(a) - far(b))[0] ?? move(x, y) ?? { zoom, x, y }
+}
+
 /** The size on a map of this size, or nothing when there is no room or the user does not want it. */
 export function sizeOn(stage: { width: number; height: number }, layout: Layout): { width: number; height: number } | undefined {
   if (layout.mapHidden || stage.width < SMALLEST_STAGE.width || stage.height < SMALLEST_STAGE.height) return undefined
