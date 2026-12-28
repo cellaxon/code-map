@@ -83,6 +83,8 @@ export interface FunctionData {
   method?: true
   /** Names of the attributes above it. */
   attributes?: string[]
+  /** The address that utoipa is told: #[utoipa::path(get, path = "/orders")]. */
+  route?: { http: string[]; path: string }
   bounds?: Record<string, TypeData[]>
   params: TypeData[]
   ret?: TypeData

@@ -35,6 +35,28 @@ mod sql { pub const BASE: &str = "select 1 from base"; } fn base() -> String { "
     expect(await statementsOf('query(&format!("select * from {name}"));')).toEqual(['query: SELECT ${name} | ${name}'])
   })
 
+  it('are put together at compile time', async () => {
+    expect(await statementsOf('query(ALL);', 'use constcat::concat; const TABLE: &str = "orders"; const ALL: &str = const_format::concatcp!("select * from ", TABLE, " where id > ", 5);')).toEqual(['query: SELECT orders | orders'])
+  })
+
+  it('belong to the caller of a function that runs what it is given', async () => {
+    const more = `fn checked(sql: impl SqlSafeStr) -> Query { let sql = sql.into_sql_str(); check(&sql); sqlx::query(sql) } fn traced(what: &str, sql: &str) -> Query { checked(sql) }
+struct Store { db: PgPool } impl Store { async fn all(&self, sql: &str) { self.db.fetch_all(sql).await } }`
+    expect(await statementsOf('checked("delete from orders"); traced("x", "select * from items"); traced("y", name); let s = Store { db }; s.all("select * from marks").await; s.all("nothing").await;', more)).toEqual(['checked: DELETE orders | orders!', 'traced: SELECT items | items', 'traced: ?', 'all: SELECT marks | marks'])
+    const { program, resolver } = await rustProgram({ 'src/lib.rs': `${more} fn run() { checked("delete from orders"); } fn unused(sql: &str) { sqlx::query(sql) }` })
+    const statements = new Statements(program, resolver, new Texts(program, resolver))
+    const counted = program.functions.filter((f) => resolver.calls(f).some((c) => statements.of(c))).map((f) => f.name)
+    expect(counted.sort()).toEqual(['run', 'traced', 'unused'])
+  })
+
+  it('may differ by the type that a trait is for', async () => {
+    const source = `trait Dialect { const ADD: &'static str; } struct Pg; impl Dialect for Pg { const ADD: &'static str = "insert into orders values ($1)"; } struct Lite; impl Dialect for Lite { const ADD: &'static str = "insert into orders values (?)"; }
+trait Store { type Dialect: Dialect; fn run(&self) { sqlx::query(Self::Dialect::ADD) } } struct A; impl Store for A { type Dialect = Pg; } struct B; impl Store for B { type Dialect = Lite; }`
+    const { program, resolver } = await rustProgram({ 'src/lib.rs': source })
+    const statements = new Statements(program, resolver, new Texts(program, resolver))
+    expect(program.functions.flatMap((f) => resolver.calls(f).flatMap((c) => statements.of(c)?.label ?? []))).toEqual(['INSERT orders'])
+  })
+
   it('may be one of several, or grow', async () => {
     expect(await statementsOf('let q = if all { "select * from a" } else { "select * from b" }; query(q); query(match id { 1 => "delete from c", _ => "delete from d" });')).toEqual(['query: SELECT a | a,b', 'query: DELETE c | c!,d!'])
     expect(await statementsOf('let mut q = QueryBuilder::new("select * from orders o"); if all { q.push(" join items i on i.id = ").push_bind(id).push(" where exists (select 1 from marks)"); } q.build_query_as::<Order>().fetch_all(db).await?;')).toEqual(['QueryBuilder: SELECT orders | orders,items,marks'])

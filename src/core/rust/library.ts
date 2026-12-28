@@ -1,6 +1,7 @@
 // What is known about the standard library and a few others: as much as it takes to follow a value of the project
 // through them.
-import type { RType } from './program'
+import { ownItem, type RType } from './program'
+import { ROUTERS } from './verbs'
 
 /** Something of a library that is of no further interest. Its methods lead nowhere and hand out more of the same. */
 export const LIBRARY: RType = { name: '?', args: [] }
@@ -21,7 +22,7 @@ export function elementOf(t: RType | undefined): RType | undefined {
   if (!t) return undefined
   if (LISTS.has(t.name) || isMaybe(t)) return t.args[0]
   if (MAPS.has(t.name)) return { name: '()', args: t.args.slice(0, 2) }
-  return t.item ? undefined : t === LIBRARY ? t : t.args.length === 1 ? t.args[0] : LIBRARY
+  return ownItem(t) ? (t.guess ? t : undefined) : t === LIBRARY ? t : t.args.length === 1 ? t.args[0] : LIBRARY
 }
 
 /** What is left after "?", or after unwrap. */
@@ -44,7 +45,7 @@ export function partOf(t: RType | undefined, pattern: string): RType | undefined
   if (!t) return undefined
   if (pattern === 'Some' || pattern === 'Ok') return unwrapped(t)
   if (pattern === 'Err') return t.name === 'Result' ? t.args[1] : undefined
-  return t.item ? undefined : t.name === pattern ? t.args[0] : t
+  return ownItem(t) ? undefined : t.name === pattern ? t.args[0] : t
 }
 
 const SAME = /^(?:clone|cloned|copied|as_ref|as_mut|as_deref|as_deref_mut|borrow|borrow_mut|to_owned|by_ref|deref|deref_mut|inspect|inspect_err|await|boxed|boxed_local|into_future|instrument|pin|fuse|as_slice|to_vec|into_boxed_slice|unwrap_or_clone|or|or_else|xor|into_inner|load|load_full)$/
@@ -113,7 +114,7 @@ export function resultOf(on: RType, { name, types, args }: MethodUse): RType | u
   }
   if (LOCKS.has(on.name) && /^(?:lock|read|write|lock_owned|read_owned|write_owned|get_mut|try_lock|try_read|try_write|into_inner)$/.test(name)) return held
   if (on.name === 'QueryBuilder') return name === 'build' ? make('SqlQuery', LIBRARY) : name.startsWith('build_query') ? make('SqlQuery', types.at(-1)) : on
-  if (on.name === 'Router') return on
+  if (ROUTERS.has(on.name)) return name === 'split_for_parts' ? make('()', make('Router'), LIBRARY) : on
   if (on.name === 'SqlQuery') {
     if (name === 'fetch_one') return make('Result', held)
     if (name === 'fetch_optional') return make('Result', some(held))

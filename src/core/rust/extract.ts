@@ -2,11 +2,14 @@ import type { Node, Parser } from 'web-tree-sitter'
 import { firstError, parse } from '../syntax'
 import { Body } from './extract-body'
 import type { FunctionData, ImplData, ItemData, ModuleData, RustFileData, TypeData } from './model'
+import { documentedRoute } from './macro-text'
 import { allBounds, boundsOf, field, ITEMS, kids, nameTable, readUse, typeOf } from './nodes'
 
 export const TEST = /^#\[\s*(?:(?:\w+::)*test\b|(?:\w+::)*rstest\b|cfg\s*\(\s*(?:all\s*\(\s*)?test\b)/
+/** To the grammar "&raw" is only the start of "&raw const x", even if there is a variable of this name. */
+const readable = (source: string): string => source.replace(/&raw\b(?!\s+(?:const|mut)\b)/g, '&(raw)')
 export const extractRust = (parser: Parser, file: string, source: string): RustFileData =>
-  parse(parser, source, (root) => {
+  parse(parser, readable(source), (root) => {
     const data: RustFileData = { file, modules: [] }
     const isTest = root.namedChildren.some((c) => c?.type === 'inner_attribute_item' && /cfg\s*\(\s*test\b/.test(c.text))
     if (!isTest) new Extractor(parser, data).module(kids(root), '', 1)
@@ -138,6 +141,8 @@ export class Extractor {
     }
     const names = attributes.flatMap((a) => /^#\[\s*([\w:]+)/.exec(a.text)?.[1] ?? [])
     if (names.length) f.attributes = names
+    const documented = attributes.flatMap((a) => documentedRoute(a.text) ?? [])[0]
+    if (documented) f.route = documented
     const body = new Body(this, name, around, f)
     const rename = (path: string): string => body.rename(path)
     const params = kids(field(n, 'parameters')).filter((p) => p.type === 'parameter')

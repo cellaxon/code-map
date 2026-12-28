@@ -3,14 +3,14 @@ import type { Call } from '../call-graph'
 import type { OwnerInfo } from '../code'
 import { elementOf, givenBy, isWrapper, LIBRARY, make, partOf, resultOf, returnOf, unwrapped } from './library'
 import type { CallData, Expr } from './model'
-import { inside, isConst, isFunction, isModule, isType, type Program, type RType, type RustFunction, type Scope } from './program'
+import { hasMore, inside, isConst, isFunction, isModule, isType, type Program, type RType, type RustFunction, type Scope } from './program'
 import { takesHandler } from './verbs'
 
 export interface RustCall extends Call<RustFunction> {
   data: CallData
   /** Full path of a function of a library, or of a macro. */
   external?: string
-  /** What a method is called on, if that is known. */
+  /** What a function is called on, if that is known. */
   on?: RType
   /** Functions of this name exist, but not known is on what it is called. */
   unknownReceiver?: true
@@ -54,7 +54,7 @@ export class FunctionReader {
     readonly f: RustFunction,
   ) {
     this.scope = program.scopeOf(f)
-    this.kept = new Set(f.data.calls.filter((c) => !c.ref && (KEEPS.test(c.name) || takesHandler(c, f.data))).flatMap((c) => c.args.flatMap((a) => (a.k === 'call' && f.data.calls[a.i]?.ref ? [a.i] : []))))
+    this.kept = new Set(f.data.calls.filter((c) => !c.ref && (KEEPS.test(c.name) || (c.macro && c.name === 'routes') || takesHandler(c, f.data))).flatMap((c) => c.args.flatMap((a) => (a.k === 'call' && f.data.calls[a.i]?.ref ? [a.i] : []))))
   }
 
   /** Whether a function is handed to the router, which is no call of it. */
@@ -199,6 +199,7 @@ export class FunctionReader {
       const on = isModule(found.owner) ? undefined : (owner === 'Self' ? scope.on : (scope.params?.get(owner) ?? program.type({ name: owner }, scope)))
       const receiver = on?.item?.kind === 'trait' && found.data.method && data.args[0] ? (program.strip(this.typeOf(data.args[0])) ?? on) : on
       const own = receiver && receiver !== on ? (program.method(receiver, found.name) ?? found) : found
+      if (receiver) call.on = receiver
       this.target(call, own, receiver, data.args[0])
       type = this.returned(own, receiver, this.given(data))
     } else if (isType(found)) type = { name: found.name, args: [], item: found }
@@ -206,7 +207,9 @@ export class FunctionReader {
     else {
       const external = found && 'external' in found ? found.external : path
       call.external = external
-      type = returnOf(external, this.args(data), this.given(data))
+      const of = program.type({ name: path.slice(0, Math.max(0, path.lastIndexOf('::'))) }, scope)
+      // User::find_by_id(...), which a derive has added.
+      type = of?.item && of.item.kind !== 'external' && hasMore(of.item) ? { ...of, guess: true } : returnOf(external, this.args(data), this.given(data))
       if (/(?:^|::)query(?:_as|_scalar)?(?:_with)?$/.test(external)) type = make('SqlQuery', data.name.startsWith('query_as') || data.name.startsWith('query_scalar') ? this.given(data).at(-1) : LIBRARY)
     }
     call.type = data.ref ? make('fn', type) : type
@@ -239,7 +242,7 @@ export class FunctionReader {
     // Anything that has a trait of a library may be something of the project.
     if (behind.dyn && !behind.item && program.methodsByName.has(data.name)) call.unknownReceiver = true
     // What a macro has added to a type of the project, or a lock was asked for.
-    if (behind.item && behind.item.kind !== 'external') call.type = /^(?:clone|as_ref|as_mut|borrow|to_owned|by_ref|deref|unwrap|expect)$/.test(data.name) ? on : undefined
+    if (behind.item && behind.item.kind !== 'external') call.type = /^(?:clone|as_ref|as_mut|borrow|to_owned|by_ref|deref|unwrap|expect)$/.test(data.name) ? on : hasMore(behind.item) ? { ...behind, guess: true } : undefined
     else call.type = resultOf(behind, { name: data.name, types: this.given(data), args: this.args(data) })
   }
 

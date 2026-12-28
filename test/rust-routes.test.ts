@@ -39,6 +39,45 @@ const BASE: &str = "/orders"; async fn list() {} async fn show() {} async fn cha
     expect(await routes('fn build() -> (Router, State) { (Router::new().route("/a", get(a)), state) } async fn main() { let (app, state) = build(); let app = app.route("/b", get(b)); }')).toEqual(['GET /a <- a', 'GET /b <- b'])
   })
 
+  it('are read from the routers of aide', async () => {
+    expect(await routes('use aide::axum::{ApiRouter, routing::{get_with, post_with, api_get}}; fn more() -> ApiRouter<S> { ApiRouter::new().api_route("/b/{id}", get_with(b, |op| op.id("b")).post_with(c, docs)) } fn app() -> Router { ApiRouter::new().api_route("/a", get(a)).route("/d", axum::routing::delete(d)).nest_api_service("/x", more()).finish_api(&mut api) }')).toEqual([
+      'DELETE /d <- d', 'GET /a <- a', 'GET /x/b/{id} <- b', 'POST /x/b/{id} <- c',
+    ])
+  })
+
+  it('are read from the attributes of handlers for utoipa-axum', async () => {
+    const handlers = `#[utoipa::path(get, path = "/items/{id}", responses((status = 200, body = Item)))] async fn show() {}
+#[utoipa::path(method(put, patch), path = "", context_path = "/items", tag = "x")] async fn change() {}
+#[cfg_attr(feature = "docs", utoipa::path(delete, path = "/items/{id}"))] async fn remove() {} async fn bare() {}`
+    expect(await routes(`${handlers} fn app() -> Router { let (router, api) = OpenApiRouter::with_openapi(doc()).routes(routes!(show, remove)).nest("/v1", OpenApiRouter::new().routes(utoipa_axum::routes!(change)).routes(routes!(bare))).split_for_parts(); router.route("/a", get(a)) }`)).toEqual([
+      'ANY /v1/${path} <- bare ?', 'DELETE /items/{id} <- remove', 'GET /a <- a', 'GET /items/{id} <- show', 'PATCH /v1/items <- change', 'PUT /v1/items <- change',
+    ])
+  })
+
+  it('of parts that depend on how the program is built', async () => {
+    expect(await routes('fn app() -> Router { Router::new().nest("/x", { #[cfg(feature = "x")] { Router::new().route("/a", get(a)) } #[cfg(not(feature = "x"))] { Router::new() } }).nest("/y", more()) } fn more() -> Router { let r = Router::new(); #[cfg(feature = "x")] { return r.route("/b", get(b)); } #[cfg(not(feature = "x"))] { r } }')).toEqual(['GET /x/a <- a', 'GET /y/b <- b'])
+  })
+
+  it('are there once if a prefix is only put before them when there is one', async () => {
+    expect(await routes('fn app(at: &str) -> Router { let r = Router::new().route("/", get(a)).route("/b", get(b)); if at.is_empty() { r } else { Router::new().nest(at, r) } }')).toEqual(['GET / <- a', 'GET /b <- b'])
+  })
+
+  it('belong to the type that a general function is given', async () => {
+    const source = `trait Service { const NAME: &'static str; fn more(&self) -> Router { Router::new() } }
+struct One; impl Service for One { const NAME: &'static str = "one"; fn more(&self) -> Router { Router::new().route("/a", get(a)) } } struct Two; impl Service for Two { const NAME: &'static str = "two"; }
+struct Three; impl Service for Three { const NAME: &'static str = "three"; fn more(&self) -> Router { Router::new().route("/b", get(b)) } }
+fn of<T: Service + 'static>(service: T) -> Router { let more = service.more(); Router::new().route("/all", get(c)).merge(more) }
+fn app() -> Router { Router::new().nest("/one", of(One)).nest("/two", of(Two)).nest("/three", of(Three)) }`
+    expect(await routes(source)).toEqual(['GET /one/a <- a', 'GET /one/all <- c', 'GET /three/all <- c', 'GET /three/b <- b', 'GET /two/all <- c'])
+  })
+
+  it('may be constants of the type that they are asked of', async () => {
+    const source = `trait Page { const PATH: &'static str; fn at() -> String { format!("/pages{}", Self::PATH) } } struct Home; impl Page for Home { const PATH: &'static str = "/home"; } struct About; impl Page for About { const PATH: &'static str = "/about"; }
+trait Link { fn route() -> &'static str; } impl<T: Page> Link for T { fn route() -> &'static str { T::PATH } }
+fn app() -> Router { Router::new().route(Home::PATH, get(a)).route(&Home::at(), get(b)).route(About::route(), get(c)) }`
+    expect(await routes(source)).toEqual(['GET /about <- c', 'GET /home <- a', 'GET /pages/home <- b'])
+  })
+
   it('of several servers and of what nobody uses', async () => {
     expect(await routes('async fn main() { let one = Router::new().route("/a", get(a)); let two = Router::new().route("/b", get(b)); serve(one); serve(two); } pub fn left_over() -> Router { Router::new().route("/c", get(c)) }')).toEqual(['GET /a <- a', 'GET /b <- b', 'GET /c <- c'])
   })

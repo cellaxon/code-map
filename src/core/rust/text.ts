@@ -1,14 +1,26 @@
 import { ALTERNATIVE } from '../sql-tables'
 import type { Expr } from './model'
-import { isConst, isModule, type Program, type RustFunction } from './program'
+import { isConst, isModule, type Program, type RType, type RustFunction, type Scope } from './program'
 import type { FunctionReader, Resolver } from './resolver'
 
 /** Their result is the text they are called on, as far as that matters here. */
-const SAME = /^(?:to_string|to_owned|as_str|as_ref|into|clone|trim\w*|into_boxed_str|borrow|replace|replacen|unwrap|expect|to_lowercase|to_uppercase|into_owned|as_bytes|sql|into_sql|unwrap_or\w*|push\w*|separated|persistent)$/
+const SAME = /^(?:to_string|to_owned|as_str|as_ref|into|clone|trim\w*|into_boxed_str|borrow|replace|replacen|unwrap|expect|to_lowercase|to_uppercase|into_owned|as_bytes|sql|into_sql(?:_str)?|unwrap_or\w*|push\w*|separated|persistent)$/
 /** They make a text out of their argument. */
 const MAKES = /^(?:from|new|to_string|from_str|with_arguments|Borrowed|Owned|Some|Ok|AssertSqlSafe|SqlSafeStr)$/
 const MAX_TEXT = 50_000
 const MAX_DEPTH = 12
+
+/** A function that is read, and the type it is called on if that says more than the function: "Self" in a function of a trait. */
+interface Place {
+  in: FunctionReader
+  on?: RType | undefined
+}
+const scopeIn = ({ in: { scope, f }, on }: Place): Scope => {
+  if (!on) return scope
+  // impl<T: Route> Linked for T
+  const name = f.impl?.data.type.name ?? ''
+  return { ...scope, on, ...(scope.params?.has(name) ? { params: new Map([...scope.params, [name, on]]) } : {}) }
+}
 
 /** Puts text together from what the code says. What is only known while the program runs stays as "${name}". */
 export class Texts {
@@ -19,8 +31,20 @@ export class Texts {
 
   /** Nothing if no part of it is known. */
   of(f: RustFunction, e: Expr | undefined): string | undefined {
-    const text = this.read(this.resolver.of(f), e, 0)
+    const text = this.read({ in: this.resolver.of(f) }, e, 0)
     return text?.replace(/\$\{[^}]*\}/g, '').replaceAll(ALTERNATIVE, '').trim() ? text : undefined
+  }
+
+  /** The number of the parameter that this is, unless it is made into something else first. */
+  parameter(f: RustFunction, e: Expr | undefined): number | undefined {
+    if (e?.k === 'local') {
+      const l = f.data.locals[e.i]
+      // let sql = sql.trim();
+      return l?.more ? undefined : e.i < f.data.params.length ? e.i : this.parameter(f, l?.init)
+    }
+    const call = e?.k === 'call' ? f.data.calls[e.i] : undefined
+    if (!call) return undefined
+    return call.on ? (SAME.test(call.name) && !call.args.length ? this.parameter(f, call.on) : undefined) : MAKES.test(call.name) ? this.parameter(f, call.args[0]) : undefined
   }
 
   /** A file with SQL, by a path relative to the crate or to the source file. */
@@ -39,14 +63,14 @@ export class Texts {
     return file && this.program.sqlFiles.get(file)?.sql
   }
 
-  private read(at: FunctionReader, e: Expr | undefined, depth: number): string | undefined {
+  private read(at: Place, e: Expr | undefined, depth: number): string | undefined {
     if (!e || depth > MAX_DEPTH) return undefined
     const next = (x: Expr | undefined): string | undefined => this.read(at, x, depth + 1)
     switch (e.k) {
       case 'text':
         return e.text
       case 'file': {
-        return this.sqlOf(this.file(at.f, e.path, true))
+        return this.sqlOf(this.file(at.in.f, e.path, true))
       }
       case 'try':
       case 'elem':
@@ -61,12 +85,14 @@ export class Texts {
         return all.length ? all.join(ALTERNATIVE) : undefined
       }
       case 'path': {
-        const found = this.program.value(e.path, at.scope)
-        if (!isConst(found)) return undefined
-        return this.constant(found.const.value, found, depth)
+        const scope = scopeIn(at)
+        const found = this.program.value(e.path, scope)
+        const all = isConst(found) ? [found] : this.program.valuesOfImplementers(e.path, scope).filter(isConst)
+        const texts = [...new Set(all.flatMap((c) => this.constant(c.const.value, c, depth) ?? []))]
+        return texts.length ? texts.join(ALTERNATIVE) : undefined
       }
       case 'local': {
-        const l = at.f.data.locals[e.i]
+        const l = at.in.f.data.locals[e.i]
         const start = l?.init && next(l.init)
         if (!l?.more) return start
         const more = l.more.map((x) => next(x) ?? `\${${nameOf(at, x)}}`)
@@ -83,15 +109,18 @@ export class Texts {
     if (!value) return undefined
     // A constant is read like a function that has nothing but its value.
     const f: RustFunction = { id: '', name: '', owner: module, module, file: module.file, line: 0, start: 0, endLine: 0, hasBody: true, ...(on ? { on } : {}), data: { name: '', line: 0, start: 0, endLine: 0, hasBody: true, params: [], locals: [], calls: [], returns: [value] } }
-    return this.read(this.resolver.of(f), value, depth + 1)
+    return this.read({ in: this.resolver.of(f) }, value, depth + 1)
   }
 
-  private call(at: FunctionReader, i: number, depth: number): string | undefined {
-    const { data, targets } = at.call(i)
+  private call(at: Place, i: number, depth: number): string | undefined {
+    const { data, targets, on } = at.in.call(i)
     const next = (x: Expr | undefined): string | undefined => this.read(at, x, depth + 1)
     const [f] = targets
     if (f && targets.length === 1 && f.hasBody) {
-      const all = [...new Set(f.data.returns.flatMap((r) => this.read(this.resolver.of(f), r, depth + 1) ?? []))]
+      const called = this.program.strip(on)
+      const isSelf = data.on?.k === 'self' || data.path?.startsWith('Self::')
+      const place: Place = { in: this.resolver.of(f), on: isSelf && at.on ? at.on : called?.item && called.item.kind !== 'trait' ? called : undefined }
+      const all = [...new Set(f.data.returns.flatMap((r) => this.read(place, r, depth + 1) ?? []))]
       return all.length && (isModule(f.owner) || all.length < 9) ? all.join(ALTERNATIVE) : undefined
     }
     if (data.on) {
@@ -104,17 +133,17 @@ export class Texts {
     return MAKES.test(data.name) ? next(data.args[0]) : undefined
   }
 
-  private either(at: FunctionReader, args: Expr[], depth: number): string | undefined {
+  private either(at: Place, args: Expr[], depth: number): string | undefined {
     const all = args.flatMap((a) => this.read(at, a.k === 'closure' ? a.value : a, depth + 1) ?? [])
     return all.length ? all.join(ALTERNATIVE) : undefined
   }
 }
 
 /** What to call a part that is not known. */
-function nameOf(at: FunctionReader, e: Expr): string {
-  if (e.k === 'local') return at.f.data.locals[e.i]?.name || 'value'
+function nameOf(at: Place, e: Expr): string {
+  if (e.k === 'local') return at.in.f.data.locals[e.i]?.name || 'value'
   if (e.k === 'path') return e.path
   if (e.k === 'field') return e.name
-  if (e.k === 'call') return at.f.data.calls[e.i]?.name ?? 'value'
+  if (e.k === 'call') return at.in.f.data.calls[e.i]?.name ?? 'value'
   return e.k === 'try' || e.k === 'elem' ? nameOf(at, e.of) : 'value'
 }

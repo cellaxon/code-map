@@ -1,6 +1,8 @@
 // To the grammar the inside of a macro is only tokens. Most macros take something close to the arguments of a call,
 // so this turns what is written there into just that. Lines stay where they are.
 
+import { VERBS } from './verbs'
+
 const TOKEN = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|[bc]?r(#*)"[\s\S]*?"\1|[bc]?"(?:[^"\\]|\\[\s\S])*"|b?'(?:[^'\\\n]|\\[^'\n]+|\\')'|'\w+|=>|::|\w+|\s+|[\s\S]/g
 const isBlank = (t: string): boolean => /^(?:\s|\/\/|\/\*)/.test(t)
 const CLOSES: Record<string, string> = { '(': ')', '[': ']', '{': '}' }
@@ -8,6 +10,34 @@ const CLOSES: Record<string, string> = { '(': ')', '[': ']', '{': '}' }
 export function asArguments(macro: string, text: string): string {
   const tokens: string[] = text.match(TOKEN) ?? []
   return macro === 'json' ? jsonArguments(tokens) : plainArguments(tokens, macro === 'select')
+}
+
+/** #[utoipa::path(get, path = "/orders", ...)], which may be within cfg_attr. */
+export function documentedRoute(attribute: string): { http: string[]; path: string } | undefined {
+  const at = /\butoipa::path\s*\(/.exec(attribute)
+  if (!at) return undefined
+  let depth = 1
+  let own = ''
+  let methods = ''
+  let before = ''
+  let path = ''
+  let prefix = ''
+  let key = ''
+  for (const t of attribute.slice(at.index + at[0].length).match(TOKEN) ?? []) {
+    if (isBlank(t)) continue
+    if (t === ')' || t === ']' || t === '}') depth--
+    if (!depth) break
+    if (depth === 1) {
+      if (t === '=') key = before
+      else if (before === '=' && key === 'path') path = t.startsWith('"') ? t.slice(1, -1) : `/\${${t}}`
+      else if (before === '=' && key === 'context_path' && t.startsWith('"')) prefix = t.slice(1, -1)
+      own += t
+      before = t === '(' ? before : t
+    } else if (before === 'method') methods += t
+    if (t in CLOSES) depth++
+  }
+  const http = `${own},${methods}`.split(/[,()]/).filter((w) => VERBS.has(w))
+  return http.length ? { http: http.map((h) => h.toUpperCase()), path: `${prefix}${path}` || '/${path}' } : undefined
 }
 
 const nextOf = (tokens: string[], i: number): string => {

@@ -1,10 +1,10 @@
 // Puts together the addresses of axum routers, which may be built over several functions.
 import type { EntryPoint } from '../code'
 import type { Expr } from './model'
-import type { ModuleInfo, Program, RustFunction, TypeInfo } from './program'
+import type { ModuleInfo, Program, RType, RustFunction, TypeInfo } from './program'
 import type { Resolver, RustCall } from './resolver'
 import type { Texts } from './text'
-import { VERBS } from './verbs'
+import { ROUTERS, verbOf, VERBS } from './verbs'
 
 export interface RustEntry extends EntryPoint {
   method: RustFunction
@@ -17,13 +17,13 @@ interface Handler {
 interface Route extends Handler {
   path: string
 }
-/** What the parameters of a function hold, as far as they are routers. */
-type Given = Map<number, Route[]>
+/** What the parameters of a function hold: a router, or something of a certain type. */
+type Given = Map<number, { routes: Route[]; type?: RType | undefined }>
 
 /** Functions in functions; a router itself may be a chain of hundreds of calls. */
 const MAX_DEPTH = 24
 const joined = (a: string, b: string): string => (b === '/' || !b ? a || '/' : `${a.replace(/\/$/, '')}${b.startsWith('/') ? b : `/${b}`}`)
-const isRouter = (call: RustCall): boolean => call.type?.name === 'Router' && !call.data.ref
+const isRouter = (call: RustCall): boolean => ROUTERS.has(call.type?.name ?? '') && !call.data.ref
 
 export class Routes {
   /** Functions whose router is a part of another one. */
@@ -65,17 +65,18 @@ export class Routes {
   private rootsOf(f: RustFunction): Route[] {
     const calls = this.resolver.calls(f)
     const routers = calls.filter(isRouter)
-    if (!routers.length) return this.returned(f, new Map(), 0)
+    const returned = this.returned(f, new Map(), 0)
+    if (!routers.length) return returned
     this.seen = new Set()
     const found = routers.map((c) => ({ c, routes: this.call(f, calls.indexOf(c), new Map(), 0) }))
     // Later ones contain the earlier ones.
     const parts = this.seen
-    return found.flatMap(({ c, routes }) => (parts.has(c) ? [] : routes))
+    return withoutPrefix(distinct([...found.flatMap(({ c, routes }) => (parts.has(c) ? [] : routes)), ...returned]))
   }
 
   /** A function that hands on what another one has built, as part of something else. */
   private returned(f: RustFunction, given: Given, depth: number): Route[] {
-    return /\bRouter\b/.test(JSON.stringify(f.data.ret ?? '')) ? f.data.returns.flatMap((r) => this.router(f, r, given, depth + 1)) : []
+    return /\b(?:Api|OpenApi)?Router\b/.test(JSON.stringify(f.data.ret ?? '')) ? f.data.returns.flatMap((r) => this.router(f, r, given, depth + 1)) : []
   }
 
   private router(f: RustFunction, e: Expr | undefined, given: Given, depth: number): Route[] {
@@ -83,7 +84,7 @@ export class Routes {
     const next = (x: Expr | undefined): Route[] => this.router(f, x, given, depth)
     switch (e.k) {
       case 'local':
-        return given.get(e.i) ?? next(f.data.locals[e.i]?.init)
+        return given.get(e.i)?.routes ?? next(f.data.locals[e.i]?.init)
       case 'try':
       case 'elem':
       case 'part':
@@ -91,7 +92,7 @@ export class Routes {
         // let (router, state) = build();
         return next(e.of)
       case 'either':
-        return distinct(e.of.flatMap(next))
+        return withoutPrefix(distinct(e.of.flatMap(next)))
       case 'tuple':
         return e.of.flatMap(next)
       case 'closure':
@@ -105,26 +106,31 @@ export class Routes {
 
   private call(f: RustFunction, i: number, given: Given, depth: number): Route[] {
     const call = this.resolver.of(f).call(i)
-    const { data, targets } = call
+    const { data } = call
+    const targets = this.meant(call, given)
     const next = (x: Expr | undefined): Route[] => {
       // Only what is a router in the same function counts as a part of it.
-      if (x?.k === 'call') this.seen.add(this.resolver.of(f).call(x.i))
-      else if (x?.k === 'local') this.mark(f, x)
+      if (x) this.mark(f, x)
       return this.router(f, x, given, depth)
     }
     if (targets.length) {
       const base = data.on ? next(data.on) : []
-      return distinct([...base, ...targets.flatMap((t) => this.inside(t, data.args.map(next), depth))])
+      return distinct([...base, ...targets.flatMap((t) => this.inside(t, data.args.map((a) => ({ routes: next(a), type: this.resolver.of(f).typeOf(a) })), depth))])
     }
     if (!data.on) return data.args.flatMap(next)
     const base = next(data.on)
     const [first, second] = data.args
     switch (data.name) {
+      case 'routes':
+        return [...base, ...this.documented(f, first)]
       case 'route':
       case 'route_service':
+      case 'api_route':
+      case 'api_route_with':
         return [...base, ...this.handlers(f, second, 0).map((h) => ({ ...h, path: this.path(f, first) }))]
       case 'nest':
-      case 'nest_service': {
+      case 'nest_service':
+      case 'nest_api_service': {
         const at = this.path(f, first)
         return [...base, ...next(second).map((r) => ({ ...r, path: joined(at, r.path) }))]
       }
@@ -140,6 +146,26 @@ export class Routes {
     }
   }
 
+  /** In fn routes<T: Service>(service: T), service.more() is that of the type that the function is given. */
+  private meant({ data, targets, doubt }: RustCall, given: Given): RustFunction[] {
+    let on = data.on
+    while (on?.k === 'try' || on?.k === 'field') on = on.of
+    const type = doubt && on?.k === 'local' ? this.program.strip(given.get(on.i)?.type) : undefined
+    const own = type?.item && type.item.kind !== 'trait' ? this.program.method(type, data.name) : undefined
+    return own ? [own] : targets
+  }
+
+  /** routes!(list, create) of utoipa-axum: the addresses are in the attributes of the handlers. */
+  private documented(f: RustFunction, e: Expr | undefined): Route[] {
+    if (e?.k === 'local') return this.documented(f, f.data.locals[e.i]?.init)
+    if (e?.k !== 'call') return []
+    const { data } = this.resolver.of(f).call(e.i)
+    // routes!(list).layer(...)
+    if (data.on) return this.documented(f, data.on)
+    if (data.name !== 'routes') return []
+    return data.args.flatMap((a) => this.handler(f, a)).flatMap((method) => (method.data.route?.http ?? ['ANY']).map((http) => ({ http, path: method.data.route?.path ?? '/${path}', method })))
+  }
+
   /** What a variable was made from has been used as well. */
   private mark(f: RustFunction, e: Expr): void {
     if (e.k === 'call') this.seen.add(this.resolver.of(f).call(e.i))
@@ -151,7 +177,7 @@ export class Routes {
   }
 
   /** What another function returns, with the routers that it was given. */
-  private inside(f: RustFunction, args: Route[][], depth: number): Route[] {
+  private inside(f: RustFunction, args: { routes: Route[]; type: RType | undefined }[], depth: number): Route[] {
     if (depth > MAX_DEPTH) return []
     const seen = this.seen
     this.seen = new Set()
@@ -178,9 +204,10 @@ export class Routes {
     const { data, targets } = this.resolver.of(f).call(e.i)
     const base = data.on ? next(data.on) : []
     if (targets.length) return [...base, ...targets.flatMap((t) => t.data.returns.flatMap((r) => this.handlers(t, r, depth + 1)))]
-    if (!VERBS.has(data.name)) return data.on ? base : data.args.flatMap(next)
-    const verbs = data.name === 'on' ? this.filter(f, data.args[0]) : [data.name.toUpperCase()]
-    const own = this.handler(f, data.args.at(-1))
+    const verb = verbOf(data.name)
+    if (!VERBS.has(verb)) return data.on ? base : data.args.flatMap(next)
+    const verbs = verb === 'on' ? this.filter(f, data.args[0]) : [verb.toUpperCase()]
+    const own = this.handler(f, verb === 'on' ? data.args[1] : data.args[0])
     return [...base, ...verbs.flatMap((http) => own.map((method) => ({ http, method })))]
   }
 
@@ -212,6 +239,15 @@ export class Routes {
     }
     return is
   }
+}
+
+/** if prefix.is_empty() { router } else { Router::new().nest(prefix, router) }: a prefix that is not known says nothing about an address that there is without it. */
+function withoutPrefix(routes: Route[]): Route[] {
+  const known = new Set(routes.map((r) => `${r.http} ${r.path} ${r.method.id}`))
+  return routes.filter((r) => {
+    const rest = /^\/?\$\{[^}]*\}(\/.*|$)/.exec(r.path)?.[1]
+    return rest === undefined || !known.has(`${r.http} ${rest || '/'} ${r.method.id}`)
+  })
 }
 
 const distinct = (routes: Route[]): Route[] => [...new Map(routes.map((r) => [`${r.http} ${r.path} ${r.method.id}`, r])).values()]

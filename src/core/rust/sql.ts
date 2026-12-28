@@ -1,5 +1,6 @@
 // The statements that are run with SQLx.
 import { distinctTables, tableUses, type SqlTable } from '../sql-tables'
+import type { Expr } from './model'
 import type { Program, RustFunction } from './program'
 import type { Resolver, RustCall } from './resolver'
 import type { Texts } from './text'
@@ -24,20 +25,57 @@ const RUN = /^(?:execute|execute_many|fetch|fetch_one|fetch_optional|fetch_all|f
 const VERB = /^[\s(]*(select|insert|update|delete|with|merge|truncate|create|alter|drop|copy|call|do|set|lock|refresh|replace|begin|commit|pragma|explain|analyze|vacuum|notify|listen|grant)\b/i
 const READS = new Set(['SELECT', 'WITH', 'PRAGMA', 'EXPLAIN', 'LISTEN', 'SET', 'BEGIN', 'COMMIT', 'LOCK'])
 
+interface Runner {
+  /** The number of the parameter with the statement. */
+  parameter: number
+  call: RustCall
+  /** It is a statement whatever it says. */
+  isCertain: boolean
+}
+
 export class Statements {
   private readonly known = new Map<RustCall, Statement>()
+  /** Functions that run a statement that they are given. */
+  private readonly runners = new Map<RustFunction, Runner>()
 
   constructor(
     program: Program,
     private readonly resolver: Resolver,
     private readonly texts: Texts,
   ) {
-    for (const f of program.functions) {
-      for (const call of resolver.calls(f)) {
+    const functions = program.functions.map((f) => ({ f, calls: resolver.calls(f) }))
+    for (const { f, calls } of functions) {
+      for (const call of calls) {
         const is = this.read(f, call)
         if (is) this.known.set(call, is)
       }
     }
+    // Those that call such a function may themselves be given the statement.
+    for (let left = 4; this.runners.size && left; left--) {
+      const runners = new Map(this.runners)
+      this.runners.clear()
+      for (const { f, calls } of functions) for (const call of calls) this.handOn(f, call, runners)
+    }
+  }
+
+  /** What a function is told to run belongs to the one that tells it. */
+  private handOn(f: RustFunction, call: RustCall, runners: Map<RustFunction, Runner>): void {
+    const [to] = call.targets
+    const runner = to && call.targets.length === 1 && !call.data.ref ? runners.get(to) : undefined
+    if (!runner) return
+    const { args, name } = call.data
+    // Type::run(&self, sql)
+    const sql = args[runner.parameter + args.length - to!.data.params.length]
+    const text = this.texts.of(f, sql)
+    if (text === undefined) this.noteIfGiven(f, sql, call, runner.isCertain)
+    if (runner.isCertain || (text && VERB.test(text))) this.known.set(call, statement(name, text))
+    this.known.delete(runner.call)
+  }
+
+  /** fn query(sql: &str) { sqlx::query(sql) } */
+  private noteIfGiven(f: RustFunction, e: Expr | undefined, call: RustCall, isCertain: boolean): void {
+    const parameter = this.texts.parameter(f, e)
+    if (parameter !== undefined) this.runners.set(f, { parameter, call, isCertain })
   }
 
   /** The statement that a call runs or prepares; every statement is counted once. */
@@ -58,12 +96,18 @@ export class Statements {
       return statement(`${data.name}!`, this.texts.of(f, first))
     }
     if (data.ref) return null
-    if (FUNCTION.test(external)) return statement(data.name, this.texts.of(f, data.args[0]))
+    if (FUNCTION.test(external)) {
+      const text = this.texts.of(f, data.args[0])
+      if (text === undefined) this.noteIfGiven(f, data.args[0], call, true)
+      return statement(data.name, text)
+    }
     if (on?.name === 'QueryBuilder' && BUILD.test(data.name)) return statement('QueryBuilder', this.texts.of(f, data.on))
     // connection.execute("...")
     if (data.on && RUN.test(data.name) && on?.name !== 'SqlQuery') {
       const [first] = data.args
-      const sql = first && this.resolver.of(f).typeOf(first)?.name === 'String' ? this.texts.of(f, first) : undefined
+      const isText = first && /^(?:String|str)$/.test(this.resolver.of(f).typeOf(first)?.name ?? '')
+      const sql = isText ? this.texts.of(f, first) : undefined
+      if (isText && sql === undefined) this.noteIfGiven(f, first, call, false)
       return sql && VERB.test(sql) ? statement(data.name, sql) : null
     }
     return null

@@ -12,7 +12,7 @@ const LITERALS: Record<string, Expr> = { integer_literal: ofType('i32'), float_l
 /** They hold nothing that is worked out. */
 const SILENT = new Set(['attribute_item', 'inner_attribute_item', 'label', 'lifetime', 'token_tree', 'macro_definition', 'empty_statement', 'continue_expression', 'line_comment', 'block_comment'])
 /** Macros that only put text together from their arguments. */
-const FORMATS = /^(?:format|format_args|formatcp|concat|write|writeln|const_format)$/
+const FORMATS = /^(?:format|format_args|formatcp|concat|concatcp|write|writeln|const_format)$/
 /** SQLx: the type of a row comes first. */
 const TYPE_FIRST = /^query_(?:file_)?as(?:_unchecked)?$/
 const ESCAPES: Record<string, string> = { n: '\n', t: '\t', r: '\r', '0': '\0' }
@@ -379,6 +379,8 @@ export class Body {
     }
     let attributes: Node[] = []
     let last: Expr = UNKNOWN
+    // #[cfg(feature = "a")] { a() } #[cfg(not(feature = "a"))] { b() }
+    const optional: Expr[] = []
     for (const n of nodes) {
       if (n.type === 'attribute_item') {
         attributes.push(n)
@@ -387,10 +389,13 @@ export class Body {
       if (isItem(n)) {
         if (n.type !== 'use_declaration' && n.type !== 'mod_item') this.file.item(n, attributes, { prefix, body: this })
         last = UNKNOWN
-      } else last = this.value(n)
+      } else {
+        last = this.value(n)
+        if (attributes.some((a) => /^#\[\s*cfg\b/.test(a.text))) optional.push(last)
+      }
       attributes = []
     }
-    return last
+    return this.either([...new Set([...optional, last])])
   }
 
   private closure(n: Node): Expr {
@@ -476,7 +481,7 @@ export class Body {
     const tree = kids(n).find((k) => k.type === 'token_tree')
     const text = tree?.text.slice(1, -1) ?? ''
     const isQuery = /^(?:query|migrate$)/.test(name)
-    const matters = isQuery || FORMATS.test(name) || /^(?:vec|include_str|join|try_join|bail|ensure|matches)$/.test(name)
+    const matters = isQuery || FORMATS.test(name) || /^(?:vec|include_str|join|try_join|bail|ensure|matches|routes)$/.test(name)
     const line = this.line(n)
     // Most of them write to the log, where only calls count.
     if (!tree || (!matters && !/[({[]/.test(text))) return UNKNOWN
@@ -490,6 +495,8 @@ export class Body {
         return this.note({ name, path, args: this.values(nodes), line, macro: true, ...(type ? { types: [type] } : {}) })
       }
       const of = this.values(nodes)
+      // utoipa_axum::routes!(list, create)
+      if (name === 'routes') return this.note({ name, path, args: of, line, macro: true })
       if (name === 'vec') return this.list(of)
       if (name === 'join') return { k: 'tuple', of }
       if (name === 'try_join') return { k: 'tuple', of: of.map((e): Expr => ({ k: 'try', of: e })) }
@@ -521,7 +528,7 @@ export class Body {
   /** Text with values put in: "{}" takes the next one, "{name}" a variable. */
   private format(name: string, nodes: Node[]): Expr {
     const target = name.startsWith('write') ? this.value(nodes.shift() ?? null) : undefined
-    if (name === 'concat') return { k: 'join', of: this.values(nodes) }
+    if (name.startsWith('concat')) return { k: 'join', of: this.values(nodes) }
     const [template, ...rest] = nodes
     const named = new Map<string, Expr>()
     const values: Expr[] = []

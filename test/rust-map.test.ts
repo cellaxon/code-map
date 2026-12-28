@@ -89,8 +89,8 @@ describe('the map of an axum project', () => {
   })
 
   it('shows statements that could not be read, and calls that may matter', async () => {
-    const a = await shop({ 'src/orders.rs': SHOP['src/orders.rs']?.replace('{ "ok" }', '{ crate::store::OrderStore::odd(store(), "x") }') ?? '' })
-    expect(a.flow('ep:shop::orders#ping').nodes.filter((n) => n.uncertain).map((n) => `${n.label} ${n.note} ${n.sub}`)).toEqual(['query sqlNotFound query', '?.find unknownReceiver OrderStore.find'])
+    const a = await shop({ 'src/orders.rs': SHOP['src/orders.rs']?.replace('{ "ok" }', '{ crate::store::OrderStore::odd(store(), &text()) }') ?? '' })
+    expect(a.flow('ep:shop::orders#ping').nodes.filter((n) => n.uncertain).map((n) => `${n.label} ${n.note} ${n.sub}`)).toEqual(['odd sqlNotFound odd', '?.find unknownReceiver OrderStore.find'])
   })
 
   it('leaves the SQL files of other projects alone', async () => {

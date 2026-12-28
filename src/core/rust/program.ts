@@ -14,6 +14,8 @@ export interface RType {
   dyn?: true
   /** Further traits that it has. */
   also?: RType[]
+  /** What a function that a macro has written hands out: this, or something that holds it. */
+  guess?: true
 }
 
 export interface ModuleInfo extends OwnerInfo {
@@ -79,6 +81,12 @@ const POINTERS = new Set(
 )
 /** Of those, the ones that have a field for it: `json.0`. */
 const NEWTYPES = new Set(['State', 'Extension', 'Json', 'Path', 'Query', 'Form', 'Data', 'Valid'])
+/** The type of the project that this is. Types of libraries for which the project has written something do not count. */
+export const ownItem = (t: RType): TypeInfo | undefined => (t.item?.kind === 'external' ? undefined : t.item)
+/** Derives that add nothing but what a trait of a library has. */
+const PLAIN = /^(?:Clone|Copy|Debug|Default|PartialEq|Eq|PartialOrd|Ord|Hash|Serialize|Deserialize|Error|Display|FromRow|ToSchema|JsonSchema)$/
+/** Whether a macro may have added functions to a type that are not in the source. */
+export const hasMore = (t: TypeInfo): boolean => !!t.data.derives?.some((d) => !PLAIN.test(d))
 const lastOf = (path: string): string => path.slice(path.lastIndexOf(':') + 1)
 /** A name that a crate of its own cannot have. */
 const BINARY = (crate: string, name: string): string => `${crate}(${name})`
@@ -256,7 +264,7 @@ export class Program {
     this.globs.set(m, all)
     for (const g of m.data.globs) {
       if (!this.isOwn(g.split('::')[0] ?? '', m)) continue
-      const is = this.find(g, m, 'type')
+      const is = this.find(g, m, 'type') ?? this.modules.get(this.renamed(g, m) ?? (this.crates.has(g) ? g : ''))
       const of = is && 'alias' in is ? this.type({ name: g }, { module: m })?.item : is
       if (isModule(of) || isType(of)) all.push(of)
     }
@@ -278,7 +286,9 @@ export class Program {
     if (!names.length) return m
     const whole = names.join('::')
     const own = (wants === 'value' ? m.values.get(whole) : undefined) ?? m.types.get(whole)
-    if (own) return own
+    const isBroughtIn = wants === 'value' && isModule(own) && whole in m.data.uses
+    // mod list; pub use list::handler as list;
+    if (own && !isBroughtIn) return own
     const [head = '', ...rest] = names
     const next = m.types.get(head)
     if (next && rest.length) {
@@ -286,7 +296,7 @@ export class Program {
       const type = 'alias' in next ? this.type({ name: head }, { module: m }, depth + 1)?.item : next
       return type && this.inType(type, rest[0] ?? '')
     }
-    if (directly) return undefined
+    if (directly) return own
     if (head in m.data.uses || m.data.globs.length) return this.find(whole, m, wants, depth + 1)
     return undefined
   }
@@ -355,6 +365,17 @@ export class Program {
     return undefined
   }
 
+  /** What "Self::Dialect::FIND" may be in a function of a trait, by the types that have the trait. */
+  valuesOfImplementers(path: string, scope: Scope): Found[] {
+    const [, type = '', ...rest] = path.split('::')
+    const trait = scope.on?.item
+    if (!path.startsWith('Self::') || rest.length !== 1 || trait?.kind !== 'trait') return []
+    return trait.implementers.flatMap((i) => {
+      const of = this.associated({ name: trait.name, args: [], item: { ...trait, impls: [i] } }, type, scope, 0)
+      return (of?.item && this.memberOf(of.item, rest[0] ?? '')) ?? []
+    })
+  }
+
   /** Type parameters of a function, and of what it is in. */
   scopeOf(f: RustFunction, given: (RType | undefined)[] = []): Scope {
     const { module, on, impl } = f
@@ -372,7 +393,7 @@ export class Program {
   }
 
   field(t: RType | undefined, name: string, depth = 0): RType | undefined {
-    if (t && !t.item && name === '0' && NEWTYPES.has(t.name)) return t.args[0]
+    if (t && !ownItem(t) && name === '0' && NEWTYPES.has(t.name)) return t.args[0]
     const on = this.strip(t)
     if (!on || depth > 6) return undefined
     if (on.name === '()') return on.args[Number(name)]

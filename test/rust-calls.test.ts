@@ -39,6 +39,24 @@ describe('crates and modules', () => {
     expect(await callsOf(files, 'app::c::deep#four')).toEqual(['app::a#one'])
   })
 
+  it('finds names of a whole crate that is brought in', async () => {
+    const files = {
+      'web/Cargo.toml': '[package]\nname = "web"\n[dependencies]\nstore = { package = "my-store", path = "../store" }',
+      'web/src/lib.rs': 'mod http; use http::*; use store::*; fn start() { list(); send(); Mailer.post(); }',
+      'web/src/http.rs': 'pub use my_mail::*;',
+      'store/Cargo.toml': '[package]\nname = "my-store"',
+      'store/src/lib.rs': 'pub fn list() {}',
+      'mail/Cargo.toml': '[package]\nname = "my-mail"',
+      'mail/src/lib.rs': 'pub fn send() {} pub struct Mailer; impl Mailer { pub fn post(&self) {} }',
+    }
+    expect(await callsOf(files, 'web#start')).toEqual(['my_store#list', 'my_mail#send', 'my_mail::Mailer#post'])
+  })
+
+  it('tells a module from a function of the same name', async () => {
+    const files = { 'src/lib.rs': 'mod orders; use orders::{list, show}; fn start() { list(); show::other(); wrap(show); }  fn wrap<T>(t: T) {}', 'src/orders.rs': 'mod list; pub mod show; pub use self::{list::handler as list, show::handler as show};', 'src/orders/list.rs': 'pub fn handler() {}', 'src/orders/show.rs': 'pub fn handler() {} pub fn other() {}' }
+    expect(await callsOf(files, 'app#start')).toEqual(['app::orders::list#handler', 'app::orders::show#other', 'app::orders::show#handler', 'app#wrap'])
+  })
+
   it('is not held up by a module that brings in all of many others', async () => {
     const names = Array.from({ length: 12 }, (_, i) => `m${i}`)
     const files = Object.fromEntries(names.map((n) => [`src/${n}.rs`, `pub fn of_${n}() {}`]))
@@ -130,6 +148,20 @@ const GLOBAL: Item = Item(Inner);
 
   it('says so only if the receiver is not known', async () => {
     expect(await run('x.go(); lib::thing().go(); app.name().go(); app.missing.go(); serde_json::from_str::<Item>("")?.go();', 'x: impl Any, app: App')).toEqual(['?.go', '?.go', '?.go', 'Item#go'])
+  })
+
+  it('takes a value out of what a library wraps it in, whatever the project adds to that', async () => {
+    const more = `trait Named { fn name(&self) -> String; } impl<T> Named for State<T> { fn name(&self) -> String { todo!() } } impl<T> Named for Json<T> { fn name(&self) -> String { todo!() } }`
+    expect(await callsOf(`${types} ${more} fn run(state: State<Arc<App>>, Json(item): Json<Item>) { state.0.orders.list(); item.go(); state.name(); }`, 'app#run')).toEqual(['app::Orders#list', 'app::Item#go', 'app::State#name'])
+  })
+
+  it('is not misled by a variable that is called raw', async () => {
+    expect(await run('let raw = Item::new(); show(&raw); raw.go(); take(&raw const app);')).toEqual(['Item#new', 'Item#go'])
+  })
+
+  it('takes a function that is not written for one that a derive has added', async () => {
+    const more = '#[derive(Clone, Builder)] struct Made { x: i64 } impl Made { fn go(&self) {} }'
+    expect(await callsOf(`${more} fn run() { Made::builder().x(1).build().go(); }`, 'app#run')).toEqual(['app::Made#go'])
   })
 
   it('looks through Deref and extension traits', async () => {
