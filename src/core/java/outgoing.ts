@@ -33,7 +33,7 @@ const SENDERS = new Map<string, { way: Way; methods: Record<string, string> }>([
   ...['KafkaTemplate', 'KafkaOperations', 'ReplyingKafkaTemplate', 'ReactiveKafkaProducerTemplate'].map((n) => [n, kafka] as const),
   ...['RabbitTemplate', 'AmqpTemplate', 'RabbitOperations', 'RabbitMessagingTemplate', 'JmsTemplate', 'JmsOperations', 'JmsMessagingTemplate', 'SimpMessagingTemplate', 'SimpMessageSendingOperations'].map((n) => [n, template] as const),
   ...['RedisTemplate', 'StringRedisTemplate'].map((n) => [n, message('convertAndSend')] as const),
-  ['RocketMQTemplate', message('send', 'convertAndSend', 'syncSend', 'asyncSend', 'sendOneWay', 'syncSendOrderly')],
+  ['RocketMQTemplate', message('send', 'convertAndSend', 'sendAndReceive', 'sendMessageInTransaction', ...['syncSend', 'asyncSend', 'sendOneWay'].flatMap((n) => [n, `${n}Orderly`]), 'syncSendDelayTimeSeconds', 'syncSendDelayTimeMills', 'syncSendDeliverTimeMills')],
   ...['SqsTemplate', 'SnsTemplate'].map((n) => [n, message('send', 'sendAsync', 'convertAndSend', 'sendNotification')] as const),
   ['QueueMessagingTemplate', template],
   ['PulsarTemplate', message('send', 'sendAsync')],

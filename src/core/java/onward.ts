@@ -20,6 +20,7 @@ const BROKERS: [RegExp, string][] = [
   [/^Jms/, 'JmsListener'],
   [/^Sqs|^QueueMessaging/, 'SqsListener'],
   [/^Pulsar/, 'PulsarListener'],
+  [/^RocketMQ/, 'RocketMQMessageListener'],
 ]
 
 /** What a queue is told to take from an exchange. A key that is not known is null, and none at all takes everything. */
@@ -120,7 +121,9 @@ export class Onward {
     const broker = BROKERS.find(([type]) => type.test(api))?.[1]
     const name = broker && to ? this.program.configuredText(to, from) : null
     if (!broker || name === null) return []
-    const direct = this.receivers(broker, name)
+    // "orders:paid" is the topic "orders" with the tag "paid".
+    const [topic = '', tag] = broker === 'RocketMQMessageListener' ? name.split(':') : [name]
+    const direct = this.receivers(broker, topic).filter(({ tags }) => !tag || !tags || tags.includes(tag))
     if (broker !== 'RabbitListener' || key === undefined) return this.toListeners(direct)
     const routing = this.program.configuredText(key, from)
     // The exchange without a name takes the key for the name of a queue.

@@ -78,6 +78,26 @@ const project = {
   'src/a/F.java': 'package a; @Component class F { M m; void doFilter() { m.read(); } @EventListener void on(Object e) { m.read(); } }',
 }
 
+it('finds jobs of XXL-JOB and listeners of RocketMQ', async () => {
+  const jobs = `package a;
+@Component class Jobs {
+  static final String NAME = "tidyJob";
+  @XxlJob("closeOrders") void close() {}
+  @XxlJob(value = NAME, init = "x") ReturnT<String> tidy(String s) { return null; }
+}`
+  const listeners = `package a;
+@Component @RocketMQMessageListener(topic = "paid", consumerGroup = "g") class OnPaid implements RocketMQListener<String> { public void onMessage(String s) {} void help(String s) {} }
+abstract class Base<T> implements RocketMQListener<T> { public void onMessage(T t) { handle(t); } abstract void handle(T t); }
+@RocketMQMessageListener(consumerGroup = "g", topic = Topics.SENT) class OnSent extends Base<String> { void handle(String s) {} }
+@RocketMQMessageListener(topic = "nothing", consumerGroup = "g") class Empty {}`
+  expect(await listed({ 'src/a/Jobs.java': jobs, 'src/a/On.java': listeners })).toEqual([
+    'LISTENER paid -> OnPaid.onMessage',
+    'LISTENER Topics.SENT -> Base.onMessage',
+    'SCHEDULER Jobs.close (XXL-JOB closeOrders) -> Jobs.close',
+    'SCHEDULER Jobs.tidy (XXL-JOB tidyJob) -> Jobs.tidy',
+  ])
+})
+
 it('traces them to their data, and no longer lists them as gaps', async () => {
   const a = await analyzeAt(tempProject(project).root)
   expect(a.summary.endpoints.map((e) => [e.id, e.writes, e.data, e.source])).toEqual([

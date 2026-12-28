@@ -13,6 +13,8 @@ const LISTENERS: Record<string, string> = {
   JmsListener: '',
   PulsarListener: '',
 }
+/** The class listens: it has one method, of an interface of the library. */
+const ON_MESSAGE = 'RocketMQMessageListener'
 /** Attributes that say what is listened to, over all listener annotations. */
 const SOURCES = ['value', 'topics', 'topicPattern', 'topicPartitions', 'queues', 'queueNames', 'queuesToDeclare', 'bindings', 'destination']
 const RATES = ['fixedRate', 'fixedRateString', 'fixedDelay', 'fixedDelayString', 'initialDelay', 'initialDelayString']
@@ -96,6 +98,8 @@ export interface Listening {
   patterns: string[]
   /** What the queue of a listener is told to take from an exchange. */
   bindings: { exchange: string; keys: string[] }[]
+  /** The tags that messages must have, if only some do. */
+  tags?: string[]
   /** The class listens, and has a method for each type of message. */
   oneOfSeveral: boolean
 }
@@ -106,7 +110,15 @@ export function listening(program: Program): Listening[] {
   if (out) return out
   listeningCache.set(program, (out = []))
   for (const cls of program.classes) {
-    const onClass = program.effectiveAnnotations(cls.annotations, cls).filter((a) => LISTENERS[a.name])
+    const annotations = program.effectiveAnnotations(cls.annotations, cls)
+    const onClass = annotations.filter((a) => LISTENERS[a.name])
+    const whole = annotations.find((a) => a.name === ON_MESSAGE)
+    const method = whole && program.lineage(selfType(cls)).flatMap((t) => t.cls?.methods ?? []).find((m) => m.name === 'onMessage' && m.hasBody && m.params.length === 1)
+    if (whole && method) {
+      const { topic = [], selectorExpression: [only] = [] } = whole.args
+      const tags = only && stringValue(only).literal ? stringValue(only).text.split('||').map((t) => t.trim()) : ['*']
+      out.push({ method, cls, broker: ON_MESSAGE, sources: topic, patterns: [], bindings: [], ...(tags.includes('*') ? {} : { tags }), oneOfSeveral: false })
+    }
     for (const method of cls.methods) {
       if (!method.hasBody || !method.annotations.length) continue
       const own = program.effectiveAnnotations(method.annotations, cls)
@@ -185,6 +197,9 @@ export function findTriggers(program: Program): Handler[] {
         const times = join(scheduled.map(schedule), '; ')
         add('scheduler', times ? `${name} (${times})` : name, m, cls)
       }
+      // When it runs is kept outside of the project.
+      const job = own.find((a) => a.name === 'XxlJob')
+      if (job && !scheduled.length) add('scheduler', `${name} (${join(['XXL-JOB', textOf(job.args.value?.[0] ?? '')], ' ')})`, m, cls)
     }
   }
   for (const [method, list] of Map.groupBy(listening(program), (l) => l.method)) add('listener', join(list.flatMap((l) => l.sources).map(textOf), ', ') || `${method.owner.name}.${method.name}`, method, method.owner)

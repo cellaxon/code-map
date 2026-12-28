@@ -31,6 +31,16 @@ it('goes on from a message to the listeners of its topic', async () => {
   expect(a.summary.gaps.uncertain).toEqual([])
 })
 
+it('goes on from a message of RocketMQ to those that listen to its topic and tag', async () => {
+  const listeners = `@RocketMQMessageListener(topic = "order", consumerGroup = "a") class All implements RocketMQListener<String> { M m; public void onMessage(String s) { m.write(); } }
+@RocketMQMessageListener(topic = "order", selectorExpression = "paid || sent", consumerGroup = "b") class Some implements RocketMQListener<String> { M m; public void onMessage(String s) { m.read(); } }
+@RocketMQMessageListener(topic = "stock", consumerGroup = "c") class Other implements RocketMQListener<String> { M m; public void onMessage(String s) { m.read(); } }`
+  const sent = async (body: string): Promise<string[]> => next(await one(listeners, api(body, 'RocketMQTemplate rocket;')))
+  expect(await sent('rocket.syncSend("order", id);')).toEqual(['All.onMessage (received)', 'Some.onMessage (received)'])
+  expect(await sent('rocket.asyncSend("order:paid", id, callback);')).toEqual(['All.onMessage (received)', 'Some.onMessage (received)'])
+  expect(await sent('rocket.sendOneWay("order:lost", id);')).toEqual(['All.onMessage (received)'])
+})
+
 it('knows a name from the configuration by what is looked up', async () => {
   const run = (listens: string, body: string, members: string): Promise<string[]> => one(`@Component class On { M m; ${listens} void on(String s) { m.read(); } }`, api(body, members)).then((a) => next(a))
   const kafka = 'KafkaTemplate<String, String> kafka;'
