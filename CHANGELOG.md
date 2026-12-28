@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.7.0
+
+Tested with ten large open source projects, five in Rust with axum and five in Java with Spring. This is what came out of it.
+
+- Fixed: reading a Rust project did not end when several modules bring in each other with `pub use x::*`. If Code Map stayed at "Analysing" for your project, this is why.
+- Fixed: an API could look as if it reads nothing when a MyBatis-Plus mapper has a `selectList` of its own that calls the inherited `selectList(wrapper)`.
+- Rust: endpoints of aide (`api_route`, `get_with` and others) and of utoipa-axum (`routes!` with `#[utoipa::path]`), and routers in blocks that depend on `#[cfg]`.
+- Rust: SQL that is handed to a function that runs it is shown with the caller. Fewer endpoints are listed twice, and fewer calls are uncertain.
+- Spring Data repositories for MongoDB, Elasticsearch, Cassandra and others are no longer listed as interfaces without an implementation. The map shows the collection, index or key, also for `MongoTemplate` and `ElasticsearchOperations`, and you can find APIs by it.
+- Jobs of XXL-JOB (`@XxlJob`) and listeners of RocketMQ (`@RocketMQMessageListener`) are in the list. A message sent with `RocketMQTemplate` leads on to the listeners of its topic and tag.
+- Fewer uncertain calls in Java: `Outer.this`, chained setters of Lombok, builders of libraries, and methods of the same name that differ in lists, dates or functions.
+- The Gaps tab leaves out classes without source that only hold or convert values.
+
 ## 0.6.0
 
 - New: Rust projects with axum and SQLx. The list shows the endpoints of the routers, and the map leads from the handler through services and traits to the SQL and its tables. Middleware and extractors that lead to data and `main` are in the list as well. The Changes tab, gaps, notes and the MCP server work as they do for Java. See the README for what is followed and what is not.

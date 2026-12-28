@@ -41,17 +41,17 @@ message, or right-click any method in a Java or Rust file.
 | Part | Support |
 |---|---|
 | Endpoints | Spring MVC and WebFlux annotations in Java controllers |
-| Scheduled jobs | `@Scheduled`, Quartz jobs, with their time as far as the source tells it |
-| Message listeners | `@KafkaListener`, `@RabbitListener`, `@JmsListener`, `@SqsListener`, `@PulsarListener` |
+| Scheduled jobs | `@Scheduled`, Quartz jobs, with their time as far as the source tells it; `@XxlJob` handlers by their name |
+| Message listeners | `@KafkaListener`, `@RabbitListener`, `@JmsListener`, `@SqsListener`, `@PulsarListener`, `@RocketMQMessageListener` |
 | Code at the start | `@PostConstruct`, `ApplicationRunner`, `CommandLineRunner`, `InitializingBean`, `SmartInitializingSingleton` |
 | Filters and interceptors | Servlet, Spring Security and WebFlux filters and `HandlerInterceptor` classes that lead to data. They are listed on their own: which requests they run on is not worked out |
 | Events | `publishEvent` to `@EventListener`, `@TransactionalEventListener` and `ApplicationListener` |
 | Calls | Injected beans and their implementations; between several, by `@Primary`, `@Qualifier`, `@Resource`, the name of the field or type arguments; inherited methods as the class of the object runs them |
 | Transactions | `@Transactional` on methods and classes, shown on each step |
-| Data access | MyBatis XML and annotations, MyBatis-Plus, Spring Data repositories, `JdbcTemplate`, `EntityManager` |
-| Tables | Names in the SQL and JPQL of the above, of entities, and those JPA changes through cascades, join tables and collections; no columns |
+| Data access | MyBatis XML and annotations, MyBatis-Plus, `JdbcTemplate`, `EntityManager`; Spring Data repositories, also those for MongoDB, Elasticsearch, Redis and others without SQL; `MongoTemplate`, `ElasticsearchOperations` |
+| Tables | Names in the SQL and JPQL of the above, of entities, and those JPA changes through cascades, join tables and collections; the collection, index or key of an entity that is kept without SQL; no columns |
 | Requests to other services | `@FeignClient`, `@HttpExchange`, `RestTemplate`, `RestClient`, `WebClient`, Retrofit, the HTTP clients of Java and Apache, OkHttp. A request goes on to the controller of another module when exactly one matches its method and path. The name of the service decides where a module has that name, and a request to another domain does not go on |
-| Messages sent | Kafka, RabbitMQ, JMS, SQS, SNS, Pulsar, RocketMQ, Redis, WebSocket, Spring Cloud Stream, mail. Kafka, RabbitMQ, JMS, SQS and Pulsar messages go on to their listeners in the project when the source tells the name of the queue or topic |
+| Messages sent | Kafka, RabbitMQ, JMS, SQS, SNS, Pulsar, RocketMQ, Redis, WebSocket, Spring Cloud Stream, mail. Kafka, RabbitMQ, JMS, SQS, Pulsar and RocketMQ messages go on to their listeners in the project when the source tells the name of the queue or topic |
 | Not on its own | Aspects, functional routes, events published by a library |
 | Not supported | Kotlin and Groovy sources, frameworks other than Spring |
 
@@ -61,13 +61,13 @@ Support for axum is new. Please [report](https://github.com/cellaxon/code-map/is
 
 | Part | Support |
 |---|---|
-| Endpoints | axum routers: `route`, `nest`, `merge` and `fallback`, also when they are put together over several functions, files and crates of a workspace |
+| Endpoints | axum routers: `route`, `nest`, `merge` and `fallback`, also when they are put together over several functions, files and crates of a workspace. `api_route` and the like of aide, `routes!` of utoipa-axum |
 | Middleware and extractors | `from_fn`, `from_extractor` and types with `FromRequest` or `FromRequestParts` that lead to data. They are listed on their own, not as a part of each API |
 | Code at the start | `main`, when it leads to data |
 | Calls | Functions and methods by the type they are called on, traits and their implementations, also behind `Arc<dyn Trait>` and type parameters |
 | Data access | SQLx: `query`, `query_as`, `query_scalar`, their macros, the `query_file` macros, `raw_sql` and `QueryBuilder` |
 | Tables | Names in that SQL, also when it is put together with `format!`, constants or `push_str` |
-| Not supported | Diesel, SeaORM, tokio-postgres, requests to other services, scheduled jobs, routes that a macro writes (such as `utoipa-axum`), tower services of your own, frameworks other than axum |
+| Not supported | Diesel, SeaORM, tokio-postgres, SQL that a builder such as SeaQuery puts together, requests to other services, scheduled jobs, routes that other macros write, tower services of your own, frameworks other than axum |
 
 Code Map reads the source without running it, so the map can be incomplete. It shows where: uncertain connections are
 dashed, and the **Gaps** tab lists what it could not follow.
