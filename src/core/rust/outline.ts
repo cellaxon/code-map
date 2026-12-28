@@ -2,6 +2,7 @@
 import type { Node } from 'web-tree-sitter'
 import { lineOf } from '../syntax'
 import { TEST } from './extract'
+import { readTable } from './extract-diesel'
 import type { TypeData } from './model'
 import { field, ITEMS, kids, typeOf } from './nodes'
 
@@ -20,6 +21,8 @@ export interface RustPart {
   text: string
   /** Constants that a macro declares. */
   declares?: string[]
+  /** The macro declares a table for Diesel, which has the name. */
+  isTable?: true
   /** An impl that has functions, which speak for themselves. */
   holds?: true
 }
@@ -108,7 +111,10 @@ function addItems(nodes: Node[], module: string, out: RustPart[]): void {
       const macro = n.type === 'macro_invocation' ? n : n.type === 'expression_statement' ? kids(n).find((k) => k.type === 'macro_invocation') : undefined
       if (!macro) return
       const declares = [...macro.text.matchAll(/\bstatic\s+(?:ref\s+)?([A-Z]\w*)\s*:/g)].map((m) => m[1] ?? '')
-      out.push({ ...at, kind: 'macro', name: field(macro, 'macro')?.text ?? '', line, text: tokens(macro.text), ...(declares.length ? { declares } : {}) })
+      const called = field(macro, 'macro')?.text ?? ''
+      const table = /(?:^|::)(?:table|view)$/.test(called) ? readTable(kids(macro).find((k) => k.type === 'token_tree')?.text.slice(1, -1) ?? '') : undefined
+      if (table) out.push({ ...at, kind: 'macro', name: table.name, line: lineOf(macro) + table.line, text: tokens(macro.text), isTable: true })
+      else out.push({ ...at, kind: 'macro', name: called, line, text: tokens(macro.text), ...(declares.length ? { declares } : {}) })
     }
   })
 }

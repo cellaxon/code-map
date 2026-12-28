@@ -28,10 +28,12 @@ export class RustCode implements Code {
 
   constructor(readonly program: Program) {
     this.resolver = new Resolver(program)
-    const texts = new Texts(program, this.resolver, new Places(program, this.resolver))
-    this.statements = new Statements(program, this.resolver, texts)
-    this.counts = { modules: program.modules.size, functions: program.functions.length }
-    this.owners = [...program.modules.values(), ...program.types]
+    const places = new Places(program, this.resolver)
+    const texts = new Texts(program, this.resolver, places)
+    this.statements = new Statements(program, this.resolver, places, texts)
+    const written = [...program.modules.values()].filter((m) => !m.data.made)
+    this.counts = { modules: written.length, functions: program.functions.length }
+    this.owners = [...written, ...program.types.filter((t) => !t.module.data.made)]
     const routes = new Routes(program, this.resolver, texts)
     const handlers = routes.find()
     this.handlers = new Set(handlers.map((h) => h.method))

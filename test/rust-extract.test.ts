@@ -253,6 +253,9 @@ path = "lib/main.rs"
 [[bin]]
 name = "tool"
 path = "tools/x.rs"
+[[test]]
+name = "all"
+path = "src/tests/mod.rs"
 [dependencies]
 db = { package = "my-db", path = "../db" }
 serde = { version = "1", features = ["derive"] }
@@ -263,6 +266,7 @@ package = "my-web"`
       name: 'my_app',
       lib: { name: 'app_core', path: 'lib/main.rs' },
       bins: [{ name: 'tool', path: 'tools/x.rs' }],
+      others: ['src/tests/mod.rs'],
       renamed: { db: 'my_db', web: 'my_web' },
     })
     expect(readCargo('Cargo.toml', '[workspace]\nmembers = ["a"]')).toBeNull()

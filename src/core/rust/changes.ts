@@ -9,7 +9,7 @@ import { extractRust } from './extract'
 import { RUST_FILES } from './files'
 import type { CrateData, RustFileData } from './model'
 import { outline, written, type RustPart } from './outline'
-import { isModule, Program, type ModuleInfo, type RustFunction, type TypeInfo } from './program'
+import { isModule, isType, Program, type ModuleInfo, type RustFunction, type TypeInfo } from './program'
 import type { RustEntry } from './routes'
 import { extractorOf } from './starts'
 import { createRustParser } from './syntax'
@@ -163,6 +163,11 @@ class Items {
       const item = this.item(`i ${of.fqn} ${label} ${file}`, { change, kind: owner ? this.kindOfType(owner) : 'type', label, file, line })
       item.nodes.push(...of.data.impls.length ? this.implFunctions(part, own.program).flatMap((f) => this.nodesOf(f)) : [])
       if (owner) this.reshaped.push({ item, type: owner })
+    } else if (part.isTable) {
+      const fqn = `${of.fqn}::${name}`
+      const item = this.item(`table ${fqn} ${file}`, { change, kind: 'type', label: name, file, line })
+      // orders::id, or orders alone where all of orders::dsl is brought in
+      this.wanted.push({ item, name, isMeant: (x) => (isModule(x) ? x.fqn === fqn : isType(x) && x.name === 'table' && x.module.fqn === fqn), users: [] })
     } else {
       const isMacro = kind === 'macro'
       const item = this.item(`${kind} ${of.fqn} ${part.owner} ${name} ${file}`, { change, kind: isMacro ? 'function' : 'constant', label: isMacro ? `${name}!` : `${owner?.name ?? of.name}.${name}`, file, line })

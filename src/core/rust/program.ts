@@ -67,6 +67,8 @@ export interface Scope {
   on?: RType | undefined
   /** Type parameters. */
   params?: Map<string, RType | undefined>
+  /** Modules that are brought in inside of a function. */
+  globs?: string[]
 }
 export type Found = TypeInfo | ModuleInfo | AliasInfo | RustFunction | ConstInfo | { variant: string; of: TypeInfo } | { external: string }
 
@@ -318,6 +320,11 @@ export class Program {
   /** What a path in a function means, where the first part may also be a type parameter or "Self". */
   value(path: string, scope: Scope): Found | undefined {
     const end = path.lastIndexOf('::')
+    for (const g of scope.globs ?? []) {
+      const from = this.find(g, scope.module, 'type')
+      const hit = isModule(from) ? this.walk(from, path.split('::'), 'value', 0) : isType(from) && end < 0 ? this.inType(from, path) : undefined
+      if (hit && !('external' in hit)) return hit
+    }
     if (end < 0) return this.find(path, scope.module, 'value')
     const [before, name] = [path.slice(0, end), path.slice(end + 2)]
     if (before === 'Self' || scope.params?.has(before)) {
@@ -352,7 +359,9 @@ export class Program {
     if (is && 'variant' in is) return { name: is.of.name, args: [], item: is.of }
     const path = is && 'external' in is ? is.external : undefined
     // "use a::B as C" is still B.
-    const real = path ? lastOf(path) : name
+    // What Diesel calls the types of its queries, and its own name for a result.
+    if (path && /^diesel(?:_async)?::(?:dsl|helper_types)::/.test(path)) return { name: 'DieselQuery', args: [] }
+    const real = name === 'QueryResult' ? 'Result' : path ? lastOf(path) : name
     const item = this.externals.get(real)
     return { name: real, args, ...(path ? { path } : {}), ...(item ? { item } : {}), ...(t.dyn ? { dyn: true } : {}) }
   }
@@ -383,7 +392,7 @@ export class Program {
     const outer = paramsOf(impl?.data.bounds, (t) => this.type(t, { module }))
     const own = paramsOf(f.data.bounds, (t) => this.type(t, { module, on, params: outer }))
     if (given.length) [...own.keys()].forEach((name, i) => given[i] && own.set(name, given[i]))
-    return { module, on, params: new Map([...outer, ...own]) }
+    return { module, on, params: new Map([...outer, ...own]), ...(f.data.globs?.length ? { globs: f.data.globs } : {}) }
   }
 
   /** The type behind pointers. */
@@ -406,7 +415,13 @@ export class Program {
   /** What a type hands out through Deref. */
   private target(t: RType): RType | undefined {
     const deref = t.item?.impls.find((i) => i.trait?.name === 'Deref')
-    return deref && this.type(deref.data.types?.Target, { ...inside(t), module: deref.module })
+    if (deref) return this.type(deref.data.types?.Target, { ...inside(t), module: deref.module })
+    // #[derive(Deref)] struct Context(Arc<Inner>);
+    const { derives, deref: field, fields = {} } = t.item?.data ?? {}
+    if (!derives?.includes('Deref')) return undefined
+    const [only, ...others] = Object.keys(fields)
+    const name = field ?? (others.length ? undefined : only)
+    return name === undefined ? undefined : this.type(fields[name], inside(t))
   }
 
   /** The function that is called on a type under a name: its own, one of its traits, or one of what it stands for. */
@@ -438,7 +453,7 @@ export class Program {
     const target = item && this.target(on)
     if (target) return this.method(target, name, depth + 1)
     // impl<T: Base> Extra for T
-    return item?.kind === 'trait' || (item && item.kind !== 'external') || on.name === '()' ? this.blanket(name) : undefined
+    return item?.kind === 'trait' || (item && item.kind !== 'external') || on.name === '()' || on.name === 'DieselQuery' ? this.blanket(name) : undefined
   }
 
   private ofTrait(trait: TypeInfo, name: string, seen = new Set<TypeInfo>()): RustFunction | undefined {
@@ -461,7 +476,9 @@ export class Program {
   }
 
   private blanket(name: string): RustFunction | undefined {
-    const all = (this.methodsByName.get(name) ?? []).filter((f) => f.impl?.trait && f.impl.data.bounds && f.impl.data.type.name in f.impl.data.bounds)
+    const isForAll = (i: ImplInfo | undefined): boolean => !!i?.trait && !!i.data.bounds && i.data.type.name in i.data.bounds
+    // Also trait Extra { fn run(self) { ... } } impl<T> Extra for T {}
+    const all = (this.methodsByName.get(name) ?? []).filter((f) => isForAll(f.impl) || (!f.impl && f.hasBody && !isModule(f.owner) && f.owner.implementers.some(isForAll)))
     return all.length === 1 ? all[0] : undefined
   }
 
@@ -522,7 +539,7 @@ function placeFiles(files: RustFileData[], manifests: CrateData[]): Placed[] {
   return [...byDir.values()].flatMap(({ crate, files: own }) => placeInCrate(crate, own))
 }
 
-function placeInCrate({ name, lib, bins }: CrateData, files: { file: RustFileData; at: string }[]): Placed[] {
+function placeInCrate({ name, lib, bins, others = [] }: CrateData, files: { file: RustFileData; at: string }[]): Placed[] {
   const has = (at: string): boolean => files.some((f) => f.at === at)
   const libName = lib?.name ?? name
   const libRoot = [lib?.path, 'src/lib.rs'].find((p) => p && has(p))
@@ -539,7 +556,7 @@ function placeInCrate({ name, lib, bins }: CrateData, files: { file: RustFileDat
   }
   // Without a root the files are at least modules of something.
   if (!roots.size) roots.set('src/lib.rs', libName)
-  const tests = new Set(files.flatMap((f) => (f.file.testModules ?? []).map((t) => `${moduleFolder(f.at)}${t.replaceAll('::', '/')}`)))
+  const tests = new Set([...files.flatMap((f) => (f.file.testModules ?? []).map((t) => `${moduleFolder(f.at)}${t.replaceAll('::', '/')}`)), ...others.map((path) => path.replace(/(?:\/mod)?\.rs$/, ''))])
   const declared = (at: string): Set<string> => new Set(files.find((f) => f.at === at)?.file.modules[0]?.items.flatMap((i) => (i.kind === 'mod' ? i.name : [])))
   return files.flatMap(({ file, at }) => {
     const own = roots.get(at)

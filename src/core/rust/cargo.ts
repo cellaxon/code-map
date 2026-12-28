@@ -23,6 +23,7 @@ export function readCargo(file: string, text: string): CrateData | null {
     const [name, path] = [valueOf(line, 'name'), valueOf(line, 'path')]
     if (section === 'package' && name && /^name\b/.test(line)) crate.name = crateName(name)
     else if (section === 'lib') crate.lib = { ...crate.lib, ...(name ? { name: crateName(name) } : {}), ...(path ? { path } : {}) }
+    else if (/^(?:test|bench|example)$/.test(section) && path) (crate.others ??= []).push(path)
     else if (section === 'bin') Object.assign(crate.bins.at(-1) ?? {}, name ? { name: crateName(name) } : {}, path ? { path } : {})
     else if (/(?:^|\.)dependencies$/.test(section)) rename(/^["']?([\w-]+)/.exec(line)?.[1] ?? '', line)
     else {

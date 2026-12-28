@@ -4,6 +4,7 @@ import { Places } from '../../src/core/rust/place'
 import { Program } from '../../src/core/rust/program'
 import { Resolver } from '../../src/core/rust/resolver'
 import { Routes } from '../../src/core/rust/routes'
+import { Statements } from '../../src/core/rust/sql'
 import { createRustParser } from '../../src/core/rust/syntax'
 import { Texts } from '../../src/core/rust/text'
 import { wasmDir } from './project'
@@ -26,6 +27,8 @@ export async function rustProgram(files: Record<string, string>): Promise<{ prog
 }
 
 export const textsOf = (program: Program, resolver: Resolver): Texts => new Texts(program, resolver, new Places(program, resolver))
+
+export const statementsIn = (program: Program, resolver: Resolver): Statements => new Statements(program, resolver, new Places(program, resolver), textsOf(program, resolver))
 
 /** Endpoints as "GET /orders <- app::orders#list". */
 export async function routesOf(files: Record<string, string>): Promise<string[]> {

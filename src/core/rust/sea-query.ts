@@ -43,6 +43,7 @@ export class SeaQuery {
     const own: Query = { tables: [], named: new Set() }
     if (depth > MAX_DEPTH) return own
     for (const { at: place, call } of this.places.steps(at, e, before)) {
+      if (!call) continue
       const { name, data, external = '' } = call
       const start = START.exec(external)
       if (start) own.verb ??= (start[1] ?? start[2]?.toLowerCase()) as Verb

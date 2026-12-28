@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { Statements } from '../src/core/rust/sql'
-import { rustProgram, textsOf } from './helpers/rust'
+import { rustProgram, statementsIn } from './helpers/rust'
 
 /** The statements of a function: "api: label | tables (written ones with !)", or "api: ?" for one that could not be read. */
 async function statementsOf(body: string, more = '', files: Record<string, string> = {}): Promise<string[]> {
   const { program, resolver } = await rustProgram({ 'src/lib.rs': `use sqlx::{query, query_as, PgPool, QueryBuilder};\n${more}\nasync fn run(db: &PgPool, id: i64, name: &str, all: bool) { ${body} }`, ...files })
-  const statements = new Statements(program, resolver, textsOf(program, resolver))
+  const statements = statementsIn(program, resolver)
   const f = program.functionById.get('app#run')
   return f ? resolver.calls(f).flatMap((c) => {
     const s = statements.of(c)
@@ -43,7 +42,7 @@ mod sql { pub const BASE: &str = "select 1 from base"; } fn base() -> String { "
 struct Store { db: PgPool } impl Store { async fn all(&self, sql: &str) { self.db.fetch_all(sql).await } }`
     expect(await statementsOf('checked("delete from orders"); traced("x", "select * from items"); traced("y", name); let s = Store { db }; s.all("select * from marks").await; s.all("nothing").await;', more)).toEqual(['checked: DELETE orders | orders!', 'traced: SELECT items | items', 'traced: ?', 'all: SELECT marks | marks'])
     const { program, resolver } = await rustProgram({ 'src/lib.rs': `${more} fn run() { checked("delete from orders"); } fn unused(sql: &str) { sqlx::query(sql) }` })
-    const statements = new Statements(program, resolver, textsOf(program, resolver))
+    const statements = statementsIn(program, resolver)
     const counted = program.functions.filter((f) => resolver.calls(f).some((c) => statements.of(c))).map((f) => f.name)
     expect(counted.sort()).toEqual(['run', 'traced', 'unused'])
   })
@@ -52,7 +51,7 @@ struct Store { db: PgPool } impl Store { async fn all(&self, sql: &str) { self.d
     const source = `trait Dialect { const ADD: &'static str; } struct Pg; impl Dialect for Pg { const ADD: &'static str = "insert into orders values ($1)"; } struct Lite; impl Dialect for Lite { const ADD: &'static str = "insert into orders values (?)"; }
 trait Store { type Dialect: Dialect; fn run(&self) { sqlx::query(Self::Dialect::ADD) } } struct A; impl Store for A { type Dialect = Pg; } struct B; impl Store for B { type Dialect = Lite; }`
     const { program, resolver } = await rustProgram({ 'src/lib.rs': source })
-    const statements = new Statements(program, resolver, textsOf(program, resolver))
+    const statements = statementsIn(program, resolver)
     expect(program.functions.flatMap((f) => resolver.calls(f).flatMap((c) => statements.of(c)?.label ?? []))).toEqual(['INSERT orders'])
   })
 
@@ -130,7 +129,7 @@ lazy_static! { static ref ONE: String = one("marks");\n pub static ref OTHER: St
     expect(await statementsOf('query(&ALL); query(ONE.as_str());', made)).toEqual(['query: SELECT orders | orders,items', 'query: SELECT marks | marks'])
     expect(await statementsOf('let (sql, x) = if all { ("select * from orders", 1) } else { ("select * from items", 2) }; query(sql);')).toEqual(['query: SELECT orders / items | orders,items'])
     const { program, resolver } = await rustProgram({ 'src/lib.rs': `use sqlx::query; ${more}` })
-    const statements = new Statements(program, resolver, textsOf(program, resolver))
+    const statements = statementsIn(program, resolver)
     expect(program.functions.flatMap((f) => resolver.calls(f).flatMap((c) => statements.of(c)?.tables.map((t) => t.name) ?? []))).toEqual(['orders', 'items'])
   })
 })
@@ -175,5 +174,76 @@ async fn load(db: &PgPool, q: SelectStatement) { let (sql, values) = q.build_sql
   it('stay unknown if their start is not known', async () => {
     expect(await statementsOf('let (sql, values) = given.build_sqlx(PostgresQueryBuilder); sqlx::query_with(&sql, values);', names)).toEqual(['query_with: ?'])
     expect(await statementsOf('let (sql, values) = Query::select().from(table_of(name)).build_sqlx(PostgresQueryBuilder); sqlx::query_with(&sql, values);', names)).toEqual(['query_with: SELECT ${table} | ${table}'])
+  })
+})
+
+describe('queries of Diesel', () => {
+  const schema = `mod schema {
+diesel::table! { use diesel::sql_types::*; /// All orders. (id)
+  orders (id) { id -> Int4, /// Its name
+  name -> Text, customer_id -> Int4, } }
+diesel::table! { #[sql_name = "Line_Items"] shop.items (id) { id -> Int4, order_id -> Int4, #[sql_name = "type"] kind -> Text, } }
+table! { customers { id -> Int4, name -> Text, } }
+diesel::view! { totals (order_id) { order_id -> Int4, total -> Int8, } }
+diesel::joinable!(items -> orders (order_id)); }
+use diesel::prelude::*; use schema::{customers, items, orders};
+#[derive(HasQuery, Identifiable)] #[diesel(table_name = orders)] struct Order { id: i32, name: String } impl Order { fn describe(&self) {} }
+#[derive(Selectable, Associations)] #[diesel(belongs_to(Order))] struct Item { id: i32, order_id: i32 }
+#[derive(Insertable)] #[diesel(table_name = crate::schema::customers)] struct NewCustomer { name: String }`
+
+  it('say which tables they use', async () => {
+    expect(await statementsOf(`
+      let found: Vec<Order> = orders::table.inner_join(items::table).filter(orders::id.eq(1)).select(Order::as_select()).load(db).await?;
+      let own = Item::belonging_to(&found).first::<Item>(db).await.optional()?;
+      diesel::insert_into(customers::table).values(&new).on_conflict_do_nothing().execute(db).await?;
+      diesel::update(orders::table.find(id)).set(orders::name.eq("x")).returning(Order::as_returning()).get_result(db).await?;
+      diesel::delete(items::table.filter(items::order_id.eq_any(orders::table.select(orders::id)))).execute(db).await?;
+      diesel::delete(&found[0]).execute(db).await?;
+      found[0].save_changes::<Order>(db)?;
+      orders::table.select((orders::name, schema::totals::total)).insert_into(customers::table).execute(db).await?;
+      diesel::sql_query("select * from marks").load::<Order>(db).await?;
+      let n: i64 = Order::query().filter(diesel::dsl::exists(items::table)).count().get_result(db).await?;
+    `, schema)).toEqual([
+      'load: SELECT orders | orders,shop.Line_Items', 'first: SELECT shop.Line_Items | shop.Line_Items', 'execute: INSERT customers | customers!', 'get_result: UPDATE orders | orders!', 'execute: DELETE shop.Line_Items | shop.Line_Items!,orders',
+      'execute: DELETE orders | orders!', 'save_changes: UPDATE orders | orders!', 'execute: INSERT customers | customers!,orders,totals', 'load: SELECT marks | marks', 'get_result: SELECT orders | orders,shop.Line_Items',
+    ])
+  })
+
+  it('may be put together by functions, under names of their own and in other places', async () => {
+    const more = `${schema}
+#[diesel::dsl::auto_type] fn active() -> _ { orders::table.filter(orders::id.gt(0)) }
+fn boxed(all: bool) -> orders::BoxedQuery<'static, Pg> { let mut q = active().into_boxed(); if all { q = q.filter(orders::customer_id.eq_any(customers::table.select(customers::id))); } q }
+trait Page: Sized { fn page(self, n: i64) -> Paged<Self> { Paged { query: self, n } } } impl<T> Page for T {} struct Paged<T> { query: T, n: i64 }
+impl<T> Paged<T> { fn load<U>(self, conn: &mut PgConnection) -> QueryResult<Vec<U>> { self.internal_load(conn) } }
+fn ids(conn: &mut PgConnection) -> QueryResult<Vec<i32>> { totals_of().load(conn) } fn totals_of() -> _ { schema::totals::table.select(schema::totals::order_id) }`
+    expect(await statementsOf(`
+      let found = ids(db)?;
+      boxed(all).filter(orders::id.eq_any(found)).page(2).load::<Order>(db)?;
+      let others = diesel::alias!(orders as others); others.filter(others.field(orders::id).ne(1)).first(db)?;
+      { use schema::customers::dsl::*; customers.filter(name.eq("x")).first(db)?; }
+      { use schema::orders::dsl::*; orders.filter(id.eq(1)).first(db)?; }
+    `, more)).toEqual(['load: SELECT orders | orders,customers', 'first: SELECT orders | orders', 'first: SELECT customers | customers', 'first: SELECT orders | orders'])
+  })
+
+  it('of types without a table of their own name none', async () => {
+    const more = `${schema} #[derive(HasQuery)] #[diesel(base_query = orders::table.inner_join(customers::table))] struct Row { #[diesel(embed)] order: Order }
+#[derive(Deref)] struct Context(Arc<Inner>); struct Inner { store: Store } struct Store; impl Store { fn first(&self, db: &PgConnection) { orders::table.first(db) } }
+#[derive(Deref)] struct Params { #[deref] pub inner: Inner, n: i32 }`
+    expect(await statementsOf('Row::query().load(db)?; diesel::sql_query(format!(include_str!("a.sql"), "x")).execute(db)?;', more, { 'src/a.sql': 'delete from marks {}' })).toEqual(['load: SELECT orders | orders,customers', 'execute: DELETE marks | marks!'])
+    const { program, resolver } = await rustProgram({ 'src/lib.rs': `${more} fn a(c: Context, db: &PgConnection) { c.store.first(db); } fn b(p: Params, db: &PgConnection) { p.store.first(db); }` })
+    expect(['a', 'b'].map((f) => resolver.calls(program.functionById.get(`app#${f}`)!)[0]?.targets.map((t) => t.id))).toEqual([['app::Store#first'], ['app::Store#first']])
+  })
+
+  it('give rows whose functions are known', async () => {
+    const { program, resolver } = await rustProgram({ 'src/lib.rs': `${schema}
+impl Order { fn load(conn: &mut PgConnection) -> QueryResult<Vec<Self>> { Self::query().load(conn) } fn show(&self) {} }
+fn run(conn: &mut PgConnection) { for o in Order::load(conn)? { o.describe(); } let one = Order::query().first(conn).optional()?.unwrap(); one.show(); let (a, n) = orders::table.select((Order::as_select(), orders::id)).get_result(conn)?; a.describe(); }` })
+    const names = (f: string): string[] => resolver.calls(program.functionById.get(f)!).flatMap((c) => c.targets.map((t) => t.name))
+    expect(names('app#run')).toEqual(['load', 'describe', 'show', 'describe'])
+    expect(names('app::Order#load')).toEqual([])
+  })
+
+  it('stay unknown if only the connection says that this is one', async () => {
+    expect(await statementsOf('let conn = db; given.load::<Order>(conn).await?; count.load(Ordering::SeqCst); rows.first();', schema)).toEqual(['load: ?'])
   })
 })

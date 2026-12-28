@@ -1,7 +1,7 @@
 // Finds the functions that a change of a type or a constant affects without a call.
 import { pacer } from '../pace'
 import type { RustCode as Code } from './code'
-import type { Expr, TypeData } from './model'
+import type { Expr, FunctionData, TypeData } from './model'
 import { inside, isConst, isType, type Found, type Program, type RType, type RustFunction, type TypeInfo } from './program'
 
 export interface Wanted {
@@ -82,8 +82,9 @@ export class Users {
     const all = wanted.map((w) => ({ w, name: w.name, isMeant: (x: Found | undefined) => w.isMeant(x) }))
     for (const { w, isMeant } of all) {
       for (const { c, m } of constants) {
-        if (!c.value || all.some((x) => x.w === w && x.name === c.name)) continue
-        if ([...within(c.value)].some((e) => e.k === 'path' && isMeant(program.find(e.path, m, 'value')))) all.push({ w, name: c.name, isMeant: (x) => isConst(x) && x.const === c })
+        const parts = [...(c.value ? within(c.value) : []), ...(c.made ? expressionsOf(c.made) : [])]
+        if (!parts.length || all.some((x) => x.w === w && x.name === c.name)) continue
+        if (parts.some((e) => e.k === 'path' && isMeant(program.find(e.path, m, 'value')))) all.push({ w, name: c.name, isMeant: (x) => isConst(x) && x.const === c })
       }
     }
     const pause = pacer()
@@ -99,7 +100,10 @@ export class Users {
         for (const m of source.matchAll(new RegExp(String.raw`(?<![\w.])(?:\w+\s*::\s*)*${name}${name.endsWith('!') ? '' : String.raw`\b`}`, 'g'))) {
           const line = starts.findLastIndex((s) => s <= m.index + m[0].length - 1) + 1
           const f = innermost(own, line)
-          if (f && isMeant(program.value(m[0].replace(/\s+/g, ''), this.code.resolver.of(f).scope))) w.users.push(node(f))
+          if (!f) continue
+          const { scope } = this.code.resolver.of(f)
+          const path = m[0].replace(/\s+/g, '')
+          if (isMeant(program.value(path, scope)) || isMeant(program.find(path, scope.module, 'type'))) w.users.push(node(f))
         }
       }
       await pause()
@@ -115,7 +119,9 @@ function innermost(functions: RustFunction[], line: number): RustFunction | unde
 const itemsOf = (t: RType | undefined, depth = 0): TypeInfo[] => (!t || depth > 8 ? [] : [...(t.item ? [t.item] : []), ...t.args.flatMap((a) => itemsOf(a, depth + 1))])
 
 /** All expressions of a function, with those in others. */
-function* expressions({ data }: RustFunction): Generator<Expr> {
+const expressions = ({ data }: RustFunction): Generator<Expr> => expressionsOf(data)
+
+function* expressionsOf(data: FunctionData): Generator<Expr> {
   for (const l of data.locals) for (const e of [l.init, ...(l.more ?? [])]) if (e) yield* within(e)
   for (const c of data.calls) for (const e of [c.on, ...c.args]) if (e) yield* within(e)
   for (const e of data.returns) yield* within(e)
@@ -125,4 +131,5 @@ function* within(e: Expr): Generator<Expr> {
   yield e
   if (e.k === 'closure') yield* within(e.value)
   else if ('of' in e && e.of) for (const x of Array.isArray(e.of) ? e.of : [e.of]) yield* within(x)
+  if (e.k === 'list') for (const x of e.more ?? []) yield* within(x)
 }

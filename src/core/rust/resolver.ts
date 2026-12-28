@@ -1,6 +1,7 @@
 // Works out what the calls of a function mean, by following the types of what they are made on.
 import type { Call } from '../call-graph'
 import type { OwnerInfo } from '../code'
+import { isDieselQuery } from './diesel'
 import { elementOf, givenBy, isWrapper, LIBRARY, make, partOf, resultOf, returnOf, unwrapped } from './library'
 import type { CallData, Expr } from './model'
 import { hasMore, inside, isConst, isFunction, isModule, isType, type Program, type RType, type RustFunction, type Scope } from './program'
@@ -23,6 +24,14 @@ export interface RustCall extends Call<RustFunction> {
 /** Functions that they get run later, for other calls than the one that is being read. */
 const KEEPS = /^(?:fallback|fallback_service|method_not_allowed_fallback|from_fn|from_fn_with_state|from_extractor|from_extractor_with_state|with_graceful_shutdown)$/
 const TEXT = make('String')
+
+/** What the derives of Diesel add: Order::query(), Order::as_select(). */
+function ofDiesel(t: RType, name: string): RType | undefined {
+  if (!t.item?.data.derives?.some((d) => /^(?:HasQuery|Selectable|Identifiable|Associations)$/.test(d))) return undefined
+  if (name === 'query') return make('DieselQuery', t)
+  if (name === 'as_select' || name === 'as_returning') return make('Selection', t)
+  return name === 'belonging_to' || name === 'table' ? make('DieselQuery') : undefined
+}
 
 /** The calls of a function, each worked out once. */
 export class Resolver {
@@ -203,16 +212,18 @@ export class FunctionReader {
       this.target(call, own, receiver, data.args[0])
       type = this.returned(own, receiver, this.given(data))
     } else if (isType(found)) type = { name: found.name, args: [], item: found }
+    else if (isConst(found)) type = program.type(found.const.type, { module: found.module, on: found.on })
     else if (found && 'variant' in found) type = { name: found.of.name, args: [], item: found.of }
     else {
       const external = found && 'external' in found ? found.external : path
       call.external = external
       const of = program.type({ name: path.slice(0, Math.max(0, path.lastIndexOf('::'))) }, scope)
       // User::find_by_id(...), which a derive has added.
-      type = of?.item && of.item.kind !== 'external' && hasMore(of.item) ? { ...of, guess: true } : returnOf(external, this.args(data), this.given(data))
-      if (/(?:^|::)query(?:_as|_scalar)?(?:_with)?$/.test(external)) type = make('SqlQuery', data.name.startsWith('query_as') || data.name.startsWith('query_scalar') ? this.given(data).at(-1) : LIBRARY)
+      type = of?.item && of.item.kind !== 'external' && hasMore(of.item) ? (ofDiesel(of, data.name) ?? { ...of, guess: true }) : returnOf(external, this.args(data), this.given(data))
+      if (!isDieselQuery(type) && /(?:^|::)query(?:_as|_scalar)?(?:_with)?$/.test(external)) type = make('SqlQuery', data.name.startsWith('query_as') || data.name.startsWith('query_scalar') ? this.given(data).at(-1) : LIBRARY)
     }
-    call.type = data.ref ? make('fn', type) : type
+    // A table or a column of Diesel is written like the name of a function.
+    call.type = data.ref && !isType(found) && !isConst(found) ? make('fn', type) : type
   }
 
   /** The function of the project that a method call means, if it means one. */
@@ -242,7 +253,7 @@ export class FunctionReader {
     // Anything that has a trait of a library may be something of the project.
     if (behind.dyn && !behind.item && program.methodsByName.has(data.name)) call.unknownReceiver = true
     // What a macro has added to a type of the project, or a lock was asked for.
-    if (behind.item && behind.item.kind !== 'external') call.type = /^(?:clone|as_ref|as_mut|borrow|to_owned|by_ref|deref|unwrap|expect)$/.test(data.name) ? on : hasMore(behind.item) ? { ...behind, guess: true } : undefined
+    if (behind.item && behind.item.kind !== 'external' && !isDieselQuery(behind)) call.type = /^(?:clone|as_ref|as_mut|borrow|to_owned|by_ref|deref|unwrap|expect)$/.test(data.name) ? on : hasMore(behind.item) ? { ...behind, guess: true } : undefined
     else call.type = resultOf(behind, { name: data.name, types: this.given(data), args: this.args(data) })
   }
 

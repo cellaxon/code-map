@@ -1,6 +1,7 @@
 import type { Node } from 'web-tree-sitter'
 import { parse } from '../syntax'
 import type { Extractor } from './extract'
+import { readAliases } from './extract-diesel'
 import { asArguments } from './macro-text'
 import type { CallData, Expr, FunctionData, ItemData, LocalData } from './model'
 import { field, isItem, kids, pathOf, readUse, typeOf } from './nodes'
@@ -232,8 +233,7 @@ export class Body {
       case 'array_expression':
         return this.list(this.values(kids(n)))
       case 'struct_expression':
-        for (const k of kids(field(n, 'body'))) this.value(field(k, 'value') ?? kids(k)[0] ?? null)
-        return this.typed(field(n, 'name'))
+        return this.struct(n)
       case 'type_cast_expression':
         this.value(field(n, 'value'))
         return this.typed(field(n, 'type'))
@@ -303,6 +303,12 @@ export class Body {
         this.values(kids(n))
         return UNKNOWN
     }
+  }
+
+  private struct(n: Node): Expr {
+    const of = kids(field(n, 'body')).map((k) => this.value(field(k, 'value') ?? kids(k)[0] ?? null)).filter((e) => e.k === 'self' || e.k === 'local' || e.k === 'call')
+    const is = this.typed(field(n, 'name'))
+    return is.k === 'type' && of.length ? { ...is, of } : is
   }
 
   private typed(n: Node | null): Expr {
@@ -377,7 +383,7 @@ export class Body {
     // What is declared in a block is known in all of it.
     const prefix = this.name ? `${this.name}::` : ''
     for (const n of nodes) {
-      if (n.type === 'use_declaration') readUse(field(n, 'argument'), '', (alias, path) => this.scopes.at(-1)?.set(alias, path), [])
+      if (n.type === 'use_declaration') readUse(field(n, 'argument'), '', (alias, path) => this.scopes.at(-1)?.set(alias, path), (this.f.globs ??= []))
       else if (isItem(n) && n.type !== 'impl_item' && n.type !== 'mod_item') {
         const name = field(n, 'name')?.text ?? ''
         this.scopes.at(-1)?.set(name, `self::${prefix}${name}`)
@@ -432,6 +438,7 @@ export class Body {
       start: this.line(n),
       endLine: this.shift + n.endPosition.row + 1,
       hasBody: true,
+      ...(this.f.globs ? { globs: this.f.globs } : {}),
       params: params.map((p) => typeOf(field(p, 'type'), this.renamed) ?? { name: '_' }),
       locals: [],
       calls: [],
@@ -494,12 +501,16 @@ export class Body {
     const tree = kids(n).find((k) => k.type === 'token_tree')
     const text = tree?.text.slice(1, -1) ?? ''
     const isQuery = /^(?:query|migrate$)/.test(name)
-    const matters = isQuery || FORMATS.test(name) || /^(?:vec|include_str|join|try_join|bail|ensure|matches|routes)$/.test(name)
+    const matters = isQuery || FORMATS.test(name) || /^(?:vec|include_str|join|try_join|bail|ensure|matches|routes|alias)$/.test(name)
     const line = this.line(n)
     // Most of them write to the log, where only calls count.
     if (!tree || (!matters && !/[({[]/.test(text))) return UNKNOWN
     return this.inMacro(tree, asArguments(name, text), (nodes) => {
       if (!nodes) return isQuery ? this.note({ name, path, args: [], line, macro: true }) : UNKNOWN
+      if (name === 'alias') {
+        const of = readAliases(text).map((a): Expr => ({ k: 'path', path: `${this.rename(a.table)}::table` }))
+        return of.length > 1 ? { k: 'tuple', of } : (of[0] ?? UNKNOWN)
+      }
       if (name === 'matches') return this.value(nodes[0] ?? null) && ofType('bool')
       if (name === 'include_str') return nodes[0] ? { k: 'file', path: textOf(nodes[0]) } : UNKNOWN
       if (FORMATS.test(name)) return this.format(name, nodes)
@@ -551,6 +562,8 @@ export class Body {
       else values.push(this.value(a))
     }
     const text = template ? this.value(template) : UNKNOWN
+    // format!(include_str!("orders.sql"), order)
+    if (text.k === 'file') return text
     if (text.k !== 'text') return target ? UNKNOWN : ofType('String')
     let next = 0
     const of: Expr[] = []

@@ -26,8 +26,8 @@ export type Expr =
   | { k: 'elem'; of: Expr }
   /** What a pattern such as Some(x) or Shape::Round { size } takes out of a value. */
   | { k: 'part'; of: Expr; name: string; at: string }
-  /** The type is written in the source. */
-  | { k: 'type'; type: TypeData }
+  /** The type is written in the source. A struct may be made of variables and calls. */
+  | { k: 'type'; type: TypeData; of?: Expr[] }
   | { k: 'text'; text: string }
   /** The contents of a file next to this one. */
   | { k: 'file'; path: string }
@@ -86,6 +86,8 @@ export interface FunctionData {
   /** The address that utoipa is told: #[utoipa::path(get, path = "/orders")]. */
   route?: { http: string[]; path: string }
   bounds?: Record<string, TypeData[]>
+  /** What is brought in with "use a::*" inside of it. */
+  globs?: string[]
   params: TypeData[]
   ret?: TypeData
   /** The first params.length entries are the parameters. */
@@ -118,8 +120,14 @@ export interface ItemData {
   /** Traits that one that has this trait has as well. */
   supers?: TypeData[]
   derives?: string[]
-  /** The table that it is said to stand for: #[iden = "users"]. */
+  /** The field that a derived Deref hands out. */
+  deref?: string
+  /** The table that it stands for in the database: #[iden = "users"], or what Diesel's table! declares. */
   table?: string
+  /** Path of the module that Diesel has for its table. */
+  tableOf?: string
+  /** Such paths for all tables that its queries start from. */
+  base?: string[]
 }
 
 export interface ImplData {
@@ -138,6 +146,8 @@ export interface ModuleData {
   /** Path below the module of the file: "" for the file itself. */
   path: string
   line: number
+  /** By a macro. */
+  made?: true
   /** Name to full path. */
   uses: Record<string, string>
   globs: string[]
@@ -163,6 +173,8 @@ export interface CrateData {
   name: string
   lib?: { name?: string; path?: string }
   bins: { name: string; path?: string }[]
+  /** Files that tests, benchmarks and examples start from. */
+  others?: string[]
   /** Dependencies under another name than their own. */
   renamed?: Record<string, string>
 }

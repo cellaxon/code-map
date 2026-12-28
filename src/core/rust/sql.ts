@@ -1,6 +1,8 @@
-// The statements that are run with SQLx.
+// The statements that are run with SQLx or Diesel.
 import { ALTERNATIVE, distinctTables, tableUses, type SqlTable } from '../sql-tables'
+import { Diesel } from './diesel'
 import type { Expr } from './model'
+import { givenRoot, type Places, type Root } from './place'
 import type { Program, RustFunction } from './program'
 import type { Resolver, RustCall } from './resolver'
 import type { Texts } from './text'
@@ -26,14 +28,17 @@ const VERB = /^[\s(]*(select|insert|update|delete|with|merge|truncate|create|alt
 const READS = new Set(['SELECT', 'WITH', 'PRAGMA', 'EXPLAIN', 'LISTEN', 'SET', 'BEGIN', 'COMMIT', 'LOCK'])
 
 interface Runner {
-  /** The number of the parameter with the statement. */
-  parameter: number
+  /** The parameter with the statement. */
+  parameter: Root
   call: RustCall
   /** It is a statement whatever it says. */
   isCertain: boolean
+  /** It is a query of Diesel, and not text. */
+  isQuery?: true
 }
 
 export class Statements {
+  private readonly diesel: Diesel
   private readonly known = new Map<RustCall, Statement>()
   /** Functions that run a statement that they are given. */
   private readonly runners = new Map<RustFunction, Runner>()
@@ -41,31 +46,42 @@ export class Statements {
   constructor(
     program: Program,
     private readonly resolver: Resolver,
+    private readonly places: Places,
     private readonly texts: Texts,
   ) {
+    this.diesel = new Diesel(program, places, (at, e) => texts.at(at, e))
     const functions = program.functions.map((f) => ({ f, calls: resolver.calls(f) }))
     for (const { f, calls } of functions) {
-      for (const call of calls) {
-        const is = this.read(f, call)
+      calls.forEach((call, i) => {
+        const is = this.read(f, call, i)
         if (is) this.known.set(call, is)
-      }
+      })
     }
     // Those that call such a function may themselves be given the statement.
     for (let left = 4; this.runners.size && left; left--) {
       const runners = new Map(this.runners)
       this.runners.clear()
-      for (const { f, calls } of functions) for (const call of calls) this.handOn(f, call, runners)
+      for (const { f, calls } of functions) calls.forEach((call, i) => this.handOn(f, call, i, runners))
     }
   }
 
   /** What a function is told to run belongs to the one that tells it. */
-  private handOn(f: RustFunction, call: RustCall, runners: Map<RustFunction, Runner>): void {
+  private handOn(f: RustFunction, call: RustCall, i: number, runners: Map<RustFunction, Runner>): void {
     const [to] = call.targets
     const runner = to && call.targets.length === 1 && !call.data.ref ? runners.get(to) : undefined
     if (!runner) return
-    const { args, name } = call.data
+    const { args, name, on } = call.data
     // Type::run(&self, sql)
-    const sql = args[runner.parameter + args.length - to!.data.params.length]
+    const first = args.length - to!.data.params.length
+    if (runner.parameter === 'self' || runner.isQuery) {
+      const query = runner.parameter === 'self' ? (on ?? args[0]) : args[runner.parameter + first]
+      const text = query && this.diesel.text(this.places.of(f), query, i)
+      if (text === undefined) this.noteQuery(f, query, call, runner.isCertain)
+      if (text !== undefined || runner.isCertain) this.known.set(call, statement(name, text))
+      this.known.delete(runner.call)
+      return
+    }
+    const sql = args[runner.parameter + first]
     const text = this.texts.of(f, sql)
     if (text === undefined) this.noteIfGiven(f, sql, call, runner.isCertain)
     if (runner.isCertain || (text && VERB.test(text))) this.known.set(call, statement(name, text))
@@ -78,12 +94,31 @@ export class Statements {
     if (parameter !== undefined) this.runners.set(f, { parameter, call, isCertain })
   }
 
+  /** fn load(self, conn: &mut PgConnection) { self.query.load(conn) } */
+  private noteQuery(f: RustFunction, e: Expr | undefined, call: RustCall, isCertain: boolean): void {
+    const parameter = givenRoot(f.data, e)
+    if (parameter !== undefined) this.runners.set(f, { parameter, call, isCertain, isQuery: true })
+  }
+
+  /** orders::table.filter(orders::id.eq(id)).first(conn) */
+  private query(f: RustFunction, call: RustCall, i: number): Statement | null {
+    const { name, on, args } = call.data
+    const at = this.places.of(f)
+    const text = on && (name === 'save_changes' ? this.diesel.saved(at, on) : this.diesel.text(at, on, i))
+    if (text !== undefined) return statement(name, text)
+    const connection = args.at(-1)
+    const type = this.resolver.of(f).typeOf(connection)
+    const isCertain = /(?:Connection|Conn)$/.test(type?.name ?? '') || (connection?.k === 'local' && /(?:^|_)conn(?:ection)?$/.test(f.data.locals[connection.i]?.name ?? ''))
+    this.noteQuery(f, on, call, isCertain)
+    return isCertain ? statement(name, undefined) : null
+  }
+
   /** The statement that a call runs or prepares; every statement is counted once. */
   of(call: RustCall): Statement | undefined {
     return this.known.get(call)
   }
 
-  private read(f: RustFunction, call: RustCall): Statement | null {
+  private read(f: RustFunction, call: RustCall, i: number): Statement | null {
     const { data, external = '', on } = call
     if (call.targets.length) return null
     if (data.macro) {
@@ -108,9 +143,9 @@ export class Statements {
       const isText = first && /^(?:String|str)$/.test(this.resolver.of(f).typeOf(first)?.name ?? '')
       const sql = isText ? this.texts.of(f, first) : undefined
       if (isText && sql === undefined) this.noteIfGiven(f, first, call, false)
-      return sql && VERB.test(sql) ? statement(data.name, sql) : null
+      if (sql && VERB.test(sql)) return statement(data.name, sql)
     }
-    return null
+    return this.diesel.mayRun(call) ? this.query(f, call, i) : null
   }
 }
 

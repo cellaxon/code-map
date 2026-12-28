@@ -3,6 +3,7 @@ import { firstError, parse } from '../syntax'
 import { Body } from './extract-body'
 import type { FunctionData, ImplData, ItemData, ModuleData, RustFileData, TypeData } from './model'
 import { snake } from './as-sql'
+import { readAliases, readTable, tableOf } from './extract-diesel'
 import { documentedRoute } from './macro-text'
 import { allBounds, boundsOf, field, ITEMS, kids, nameTable, readUse, typeOf } from './nodes'
 
@@ -79,7 +80,12 @@ export class Extractor {
       if (body) this.module(kids(body), here.path ? `${here.path}::${name}` : name, line)
     } else {
       const macro = n.type === 'macro_invocation' ? n : n.type === 'expression_statement' ? kids(n).find((k) => k.type === 'macro_invocation') : undefined
-      if (macro && /^(?:\w+::)*(?:lazy_static|thread_local)$/.test(field(macro, 'macro')?.text ?? '')) this.statics(macro)
+      const called = macro ? (/\w+$/.exec(field(macro, 'macro')?.text ?? '')?.[0] ?? '') : ''
+      const tree = macro && kids(macro).find((k) => k.type === 'token_tree')
+      if (!tree) return
+      if (called === 'lazy_static' || called === 'thread_local') this.statics(tree)
+      else if (called === 'table' || called === 'view') this.table(tree)
+      else if (called === 'alias') for (const a of readAliases(tree.text.slice(1, -1))) if (a.name) here.items.push({ kind: 'const', name: a.name, line: tree.startPosition.row + 1, type: { name: 'DieselQuery' }, tableOf: a.table })
     }
   }
 
@@ -90,9 +96,14 @@ export class Extractor {
     const derives = attributes.flatMap((a) => /^#\[\s*derive\s*\(([^)]*)\)/.exec(a.text)?.[1]?.split(',') ?? []).flatMap((d) => d.trim().split('::').at(-1) || [])
     if (derives.length) item.derives = derives
     const content = field(n, 'body')
+    if (kind === 'struct' || kind === 'enum') Object.assign(item, tableOf(attributes.map((a) => a.text)))
     if (derives.some((d) => /Iden(?:Static)?$/.test(d))) {
       const table = attributes.flatMap((a) => IDEN.exec(a.text)?.[1] ?? [])[0] ?? IDEN_OF_TABLE.exec(content?.text ?? '')?.[1]
       if (table) item.table = table
+    }
+    if (kind === 'struct' && derives.includes('Deref')) {
+      const field = /#\[\s*deref\b[^\]]*\]\s*(?:#\[[^\]]*\]\s*)*(?:pub\s*(?:\([^)]*\)\s*)?)?(\w+)\s*:/.exec(content?.text ?? '')?.[1]
+      if (field) item.deref = field
     }
     if (kind === 'struct') item.fields = fieldsOf(content, rename)
     else if (kind === 'enum') {
@@ -169,7 +180,8 @@ export class Extractor {
     const bounds = allBounds(n, rename)
     if (bounds) f.bounds = bounds
     f.params = params.map((p) => typeOf(field(p, 'type'), rename) ?? { name: '_' })
-    const ret = typeOf(field(n, 'return_type'), rename)
+    // #[diesel::dsl::auto_type] fn active() -> _
+    const ret = field(n, 'return_type')?.text === '_' ? { name: 'DieselQuery' } : typeOf(field(n, 'return_type'), rename)
     if (ret) f.ret = ret
     body.read(
       params.map((p) => field(p, 'pattern')),
@@ -178,10 +190,23 @@ export class Extractor {
     return f
   }
 
+  /** diesel::table! makes a module for a table, with something for the table itself and for each column. */
+  private table(tree: Node): void {
+    const { here } = this
+    const is = readTable(tree.text.slice(1, -1))
+    if (!is) return
+    const { name, table, columns } = is
+    const line = tree.startPosition.row + 1 + is.line
+    const path = here.path ? `${here.path}::${name}` : name
+    const names = [...new Set([...columns, 'all_columns', 'star'])]
+    const add = (at: string, uses: Record<string, string>, items: ItemData[]): void => void this.data.modules.push({ path: at, line, made: true, uses: Object.assign(nameTable(), uses), globs: [], items, impls: [], functions: [] })
+    here.items.push({ kind: 'mod', name, line })
+    add(path, {}, [{ kind: 'struct', name: 'table', line, table }, { kind: 'type', name: 'BoxedQuery', line, type: { name: 'DieselQuery' } }, ...names.map((c): ItemData => ({ kind: 'const', name: c, line, type: { name: 'DieselColumn' } }))])
+    add(`${path}::dsl`, Object.fromEntries([...names.map((c) => [c, `super::${c}`]), [name, 'super::table']]), [])
+  }
+
   /** `static ref NAME: Type = value;` in a macro. */
-  private statics(macro: Node): void {
-    const tree = kids(macro).find((k) => k.type === 'token_tree')
-    if (!tree) return
+  private statics(tree: Node): void {
     const shift = tree.startPosition.row
     parse(this.parser, tree.text.slice(1, -1).replace(/\bstatic\s+ref\b/g, 'static'), (root) => {
       for (const n of kids(root)) if (n.type === 'static_item') this.here.items.push(this.declaration('const', n, field(n, 'name')?.text ?? '', shift + n.startPosition.row + 1, [], undefined, undefined, shift))

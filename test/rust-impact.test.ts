@@ -97,6 +97,27 @@ it('follows types into those that hold them and to where they are made', async (
   expect(apis(row)).toEqual(['GET /orders Row'])
 })
 
+it('leads from a table that Diesel is told about to the functions that use it', async () => {
+  const p = repository({
+    'Cargo.toml': files['Cargo.toml'] ?? '',
+    'src/main.rs': `mod schema;
+use axum::{routing::get, Router};
+use diesel::prelude::*;
+use crate::schema::{orders, users};
+fn router() -> Router { Router::new().route("/orders", get(list)).route("/names", get(names)).route("/users", get(people)) }
+async fn list() { orders::table.select(orders::id).load::<i32>(&mut conn()); }
+async fn names() { use crate::schema::orders::dsl::*; orders.select(name).load::<String>(&mut conn()); }
+async fn people() { users::table.select(users::id).load::<i32>(&mut conn()); }
+`,
+    'src/schema.rs': 'diesel::table! {\n    orders (id) {\n        id -> Int4,\n        name -> Text,\n    }\n}\ndiesel::table! {\n    users (id) {\n        id -> Int4,\n    }\n}\n',
+  })
+  p.change('src/schema.rs', ['name -> Text', 'name -> Nullable<Text>'])
+  const found = await p.impact()
+  expect(code(found)).toEqual(['changed type orders 2'])
+  expect(apis(found)).toEqual(['GET /names orders', 'GET /orders orders'])
+  expect(found.code[0]).toMatchObject({ file: 'src/schema.rs', line: 2 })
+})
+
 it('tells which addresses are new, gone or different', async () => {
   const p = repository(files)
   p.change('src/orders.rs', ['.route("/orders/{id}", delete(cancel))', '.route("/v2/orders/{id}", delete(cancel)).route("/health", get(health))'], ['get(list).post(place)', 'get(list)'], ['#[cfg(test)]', 'async fn health() -> &\'static str { "ok" }\n#[cfg(test)]'])

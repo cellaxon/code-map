@@ -4,7 +4,7 @@ import type { Program, RType, RustFunction, Scope } from './program'
 import type { FunctionReader, Resolver, RustCall } from './resolver'
 
 /** Index of a variable, or what a method is called on. */
-type Root = number | 'self'
+export type Root = number | 'self'
 
 /** A function that is read for one of its callers. */
 export interface Place {
@@ -29,12 +29,10 @@ export const scopeIn = ({ in: { scope, f }, on }: Place): Scope => {
   return { ...scope, on, ...(scope.params?.has(name) ? { params: new Map([...scope.params, [name, on]]) } : {}) }
 }
 
-/** A call that had a part in making a value. */
-export interface Step {
-  at: Place
-  call: RustCall & { index: number }
-}
+/** What had a part in making a value: a call, or something that stands under a path, such as a constant. */
+export type Step = { at: Place; call: RustCall & { index: number }; path?: never } | { at: Place; path: string; call?: never }
 
+/** Of functions that lead to each other; within one of them every value is made of earlier ones. */
 const MAX_DEPTH = 12
 /** Of one value: enough for the longest list of filters, and an end for what goes in circles. */
 const MAX_STEPS = 1500
@@ -67,8 +65,8 @@ export class Places {
     return { in: this.resolver.of(f), on: isSelf && at.on ? at.on : called?.item && called.item.kind !== 'trait' ? called : undefined, given }
   }
 
-  /** The calls that a value was made with, in the order in which they are written: up to the one that uses it. */
-  steps(at: Place, e: Expr | undefined, before = Infinity): Step[] {
+  /** The calls that a value was made with, in the order in which they are written: up to the one that uses it. What went into a call for which `ends` holds is left out. */
+  steps(at: Place, e: Expr | undefined, before = Infinity, ends: (call: RustCall) => boolean = () => false): Step[] {
     const out: Step[] = []
     const seen = new Map<Place, Set<string>>()
     let left = MAX_STEPS
@@ -83,7 +81,8 @@ export class Places {
     const call = (p: Place, i: number, depth: number): void => {
       if (!isNew(p, `${i}`)) return
       const c = p.in.call(i)
-      const targets = this.targets(p, c)
+      if (ends(c)) return
+      const targets = c.data.ref ? [] : this.targets(p, c)
       if (!targets.length) {
         if (c.data.on) value(p, c.data.on, depth, i)
         out.push({ at: p, call: { ...c, index: i } })
@@ -118,28 +117,31 @@ export class Places {
         case 'try':
         case 'elem':
         case 'part':
-          return value(p, x.of, depth + 1, end)
+          return value(p, x.of, depth, end)
         case 'field': {
           // let (sql, values) = query.build(...);
           const of = x.of.k === 'local' ? p.in.f.data.locals[x.of.i]?.init : x.of
-          return value(p, of?.k === 'tuple' ? of.of[Number(x.name)] : x.of, depth + 1, end)
+          return value(p, of?.k === 'tuple' ? of.of[Number(x.name)] : x.of, depth, end)
         }
+        case 'path':
+          return void (isNew(p, x.path) && out.push({ at: p, path: x.path }))
         case 'either':
         case 'tuple':
-          for (const o of x.of) value(p, o, depth + 1, end)
+        case 'type':
+          for (const o of x.of ?? []) value(p, o, depth, end)
           return
         case 'list':
-          for (const o of [...(x.of ? [x.of] : []), ...(x.more ?? [])]) value(p, o, depth + 1, end)
+          for (const o of [...(x.of ? [x.of] : []), ...(x.more ?? [])]) value(p, o, depth, end)
           return
         case 'closure':
-          return value(p, x.value, depth + 1, end)
+          return value(p, x.value, depth, end)
         case 'self':
         case 'local': {
           const root = x.k === 'self' ? 'self' : x.i
           const from = p.given?.get(root)
           if (from) value(from.at, from.e, depth + 1, from.before)
-          else if (x.k === 'local') value(p, p.in.f.data.locals[x.i]?.init, depth + 1, end)
-          return changes(p, root, depth + 1, end)
+          else if (x.k === 'local') value(p, p.in.f.data.locals[x.i]?.init, depth, end)
+          return changes(p, root, depth, end)
         }
         case 'call':
           return call(p, x.i, depth)
@@ -181,6 +183,12 @@ export class Places {
     this.uses.set(f, is)
     return is
   }
+}
+
+/** The parameter that a value is made of, if it is that of the function itself. */
+export function givenRoot(f: FunctionData, e: Expr | undefined): Root | undefined {
+  const root = e && rootOf(f, e)
+  return typeof root === 'number' && root >= f.params.length ? givenRoot(f, f.locals[root]?.init) : root
 }
 
 /** What a chain of calls starts from. */

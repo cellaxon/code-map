@@ -36,6 +36,11 @@ export class Texts {
     return text?.replace(/\$\{[^}]*\}/g, '').replaceAll(ALTERNATIVE, '').trim() ? text : undefined
   }
 
+  /** As far as it is known. */
+  at(at: Place, e: Expr | undefined): string | undefined {
+    return this.read(at, e, 0)
+  }
+
   /** The number of the parameter that this is, unless it is made into something else first. */
   parameter(f: RustFunction, e: Expr | undefined): number | undefined {
     if (e?.k === 'local') {
@@ -176,7 +181,7 @@ export class Texts {
 
   /** SqlBuilder::select_from("orders").and_where("id = ?").sql() */
   private built(at: Place, e: Expr, depth: number, before?: number): string | undefined {
-    const calls = this.places.steps(at, e, before).map((s) => ({ name: s.call.name, args: s.call.data.args.map((a) => this.read(s.at, a, depth + 1) ?? `\${${nameOf(s.at, a)}}`) }))
+    const calls = this.places.steps(at, e, before).flatMap(({ at: place, call }) => (call ? { name: call.name, args: call.data.args.map((a) => this.read(place, a, depth + 1) ?? `\${${nameOf(place, a)}}`) } : []))
     return composeSql(calls)?.slice(0, MAX_TEXT)
   }
 

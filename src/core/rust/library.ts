@@ -1,5 +1,6 @@
 // What is known about the standard library and a few others: as much as it takes to follow a value of the project
 // through them.
+import { isDieselQuery } from './diesel'
 import { ownItem, type RType } from './program'
 import { isSeaQuery } from './sea-query'
 import { ROUTERS } from './verbs'
@@ -29,7 +30,7 @@ export function elementOf(t: RType | undefined): RType | undefined {
 /** What is left after "?", or after unwrap. */
 export const unwrapped = (t: RType | undefined): RType | undefined => (t && isMaybe(t) ? t.args[0] : t)
 /** It holds something, and lets others use it as if it were that. */
-export const isWrapper = (t: RType): boolean => t.args.length === 1 && !LISTS.has(t.name) && !isMaybe(t) && !/^\W/.test(t.name) && t.name !== 'fn' && t.name !== 'SqlQuery'
+export const isWrapper = (t: RType): boolean => t.args.length === 1 && !LISTS.has(t.name) && !isMaybe(t) && !/^\W/.test(t.name) && !/^(?:fn|SqlQuery|DieselQuery|Selection|SqlBuilder)$/.test(t.name)
 
 /** What a method of a library gives to the closure that it is called with. */
 export function givenBy(on: RType, name: string, at: number, start: () => RType | undefined): RType | undefined {
@@ -64,6 +65,9 @@ export interface MethodUse {
   args: (RType | undefined)[]
 }
 
+/** The rows that a query gives for what is selected. */
+const selected = (t: RType | undefined): RType | undefined => (t?.name === 'Selection' ? t.args[0] : t?.name === '()' ? { ...t, args: t.args.map((a) => selected(a) ?? LIBRARY) } : undefined)
+
 /** What a method of a library returns; nothing when it depends on something that is not known. */
 export function resultOf(on: RType, { name, types, args }: MethodUse): RType | undefined {
   const [held, second] = on.args
@@ -78,6 +82,8 @@ export function resultOf(on: RType, { name, types, args }: MethodUse): RType | u
     if (name === 'map_err') return { ...on, args: [held, closure] }
     if (name === 'and_then' || name === 'then') return closure
     if (name === 'map_or' || name === 'map_or_else') return args[0]?.name === 'fn' ? closure : (args[0] ?? closure)
+    // What Diesel adds: nothing found is no error.
+    if (name === 'optional' && !args.length) return { ...on, args: [some(held), second] }
     if (name === 'flatten' || name === 'transpose') return name === 'flatten' ? held : held && isMaybe(held) ? { ...held, args: [make(on.name, held.args[0]), ...held.args.slice(1)] } : on
     if (name.startsWith('is_')) return BOOL
     if (/^(?:iter|into_iter|iter_mut)$/.test(name)) return many(held)
@@ -119,6 +125,16 @@ export function resultOf(on: RType, { name, types, args }: MethodUse): RType | u
   if (LOCKS.has(on.name) && /^(?:lock|read|write|lock_owned|read_owned|write_owned|get_mut|try_lock|try_read|try_write|into_inner)$/.test(name)) return held
   if (on.name === 'QueryBuilder') return name === 'build' ? make('SqlQuery', LIBRARY) : name.startsWith('build_query') ? make('SqlQuery', types.at(-1)) : on
   if (on.name === 'SqlBuilder' && !on.item) return BUILT.test(name) ? make('Result', TEXT) : on
+  if (isDieselQuery(on)) {
+    const row = types.at(-1) ?? (on.name === 'DieselQuery' ? held : undefined) ?? LIBRARY
+    if (name === 'first' || name === 'get_result') return make('Result', row)
+    if (name === 'load' || name === 'get_results' || name === 'load_iter') return make('Result', many(row))
+    if (name === 'load_stream') return make('Result', many(make('Result', row)))
+    if (name === 'execute') return make('Result', NUMBER)
+    // select(Order::as_select())
+    if (name === 'select' || name === 'returning') return make('DieselQuery', selected(args[0]))
+    return on.name === 'DieselQuery' ? on : make('DieselQuery')
+  }
   if (isSeaQuery(on)) return name === 'to_string' ? TEXT : name.startsWith('build') ? make('()', TEXT, LIBRARY) : name === 'query' ? make('WithQuery') : on
   if (ROUTERS.has(on.name)) return name === 'split_for_parts' ? make('()', make('Router'), LIBRARY) : on
   if (on.name === 'SqlQuery') {
@@ -143,6 +159,7 @@ export function returnOf(path: string, args: (RType | undefined)[], types: (RTyp
   const name = parts.at(-1) ?? ''
   const of = parts.at(-2) ?? ''
   const [first] = args
+  if (/^diesel::|^(?:insert_into|insert_or_ignore_into|replace_into|sql_query)$/.test(path) && /^(?:update|delete|insert_into|insert_or_ignore_into|replace_into|select|sql_query)$/.test(name)) return make('DieselQuery')
   // sea_query::Query::select()
   if (of === 'Query' && /^(?:select|insert|update|delete|with)$/.test(name)) return make(name === 'with' ? 'WithClause' : `${name[0]?.toUpperCase()}${name.slice(1)}Statement`)
   if (name === 'Some') return some(first)
