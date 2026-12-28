@@ -8,6 +8,7 @@ export interface MethodInfo extends MethodData {
   /** `FQN#name(ParamType,...)`: stable across runs and unrelated edits. */
   id: string
   owner: ClassInfo
+  file: string
   /** Set for the version of an inherited method that runs on an object of this class. */
   self?: ClassInfo
 }
@@ -165,7 +166,7 @@ export class Program {
     const same = this.byFqn.get(data.fqn)
     const id = same ? `${data.fqn}@${sourceRoot(unit)}` : data.fqn
     const cls: ClassInfo = { ...data, id, file: unit.file, unit, methods: [] }
-    cls.methods = data.methods.map((m) => ({ ...m, owner: cls, id: `${id}#${m.name}(${m.params.map((p) => simpleTypeName(p.type)).join(',')})` }))
+    cls.methods = data.methods.map((m) => ({ ...m, owner: cls, file: unit.file, id: `${id}#${m.name}(${m.params.map((p) => simpleTypeName(p.type)).join(',')})` }))
     this.classes.push(cls)
     this.classById.set(id, cls)
     push(this.byFqn, data.fqn, cls)

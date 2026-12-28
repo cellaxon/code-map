@@ -32,8 +32,8 @@ it('reports files it could not read in full, and still uses what it can', async 
   const { root } = tempProject({ 'src/a/A.java': 'package a; class A { void x( }', 'src/a/B.java': latin1, 'src/a/Ok.java': '\uFEFFpackage a; class Ok {}' })
   const a = await analyzeAt(root)
   expect(a.summary.gaps.files).toEqual([{ file: 'src/a/A.java', reason: 'syntax', line: 1 }, { file: 'src/a/B.java', reason: 'encoding' }])
-  expect(a.classesNamed('B')[0]?.methods.map((m) => m.name)).toEqual(['run'])
-  expect(a.classesNamed('Ok')).toHaveLength(1)
+  expect(a.code.ownersNamed('B')[0]?.methods.map((m) => m.name)).toEqual(['run'])
+  expect(a.code.ownersNamed('Ok')).toHaveLength(1)
 })
 
 it('does not take the attributes of an annotation for calls', async () => {

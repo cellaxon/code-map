@@ -1,3 +1,4 @@
+import type { FunctionInfo } from './code'
 import type { Handler } from './java/endpoints'
 import { CodeMapError } from './errors'
 import type { AnnotationData } from './java/model'
@@ -306,7 +307,7 @@ export class Graph {
     return [...this.entries.values()].flatMap((e) => e.starts[0]?.vertex.method ?? [])
   }
 
-  handledBy(method: MethodInfo): EndpointInfo[] {
+  handledBy(method: FunctionInfo): EndpointInfo[] {
     return this.endpoints.filter((e) => this.entries.get(e.id)?.starts[0]?.vertex.node.id === `m:${method.id}`)
   }
 

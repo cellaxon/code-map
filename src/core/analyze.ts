@@ -1,16 +1,16 @@
 import { basename } from 'node:path'
 import type { Parser } from 'web-tree-sitter'
-import { findEndpoints, type Handler } from './java/endpoints'
+import { Codebase } from './code'
+import { JavaCode } from './java/code'
 import { extractJava } from './java/extract-java'
 import { extractMapper } from './java/extract-mapper'
 import { Graph, type AppliedRecord } from './graph'
 import type { JavaFileData, MapperFileData } from './java/model'
-import { Program, type ClassInfo, type MethodInfo } from './java/program'
+import { Program } from './java/program'
 import { evidenceOf, findSnippet, loadRecords, rangeHash, snippetAt, WHO_CALLS, type CodeRecord, type StoreProblem } from './records'
 import { Resolver } from './java/resolver'
 import { listSources, loadSource, readAhead, readSource, splitLines, type SourceFile, type SourceText } from './source-files'
 import { createJavaParser } from './java/syntax'
-import { findTriggers } from './java/triggers'
 import { impactOf } from './impact'
 import type { EndpointRef, FileProblem, Flow, FoundCode, Impact, MethodHit, MethodLine, Progress, ProjectSummary, TableInfo, TypeRef } from './types'
 
@@ -137,20 +137,21 @@ export async function analyze(root: string, options: AnalyzeOptions): Promise<An
   const extracted = performance.now()
   report({ phase: 'build', files: files.size })
   const program = new Program(java, mappers)
-  const found = [...findEndpoints(program), ...findTriggers(program)]
+  const javaCode = new JavaCode(program)
+  const code = new Codebase([javaCode])
   const { entries, problem } = loadRecords(root)
-  const records = applyRecords(root, program, found, entries)
+  const records = applyRecords(root, code, entries)
   // Someone may have recorded a job or listener already: that record, with its name and evidence, is shown instead.
   const recorded = new Set(records.map((r) => (r.type === 'entry' && r.status !== 'broken' ? `${r.entryType}:${r.method}` : '')))
-  const handlers = found.filter((h) => !h.entryType || !recorded.has(`${h.entryType}:${h.method.id}`))
+  const handlers = javaCode.entryPoints.filter((h) => !h.entryType || !recorded.has(`${h.entryType}:${h.method.id}`))
   const graph = new Graph({ program, resolver: new Resolver(program), handlers, records, files: problems, ...(options.maxDepth === undefined ? {} : { maxDepth: options.maxDepth }) })
   const timings = { filesRead, extractMs: extracted - started, graphMs: performance.now() - extracted }
-  return new Analysis(root, options.wasmDir, sources, files, program, records, graph, timings, problem)
+  return new Analysis(root, options.wasmDir, sources, files, program, code, records, graph, timings, problem)
 }
 
 /** Matches records against the current code: follows moved lines, marks what needs another look. */
-function applyRecords(root: string, program: Program, handlers: Handler[], entries: CodeRecord[]): AppliedRecord[] {
-  const endpointIds = new Set(handlers.map((h) => h.id))
+function applyRecords(root: string, code: Codebase, entries: CodeRecord[]): AppliedRecord[] {
+  const endpointIds = new Set(code.parts.flatMap((p) => p.entryPoints.map((e) => e.id)))
   const texts = new Map<string, string[]>()
   const linesOf = (file: string): string[] => {
     let lines = texts.get(file)
@@ -158,12 +159,12 @@ function applyRecords(root: string, program: Program, handlers: Handler[], entri
     return lines
   }
   return entries.map((r): AppliedRecord => {
-    const evidence = program.methodById.get(evidenceOf(r))
-    const cls = r.type === 'checked' ? program.classById.get(r.method) : undefined
+    const evidence = code.function(evidenceOf(r))
+    const cls = r.type === 'checked' ? code.owner(r.method) : undefined
     // It is about the declaration. As below, the map tells which gaps, if any.
     if (cls) return { ...r, file: cls.file, line: snippetAt(linesOf(cls.file), cls.line) === r.snippet ? cls.line : 0, status: 'stale', gaps: [] }
-    if (!evidence || (r.type === 'link' && !program.methodById.has(r.to))) return { ...r, status: 'broken' }
-    const { file } = evidence.owner
+    if (!evidence || (r.type === 'link' && !code.function(r.to))) return { ...r, status: 'broken' }
+    const { file } = evidence
     const lines = linesOf(file)
     if (r.type === 'entry') {
       const known = r.appliesTo.every((id) => id === '*' || endpointIds.has(id))
@@ -188,6 +189,8 @@ export class Analysis {
     readonly sources: SourceFile[],
     private readonly files: Set<string>,
     readonly program: Program,
+    /** The code itself, to look things up. */
+    readonly code: Codebase,
     readonly records: AppliedRecord[],
     readonly graph: Graph,
     readonly timings: Timings,
@@ -254,31 +257,16 @@ export class Analysis {
   }
 
   methodAt(file: string, line: number): MethodHit | null {
-    let best: MethodInfo | undefined
-    for (const c of this.program.classes) {
-      if (c.file !== file) continue
-      for (const m of c.methods) {
-        if (line >= m.start && line <= m.endLine && (!best || m.endLine - m.start < best.endLine - best.start)) best = m
-      }
-    }
-    if (!best) return null
-    const id = `m:${best.id}`
-    return { id, label: `${best.owner.name}.${best.name}`, handles: this.graph.handledBy(best).map(reference), reach: this.reach(id) }
-  }
-
-  /** The class that is declared at a line. */
-  classAt(file: string, line: number): ClassInfo | undefined {
-    return this.program.classes.find((c) => c.file === file && c.line === line)
+    const m = this.code.functionAt(file, line)
+    if (!m) return null
+    const id = `m:${m.id}`
+    return { id, label: `${m.owner.name}.${m.name}`, handles: this.graph.handledBy(m).map(reference), reach: this.reach(id) }
   }
 
   /** The methods of a file that handle an endpoint. */
   entryMethods(file: string): MethodLine[] {
-    const methods = new Set(this.graph.handlers().filter((m) => m.owner.file === file))
+    const methods = new Set(this.graph.handlers().filter((m) => m.file === file))
     return [...methods].map(({ name, line, start }) => ({ name, line, start }))
-  }
-
-  classesNamed(name: string): ClassInfo[] {
-    return this.program.classesNamed(name)
   }
 }
 

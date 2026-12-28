@@ -1,3 +1,4 @@
+import type { EntryPoint } from '../code'
 import type { AnnotationData } from './model'
 import { bindingsOf, selfType, signatureOf, type ClassInfo, type MethodInfo, type Program } from './program'
 
@@ -10,17 +11,8 @@ const HTTP_ANNOTATIONS: Record<string, string> = {
 }
 const HTTP_METHOD = /\b(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS|TRACE)\b/
 
-export interface Handler {
-  /** Based on the handler method, so it survives a change of path or HTTP method. */
-  id: string
-  /** HTTP method, or the entry type in capitals. */
-  http: string
-  /** For a scheduled method its name and schedule, for a listener what it listens to. */
-  path: string
-  /** Absent for HTTP endpoints. */
-  entryType?: 'scheduler' | 'listener' | 'startup' | 'filter' | 'interceptor'
-  /** False when part of the path is an expression rather than a string literal. */
-  pathLiteral: boolean
+/** Its ID is based on the handler method, so it survives a change of path or HTTP method. */
+export interface Handler extends EntryPoint {
   method: MethodInfo
   controller: ClassInfo
 }
