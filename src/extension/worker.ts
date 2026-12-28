@@ -1,4 +1,5 @@
 // Analyses one project away from the extension host, which must stay responsive.
+import { join } from 'node:path'
 import { parentPort, workerData } from 'node:worker_threads'
 import { analyze, type Analysis, type FileCache } from '../core/analyze'
 import { answer, knownFile } from '../core/requests'
@@ -21,7 +22,7 @@ function refresh(full: boolean): Promise<Overview> {
 
 async function update(full: boolean): Promise<Overview> {
   if (full) cache.clear()
-  analysis = await analyze(root, { wasmDir, cache, onProgress: (progress) => parentPort?.postMessage({ progress } satisfies WorkerProgress) })
+  analysis = await analyze(root, { wasmDir, threads: { script: join(wasmDir, 'reader.cjs') }, cache, onProgress: (progress) => parentPort?.postMessage({ progress } satisfies WorkerProgress) })
   const { endpoints, gaps } = analysis.summary
   return { endpoints: endpoints.length, gaps: openGaps(gaps) }
 }

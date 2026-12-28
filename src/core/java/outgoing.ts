@@ -95,7 +95,7 @@ const CLIENT_METHODS: Record<string, string> = {
 }
 /** Of Retrofit, whose names JAX-RS has as well. */
 const RETROFIT: Record<string, string> = { GET: 'GET', POST: 'POST', PUT: 'PUT', DELETE: 'DELETE', PATCH: 'PATCH', HEAD: 'HEAD', OPTIONS: 'OPTIONS', HTTP: '' }
-const isRetrofit = (cls: ClassInfo, a: AnnotationData): boolean => Object.hasOwn(RETROFIT, a.name) && (cls.unit.imports[a.name]?.startsWith('retrofit2.') || cls.unit.stars.includes('retrofit2.http'))
+const isRetrofit = (cls: ClassInfo, a: AnnotationData): boolean => Object.hasOwn(RETROFIT, a.name) && (cls.unit.imports.get(a.name)?.startsWith('retrofit2.') || cls.unit.stars.includes('retrofit2.http'))
 const isExchange = (a: AnnotationData): boolean => a.name.endsWith('Exchange') && Object.hasOwn(CLIENT_METHODS, a.name)
 
 /** An interface that Spring implements by calling another service. */

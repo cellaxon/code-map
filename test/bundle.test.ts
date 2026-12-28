@@ -23,6 +23,6 @@ it('loads the grammar inside a worker from a bundled CommonJS file', async () =>
     worker.once('error', fail)
   })
   await worker.terminate()
-  expect(data.classes[0]).toMatchObject({ fqn: 'a.A', fields: { b: 'B' } })
+  expect(data.classes[0]).toMatchObject({ fqn: 'a.A', fields: new Map([['b', 'B']]) })
   expect(data.classes[0]?.methods[0]?.calls).toEqual([{ name: 'save', argc: 1, obj: { k: 'name', name: 'b' }, args: [{ k: 'local', i: 0 }], line: 1 }])
 })

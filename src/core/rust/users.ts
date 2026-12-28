@@ -30,7 +30,7 @@ export class Users {
       this.holders = new Map()
       for (const t of this.program.types) {
         const scope = inside({ name: t.name, args: [], item: t })
-        const fields = [t.data.fields ?? {}, ...Object.values(t.data.variants ?? {})].flatMap((f) => Object.values(f))
+        const fields = [t.data.fields, ...(t.data.variants?.values() ?? [])].flatMap((f) => [...(f?.values() ?? [])])
         for (const part of fields.flatMap((f) => itemsOf(this.program.type(f, scope)))) this.holders.set(part, (this.holders.get(part) ?? new Set()).add(t))
       }
     }

@@ -9,7 +9,7 @@ export function readCargo(file: string, text: string): CrateData | null {
   const crate: CrateData = { dir: folderOf(file), name: '', bins: [] }
   const rename = (name: string, value: string): void => {
     const real = valueOf(value, 'package')
-    if (real) (crate.renamed ??= {})[crateName(name)] = crateName(real)
+    if (real) (crate.renamed ??= new Map()).set(crateName(name), crateName(real))
   }
   let section = ''
   for (const row of text.split(/\r\n|\r|\n/)) {

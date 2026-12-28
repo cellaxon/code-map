@@ -111,7 +111,7 @@ export class Cascades {
       const { cls } = t
       if (!cls || cls.kind === 'interface') return []
       const own = (cls.relations ?? []).map((r) => this.relation(r, cls, t))
-      const embedded = Object.values(cls.fields).flatMap((text) => {
+      const embedded = [...cls.fields.values()].flatMap((text) => {
         const value = program.resolveType(text, cls, undefined, bindingsOf(t))
         return value.cls && program.hasAnnotation(value.cls, 'Embeddable') ? this.collect(value, seen) : []
       })

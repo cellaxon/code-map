@@ -229,13 +229,14 @@ export class Program {
       }
     }
     const { imports, stars, statics, staticStars, pkg } = from.unit
-    const imported = imports[name]
+    const imported = imports.get(name)
     if (imported) {
       const r = this.pick(imported, from)
       return r.cls ? r : { cls: null, fqn: imported }
     }
     // A static import also brings in static nested types.
-    const nestedImport = statics[name] ? this.pick(`${statics[name]}.${name}`, from) : null
+    const holder = statics.get(name)
+    const nestedImport = holder ? this.pick(`${holder}.${name}`, from) : null
     if (nestedImport?.cls) return nestedImport
     const local = this.pick(pkg ? `${pkg}.${name}` : name, from)
     if (local.cls) return local
@@ -273,9 +274,13 @@ export class Program {
 
   /** The type that a type parameter of a method, or of a class around it, has to extend. */
   boundOf(name: string, m: MethodInfo): RType | null {
-    if (m.typeParams.includes(name)) return m.bounds?.[name] ? this.resolveType(m.bounds[name], m.owner, m) : null
+    const bound = (of: { bounds?: Map<string, string> }, from: ClassInfo, method?: MethodInfo): RType | null => {
+      const text = of.bounds?.get(name)
+      return text ? this.resolveType(text, from, method) : null
+    }
+    if (m.typeParams.includes(name)) return bound(m, m.owner, m)
     for (let c: ClassInfo | undefined = m.owner; c; c = this.outerOf(c)) {
-      if (c.typeParams.includes(name)) return c.bounds?.[name] ? this.resolveType(c.bounds[name], c) : null
+      if (c.typeParams.includes(name)) return bound(c, c)
     }
     return null
   }
@@ -376,13 +381,13 @@ export class Program {
 
   fieldType(cls: ClassInfo, name: string, within?: RType): RType | null {
     const t = this.fieldOwner(cls, name, within)
-    return t?.cls ? this.resolveType(t.cls.fields[name] ?? '', t.cls, undefined, bindingsOf(t)) : null
+    return t?.cls ? this.resolveType(t.cls.fields.get(name) ?? '', t.cls, undefined, bindingsOf(t)) : null
   }
 
   /** The class that declares a field: the class itself, one it extends or one around it. `within` is the class with its type arguments, if they are known. */
   fieldOwner(cls: ClassInfo, name: string, within?: RType): RType | undefined {
     for (let c: ClassInfo | undefined = cls; c; c = this.outerOf(c)) {
-      const owner = this.lineage(c === cls && within ? within : selfType(c)).find((t) => t.cls && Object.hasOwn(t.cls.fields, name))
+      const owner = this.lineage(c === cls && within ? within : selfType(c)).find((t) => t.cls?.fields.has(name))
       if (owner) return owner
     }
     return undefined
@@ -425,7 +430,7 @@ export class Program {
         const constructors = made.methods.filter((m) => m.name === '<init>' && m.params.length === argc)
         for (const m of constructors) add(m.params[pos]?.type, made)
         // The one of a record, or one that Lombok writes, takes the fields in their order.
-        if (!constructors.length) add(Object.values(made.fields)[pos], made)
+        if (!constructors.length) add([...made.fields.values()][pos], made)
       }
       return out
     }
@@ -451,7 +456,7 @@ export class Program {
 
   /** Null for a field that Spring does not fill. */
   injection(cls: ClassInfo, field: string): Injection | null {
-    const asked = cls.injected && Object.hasOwn(cls.injected, field) ? cls.injected[field] : undefined
+    const asked = cls.injected?.get(field)
     const filled = cls.methods.filter((m) => m.name === '<init>').flatMap((m) => m.params.filter((p) => p.name === field))
     const generated = this.hasAnnotation(cls, 'RequiredArgsConstructor', 'AllArgsConstructor', 'Data', 'Value')
     const bean = asked?.bean ?? filled.find((p) => p.bean)?.bean
@@ -566,7 +571,7 @@ export class Program {
     const text = this.sqlText(raw, from, 0, (part) => {
       const name = part.replace(/\s+/g, '').replace(/^this\./, '')
       const owner = PLAIN_NAME.test(name) ? this.fieldOwner(from, name)?.cls : undefined
-      const value = owner?.values && Object.hasOwn(owner.values, name) ? owner.values[name] : undefined
+      const value = owner?.values?.get(name)
       if (owner && value !== undefined) return placeholders(this.sqlText(value, owner))
       onUnknown?.()
       return `\${${part}}`
@@ -579,7 +584,7 @@ export class Program {
     const own = name.slice(dot + 1)
     const within = (cls: ClassInfo | null | undefined): { raw: string; owner: ClassInfo } | null => {
       for (const { cls: owner } of cls ? this.lineage(selfType(cls)) : []) {
-        const raw = owner?.constants[own]
+        const raw = owner?.constants.get(own)
         if (owner && raw !== undefined) return { raw, owner }
       }
       return null
@@ -590,7 +595,8 @@ export class Program {
       if (found) return found
     }
     const { statics, staticStars } = from.unit
-    for (const owner of statics[own] ? [statics[own]] : staticStars) {
+    const holder = statics.get(own)
+    for (const owner of holder ? [holder] : staticStars) {
       const found = within(this.pick(owner, from).cls)
       if (found) return found
     }
@@ -698,7 +704,7 @@ export const placeholders = (text: string): string => text.replace(/\$\{([^{}:]+
 
 /** For MapStruct, which has an annotation of the same name as MyBatis. */
 const isConverter = (cls: ClassInfo): boolean =>
-  cls.annotations.some((a) => a.name === 'Mapper') && (cls.unit.imports.Mapper === 'org.mapstruct.Mapper' || cls.unit.stars.includes('org.mapstruct'))
+  cls.annotations.some((a) => a.name === 'Mapper') && (cls.unit.imports.get('Mapper') === 'org.mapstruct.Mapper' || cls.unit.stars.includes('org.mapstruct'))
 
 export const selfType = (cls: ClassInfo): RType => ({
   base: cls.name,

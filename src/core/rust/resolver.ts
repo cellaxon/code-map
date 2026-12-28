@@ -164,7 +164,7 @@ export class FunctionReader {
     if (/^(?:Some|Ok|Err)$/.test(pattern)) return partOf(program.strip(t), pattern)
     const found = program.value(pattern, scope) ?? program.find(pattern, scope.module, 'type')
     if (found && 'variant' in found) {
-      const type = found.of.data.variants?.[found.variant]?.[at]
+      const type = found.of.data.variants?.get(found.variant)?.get(String(at))
       const on = program.strip(t)
       return program.type(type, inside(on?.item === found.of ? on : { name: found.of.name, args: [], item: found.of }))
     }

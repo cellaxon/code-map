@@ -150,7 +150,7 @@ export class JavaCalls extends CallGraph<MethodInfo, ResolvedCall> {
     if (used.size) {
       for (const cls of this.program.classes) {
         if (DATA_HOLDERS.has(this.program.role(cls))) continue
-        for (const type of Object.values(cls.fields)) {
+        for (const type of cls.fields.values()) {
           const { fqn } = this.program.resolveType(type, cls)
           if (fqn) held.add(fqn)
         }

@@ -34,7 +34,7 @@ export class Diesel {
     private readonly places: Places,
     private readonly read: Read,
   ) {
-    this.isUsed = [...program.modules.values()].some((m) => tableIn(m) || m.data.globs.some((g) => DIESEL.test(g)) || Object.values(m.data.uses).some((u) => DIESEL.test(u)))
+    this.isUsed = [...program.modules.values()].some((m) => tableIn(m) || m.data.globs.some((g) => DIESEL.test(g)) || [...m.data.uses.values()].some((u) => DIESEL.test(u)))
   }
 
   /** Whether a call may run a query. */

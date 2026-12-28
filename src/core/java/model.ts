@@ -1,5 +1,6 @@
 // Plain data extracted from one source file. Nothing here refers to a syntax tree, so it can be
-// serialised, cached, or sent between threads.
+// serialised, cached, or sent between threads. Names out of the source are the keys of a Map: in an
+// object, "toString" or "constructor" would find what every object has.
 
 /** An expression, reduced to what type inference needs. */
 export type Expr =
@@ -84,7 +85,7 @@ export interface MethodData {
   params: ParamData[]
   typeParams: string[]
   /** What a type parameter has to extend: the first type of its bound. */
-  bounds?: Record<string, string>
+  bounds?: Map<string, string>
   ret: string
   annotations: AnnotationData[]
   /** Line of the method name. */
@@ -124,18 +125,18 @@ export interface ClassData {
   abstract: boolean
   line: number
   typeParams: string[]
-  bounds?: Record<string, string>
+  bounds?: Map<string, string>
   annotations: AnnotationData[]
   superclass?: string
   interfaces: string[]
-  fields: Record<string, string>
+  fields: Map<string, string>
   /** Fields that ask for a bean with an annotation, and the source text of the name they ask for, if any. @Resource looks for the name of the field first. */
-  injected?: Record<string, { bean?: string; resource?: true }>
+  injected?: Map<string, { bean?: string; resource?: true }>
   relations?: RelationData[]
   /** Source text of the values of String constants. */
-  constants: Record<string, string>
+  constants: Map<string, string>
   /** Fields that Spring fills from the configuration, and the source text of what it looks up: @Value("${shop.url}"). */
-  values?: Record<string, string>
+  values?: Map<string, string>
   /** In the values of fields. */
   inPlace?: InPlace
   methods: MethodData[]
@@ -145,11 +146,11 @@ export interface JavaFileData {
   file: string
   pkg: string
   /** Simple name to fully qualified name. */
-  imports: Record<string, string>
+  imports: Map<string, string>
   /** Packages (or classes) imported with a wildcard. */
   stars: string[]
   /** Statically imported member name to its class; '*' entries are listed in staticStars. */
-  statics: Record<string, string>
+  statics: Map<string, string>
   staticStars: string[]
   classes: ClassData[]
   /** First line the grammar could not parse. */

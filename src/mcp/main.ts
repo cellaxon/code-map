@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // node mcp.cjs <project folder> [--lang en|ko]
 import { statSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { version } from '../../package.json'
 import { Session } from '../core/session'
@@ -15,4 +15,4 @@ if (!statSync(root, { throwIfNoEntry: false })?.isDirectory()) {
   process.exit(2)
 }
 const locale = toLocale(values.lang ?? process.env.CODEMAP_LANG ?? Intl.DateTimeFormat().resolvedOptions().locale)
-void serveMcp({ session: new Session(root, { wasmDir: __dirname }), locale, version, input: process.stdin, output: process.stdout }).then(() => process.exit(0))
+void serveMcp({ session: new Session(root, { wasmDir: __dirname, threads: { script: join(__dirname, 'reader.cjs') } }), locale, version, input: process.stdin, output: process.stdout }).then(() => process.exit(0))

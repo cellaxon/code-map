@@ -147,7 +147,7 @@ export class RustCalls extends CallGraph<RustFunction, RustCall> {
     const known = this.working.get(t)
     if (known !== undefined || depth > 6) return known ?? false
     this.working.set(t, false)
-    const holds = Object.values(t.data.fields ?? {}).some((f) => {
+    const holds = [...(t.data.fields?.values() ?? [])].some((f) => {
       const type = this.program.strip(this.program.type(f, { module: t.module }))
       return !!type && (type.item?.kind === 'trait' || /(?:Pool|Client|Connection)$/.test(type.name) || (type.item ? this.isWorking(type.item, depth + 1) : false))
     })

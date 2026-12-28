@@ -5,7 +5,7 @@ import type { FunctionData, ImplData, ItemData, ModuleData, RustFileData, TypeDa
 import { snake } from './as-sql'
 import { readAliases, readTable, tableOf } from './extract-diesel'
 import { documentedRoute } from './macro-text'
-import { allBounds, boundsOf, field, ITEMS, kids, nameTable, readUse, typeOf } from './nodes'
+import { allBounds, boundsOf, field, ITEMS, kids, readUse, typeOf } from './nodes'
 
 export const TEST = /^#\[\s*(?:(?:\w+::)*test\b|(?:\w+::)*rstest\b|cfg\s*\(\s*(?:all\s*\(\s*)?test\b)/
 /** To the grammar "&raw" is only the start of "&raw const x", even if there is a variable of this name. */
@@ -36,7 +36,7 @@ export class Extractor {
   }
 
   module(nodes: Node[], path: string, line: number): void {
-    const m: ModuleData = { path, line, uses: nameTable(), globs: [], items: [], impls: [], functions: [] }
+    const m: ModuleData = { path, line, uses: new Map(), globs: [], items: [], impls: [], functions: [] }
     this.data.modules.push(m)
     this.at.push(m)
     this.withAttributes(nodes, (n, attributes) => this.item(n, attributes))
@@ -69,11 +69,11 @@ export class Extractor {
       // sea_query::enum_def makes an enum with the names of the table and its columns.
       const made = attributes.flatMap((a) => /^#\[\s*(?:\w+::)*enum_def\b(.*)/s.exec(a.text)?.[1] ?? [])[0]
       const said = (key: string): string | undefined => new RegExp(`\\b${key}\\s*=\\s*"([^"]*)"`).exec(made ?? '')?.[1]
-      if (made !== undefined) here.items.push({ kind: 'enum', name: `${said('prefix') ?? ''}${name}${said('suffix') ?? 'Iden'}`, line, variants: Object.assign(nameTable<Record<string, TypeData>>(), { Table: nameTable<TypeData>() }), derives: ['Iden'], table: said('table_name') ?? snake(name) })
+      if (made !== undefined) here.items.push({ kind: 'enum', name: `${said('prefix') ?? ''}${name}${said('suffix') ?? 'Iden'}`, line, variants: new Map([['Table', new Map<string, TypeData>()]]), derives: ['Iden'], table: said('table_name') ?? snake(name) })
     }
     else if (n.type === 'function_item') here.functions.push(this.function(n, attributes, name, within?.body))
     else if (n.type === 'impl_item') this.implementation(n, line, rename)
-    else if (n.type === 'use_declaration') readUse(field(n, 'argument'), '', (alias, path) => (here.uses[alias] = path), here.globs)
+    else if (n.type === 'use_declaration') readUse(field(n, 'argument'), '', (alias, path) => void here.uses.set(alias, path), here.globs)
     else if (n.type === 'mod_item') {
       here.items.push({ kind: 'mod', name, line })
       const body = field(n, 'body')
@@ -107,8 +107,8 @@ export class Extractor {
     }
     if (kind === 'struct') item.fields = fieldsOf(content, rename)
     else if (kind === 'enum') {
-      item.variants = nameTable()
-      for (const v of kids(content)) if (v.type === 'enum_variant') item.variants[field(v, 'name')?.text ?? ''] = fieldsOf(field(v, 'body'), rename)
+      const variants = (item.variants = new Map<string, Map<string, TypeData>>())
+      for (const v of kids(content)) if (v.type === 'enum_variant') variants.set(field(v, 'name')?.text ?? '', fieldsOf(field(v, 'body'), rename))
     } else if (kind === 'trait') {
       item.functions = []
       this.members(kids(content), item.functions, (item.consts = []), rename)
@@ -125,14 +125,14 @@ export class Extractor {
     return item
   }
 
-  private members(nodes: Node[], functions: FunctionData[], consts: ItemData[], rename?: (path: string) => string, types?: Record<string, TypeData>): void {
+  private members(nodes: Node[], functions: FunctionData[], consts: ItemData[], rename?: (path: string) => string, types?: Map<string, TypeData>): void {
     this.withAttributes(nodes, (n, attributes) => {
       const name = field(n, 'name')?.text ?? ''
       if (n.type === 'function_item' || n.type === 'function_signature_item') functions.push(this.function(n, attributes, name))
       else if (n.type === 'const_item') consts.push(this.declaration('const', n, name, n.startPosition.row + 1, attributes, rename))
       else if (n.type === 'type_item' && types) {
         const type = typeOf(field(n, 'type'), rename)
-        if (type) types[name] = type
+        if (type) types.set(name, type)
       }
     })
   }
@@ -145,10 +145,10 @@ export class Extractor {
     if (trait) impl.trait = trait
     const bounds = allBounds(n, rename)
     if (bounds) impl.bounds = bounds
-    const [consts, types]: [ItemData[], Record<string, TypeData>] = [[], nameTable()]
+    const [consts, types]: [ItemData[], Map<string, TypeData>] = [[], new Map()]
     this.members(kids(field(n, 'body')), impl.functions, consts, rename, types)
     if (consts.length) impl.consts = consts
-    if (Object.keys(types).length) impl.types = types
+    if (types.size) impl.types = types
     this.here.impls.push(impl)
   }
 
@@ -199,10 +199,10 @@ export class Extractor {
     const line = tree.startPosition.row + 1 + is.line
     const path = here.path ? `${here.path}::${name}` : name
     const names = [...new Set([...columns, 'all_columns', 'star'])]
-    const add = (at: string, uses: Record<string, string>, items: ItemData[]): void => void this.data.modules.push({ path: at, line, made: true, uses: Object.assign(nameTable(), uses), globs: [], items, impls: [], functions: [] })
+    const add = (at: string, uses: [string, string][], items: ItemData[]): void => void this.data.modules.push({ path: at, line, made: true, uses: new Map(uses), globs: [], items, impls: [], functions: [] })
     here.items.push({ kind: 'mod', name, line })
-    add(path, {}, [{ kind: 'struct', name: 'table', line, table }, { kind: 'type', name: 'BoxedQuery', line, type: { name: 'DieselQuery' } }, ...names.map((c): ItemData => ({ kind: 'const', name: c, line, type: { name: 'DieselColumn' } }))])
-    add(`${path}::dsl`, Object.fromEntries([...names.map((c) => [c, `super::${c}`]), [name, 'super::table']]), [])
+    add(path, [], [{ kind: 'struct', name: 'table', line, table }, { kind: 'type', name: 'BoxedQuery', line, type: { name: 'DieselQuery' } }, ...names.map((c): ItemData => ({ kind: 'const', name: c, line, type: { name: 'DieselColumn' } }))])
+    add(`${path}::dsl`, [...names.map((c): [string, string] => [c, `super::${c}`]), [name, 'super::table']], [])
   }
 
   /** `static ref NAME: Type = value;` in a macro. */
@@ -214,12 +214,12 @@ export class Extractor {
   }
 }
 
-function fieldsOf(body: Node | null, rename?: (path: string) => string): Record<string, TypeData> {
-  const out = nameTable<TypeData>()
+function fieldsOf(body: Node | null, rename?: (path: string) => string): Map<string, TypeData> {
+  const out = new Map<string, TypeData>()
   if (body?.type === 'ordered_field_declaration_list') {
     kids(body)
       .filter((k) => k.type !== 'visibility_modifier' && k.type !== 'attribute_item')
-      .forEach((k, i) => (out[i] = typeOf(k, rename) ?? { name: '_' }))
-  } else for (const k of kids(body)) if (k.type === 'field_declaration') out[field(k, 'name')?.text ?? ''] = typeOf(field(k, 'type'), rename) ?? { name: '_' }
+      .forEach((k, i) => out.set(String(i), typeOf(k, rename) ?? { name: '_' }))
+  } else for (const k of kids(body)) if (k.type === 'field_declaration') out.set(field(k, 'name')?.text ?? '', typeOf(field(k, 'type'), rename) ?? { name: '_' })
   return out
 }

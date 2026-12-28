@@ -19,8 +19,7 @@ describe('Java extraction', () => {
     expect(files.length).toBeGreaterThan(30)
     for (const f of files) {
       const data = extractJava(parser, f, readFileSync(join('test/fixtures', f), 'utf8'))
-      expect(structuredClone(data)).toEqual(data)
-      expect(JSON.parse(JSON.stringify(data))).toEqual(data)
+      expect(structuredClone(data)).toStrictEqual(data)
     }
   })
 
@@ -42,7 +41,7 @@ describe('Java extraction', () => {
 
   it('keeps imports apart by kind', () => {
     const data = extractJava(parser, 'A.java', 'package a.b; import x.Y; import z.*; import static q.R.s; import static t.U.*; class A {}')
-    expect(data).toMatchObject({ pkg: 'a.b', imports: { Y: 'x.Y' }, stars: ['z'], statics: { s: 'q.R' }, staticStars: ['t.U'] })
+    expect(data).toMatchObject({ pkg: 'a.b', imports: new Map([['Y', 'x.Y']]), stars: ['z'], statics: new Map([['s', 'q.R']]), staticStars: ['t.U'] })
   })
 
   it('reports where the grammar gave up', () => {

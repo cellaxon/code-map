@@ -46,7 +46,7 @@ async function main(): Promise<void> {
     process.exit(2)
   }
   const locale = toLocale(values.lang ?? process.env.CODEMAP_LANG ?? Intl.DateTimeFormat().resolvedOptions().locale)
-  const session = new Session(root, { wasmDir: __dirname })
+  const session = new Session(root, { wasmDir: __dirname, threads: { script: join(__dirname, 'reader.cjs') } })
   if (command === 'mcp') {
     await serveMcp({ session, locale, version, input: process.stdin, output: process.stdout })
     return

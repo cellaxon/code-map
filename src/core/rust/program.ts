@@ -230,7 +230,7 @@ export class Program {
     if (head === 'crate') return inside(this.modules.get(m.crate), rest)
     if (head === 'self') return inside(m, rest)
     if (head === 'super') return inside(this.modules.get(m.fqn.slice(0, Math.max(0, m.fqn.lastIndexOf('::')))), rest)
-    const used = m.data.uses[head]
+    const used = m.data.uses.get(head)
     const own = this.walk(m, [head, ...rest], wants, depth, true)
     // A module and a function that is brought in may have the same name.
     if (own && !(used && wants === 'value' && !rest.length && isModule(own))) return own
@@ -245,7 +245,7 @@ export class Program {
     const real = this.renamed(head, m)
     if (real) return inside(this.modules.get(real), rest)
     for (const from of this.broughtIn(m)) {
-      const hit = isModule(from) ? (this.walk(from, [head, ...rest], wants, depth, true) ?? (head in from.data.uses ? this.find(path, from, wants, depth + 1) : undefined)) : rest.length ? undefined : this.inType(from, head)
+      const hit = isModule(from) ? (this.walk(from, [head, ...rest], wants, depth, true) ?? (from.data.uses.has(head) ? this.find(path, from, wants, depth + 1) : undefined)) : rest.length ? undefined : this.inType(from, head)
       if (hit && !('external' in hit)) return hit
     }
     return rest.length ? { external: path } : undefined
@@ -279,12 +279,12 @@ export class Program {
 
   private renamed(name: string, m: ModuleInfo): string | undefined {
     const dir = this.crateFolder(m)
-    const real = this.manifests.find((c) => c.dir === dir)?.renamed?.[name]
+    const real = this.manifests.find((c) => c.dir === dir)?.renamed?.get(name)
     return real && this.crates.has(real) ? real : undefined
   }
 
   private isOwn(start: string, m: ModuleInfo): boolean {
-    return ['crate', 'self', 'super'].includes(start) || this.crates.has(start) || m.types.has(start) || start in m.data.uses || !!this.renamed(start, m)
+    return ['crate', 'self', 'super'].includes(start) || this.crates.has(start) || m.types.has(start) || m.data.uses.has(start) || !!this.renamed(start, m)
   }
 
   /** `directly`: without what the module brings in from elsewhere. */
@@ -292,7 +292,7 @@ export class Program {
     if (!names.length) return m
     const whole = names.join('::')
     const own = (wants === 'value' ? m.values.get(whole) : undefined) ?? m.types.get(whole)
-    const isBroughtIn = wants === 'value' && isModule(own) && whole in m.data.uses
+    const isBroughtIn = wants === 'value' && isModule(own) && m.data.uses.has(whole)
     // mod list; pub use list::handler as list;
     if (own && !isBroughtIn) return own
     const [head = '', ...rest] = names
@@ -303,12 +303,12 @@ export class Program {
       return type && this.inType(type, rest[0] ?? '')
     }
     if (directly) return own
-    if (head in m.data.uses || m.data.globs.length) return this.find(whole, m, wants, depth + 1)
+    if (m.data.uses.has(head) || m.data.globs.length) return this.find(whole, m, wants, depth + 1)
     return undefined
   }
 
   private inType(type: TypeInfo, name: string): Found | undefined {
-    return type.data.variants && name in type.data.variants ? { variant: name, of: type } : this.memberOf(type, name)
+    return type.data.variants?.has(name) ? { variant: name, of: type } : this.memberOf(type, name)
   }
 
   /** A function or constant of a type. */
@@ -334,7 +334,7 @@ export class Program {
     if (before === 'Self' || scope.params?.has(before)) {
       const on = before === 'Self' ? scope.on : scope.params?.get(before)
       if (!on?.item) return undefined
-      if (on.item.data.variants && name in on.item.data.variants) return { variant: name, of: on.item }
+      if (on.item.data.variants?.has(name)) return { variant: name, of: on.item }
       return this.method(on, name) ?? this.memberOf(on.item, name)
     }
     const direct = this.find(path, scope.module, 'value')
@@ -372,7 +372,7 @@ export class Program {
 
   private associated(on: RType | undefined, name: string, scope: Scope, depth: number): RType | undefined {
     for (const { data, module, type } of on?.item?.impls ?? []) {
-      const t = data.types?.[name]
+      const t = data.types?.get(name)
       if (t) return this.type(t, { module, on: type, ...(scope.params ? { params: scope.params } : {}) }, depth + 1)
     }
     return undefined
@@ -411,7 +411,7 @@ export class Program {
     const on = this.strip(t)
     if (!on || depth > 6) return undefined
     if (on.name === '()') return on.args[Number(name)]
-    const type = on.item?.data.fields?.[name]
+    const type = on.item?.data.fields?.get(name)
     if (on.item && type) return this.type(type, inside(on))
     return on.item ? this.field(this.target(on), name, depth + 1) : undefined
   }
@@ -419,13 +419,13 @@ export class Program {
   /** What a type hands out through Deref. */
   private target(t: RType): RType | undefined {
     const deref = t.item?.impls.find((i) => i.trait?.name === 'Deref')
-    if (deref) return this.type(deref.data.types?.Target, { ...inside(t), module: deref.module })
+    if (deref) return this.type(deref.data.types?.get('Target'), { ...inside(t), module: deref.module })
     // #[derive(Deref)] struct Context(Arc<Inner>);
-    const { derives, deref: field, fields = {} } = t.item?.data ?? {}
+    const { derives, deref: field, fields = new Map<string, TypeData>() } = t.item?.data ?? {}
     if (!derives?.includes('Deref')) return undefined
-    const [only, ...others] = Object.keys(fields)
+    const [only, ...others] = fields.keys()
     const name = field ?? (others.length ? undefined : only)
-    return name === undefined ? undefined : this.type(fields[name], inside(t))
+    return name === undefined ? undefined : this.type(fields.get(name), inside(t))
   }
 
   /** The function that is called on a type under a name: its own, one of its traits, or one of what it stands for. */
@@ -480,7 +480,7 @@ export class Program {
   }
 
   private blanket(name: string): RustFunction | undefined {
-    const isForAll = (i: ImplInfo | undefined): boolean => !!i?.trait && !!i.data.bounds && i.data.type.name in i.data.bounds
+    const isForAll = (i: ImplInfo | undefined): boolean => !!i?.trait && !!i.data.bounds?.has(i.data.type.name)
     // Also trait Extra { fn run(self) { ... } } impl<T> Extra for T {}
     const all = (this.methodsByName.get(name) ?? []).filter((f) => isForAll(f.impl) || (!f.impl && f.hasBody && !isModule(f.owner) && f.owner.implementers.some(isForAll)))
     return all.length === 1 ? all[0] : undefined
@@ -505,9 +505,9 @@ export function inside(t: RType): Scope {
 }
 
 /** Each type parameter with what is demanded of it. */
-function paramsOf(bounds: Record<string, TypeData[]> | undefined, resolve: (t: TypeData) => RType | undefined): Map<string, RType | undefined> {
+function paramsOf(bounds: Map<string, TypeData[]> | undefined, resolve: (t: TypeData) => RType | undefined): Map<string, RType | undefined> {
   const out = new Map<string, RType | undefined>()
-  for (const [name, list] of Object.entries(bounds ?? {})) {
+  for (const [name, list] of bounds ?? []) {
     const [first, ...also] = list.flatMap((t) => resolve(t) ?? []).toSorted((a, b) => Number(!!b.item) - Number(!!a.item))
     out.set(name, first && { ...first, dyn: true, ...(also.length ? { also } : {}) })
   }

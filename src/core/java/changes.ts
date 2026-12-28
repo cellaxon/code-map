@@ -201,7 +201,7 @@ class Types {
           if (t.cls && t.cls !== c) this.holders?.set(t.cls, (this.holders.get(t.cls) ?? new Set()).add(c))
           t.args.forEach(add)
         }
-        for (const type of new Set(Object.values(c.fields))) add(program.resolveType(type, c))
+        for (const type of new Set(c.fields.values())) add(program.resolveType(type, c))
       }
     }
     return this.holders.get(cls) ?? []

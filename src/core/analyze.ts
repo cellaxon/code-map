@@ -1,11 +1,11 @@
 import { basename } from 'node:path'
 import { Codebase } from './code'
 import { Graph, type AppliedRecord } from './graph'
-import type { Language, Reader } from './language'
+import type { Language } from './language'
 import { LANGUAGES } from './languages'
-import { pacer } from './pace'
+import { languageOf, readFiles, type ExtractedFile, type Threads } from './read-files'
 import { evidenceOf, findSnippet, loadRecords, rangeHash, snippetAt, WHO_CALLS, type CodeRecord, type StoreProblem } from './records'
-import { listSources, loadSource, readAhead, readSource, rulesFor, splitLines, type FileRules, type SourceFile, type SourceText } from './source-files'
+import { listSources, readSource, splitLines, type FileRules, type SourceFile } from './source-files'
 import { impactOf } from './impact'
 import type { EndpointRef, FileProblem, Flow, FoundCode, Impact, MethodHit, MethodLine, Progress, ProjectStats, ProjectSummary, TableInfo, TypeRef } from './types'
 
@@ -15,18 +15,12 @@ export interface AnalyzeOptions {
   /** All that there are, unless said otherwise. */
   languages?: readonly Language[]
   maxDepth?: number
+  /** To read many files at once. Without it the calling thread reads them all. */
+  threads?: Threads
   /** Keep and pass the same map to read only changed files the next time. */
   cache?: FileCache
   /** Called at every change of phase, and at most every 100 ms within one. */
   onProgress?: (p: Progress) => void
-}
-/** What one file contributes to the map. Later steps must not change it. */
-export interface ExtractedFile {
-  mtimeMs: number
-  size: number
-  problems: FileProblem[]
-  /** In the form of the language that reads it. Absent if the file has nothing to do with the map. */
-  data?: unknown
 }
 export type FileCache = Map<string, ExtractedFile>
 
@@ -52,33 +46,9 @@ function throttle(report: AnalyzeOptions['onProgress']): (p: Progress) => void {
   }
 }
 
-function extract(reader: Reader<unknown>, { file, mtimeMs, size }: SourceFile, source: SourceText | Error): ExtractedFile {
-  const problems: FileProblem[] = []
-  const done = (data?: unknown): ExtractedFile => ({ mtimeMs, size, problems, ...(data === undefined ? {} : { data }) })
-  try {
-    if (source instanceof Error) throw source
-    const { text, utf8 } = source
-    const found = reader.read(file, text)
-    if (!found) return done()
-    if (found.syntaxErrorLine !== undefined) problems.push({ file, reason: 'syntax', line: found.syntaxErrorLine })
-    if (!utf8) problems.push({ file, reason: 'encoding' })
-    return done(found.data)
-  } catch (e) {
-    // The message of a file system error holds the full path; its code says enough.
-    const detail = e instanceof Error ? ((e as NodeJS.ErrnoException).code ?? e.message.split('\n')[0] ?? '') : String(e)
-    problems.push({ file, reason: 'read', detail })
-    return done()
-  }
-}
-
 const rulesOf = (languages: readonly Language[]): FileRules[] => languages.map((l) => l.files)
-function languageOf(file: string, languages: readonly Language[]): Language | undefined {
-  const rules = rulesFor(file, rulesOf(languages))
-  return languages.find((l) => l.files === rules)
-}
-
 /** Brings the cache in line with the files on disk: reads new and changed files, forgets deleted ones. */
-async function updateCache(cache: FileCache, sources: SourceFile[], root: string, wasmDir: string, languages: readonly Language[], report: (p: Progress) => void): Promise<number> {
+async function updateCache(cache: FileCache, sources: SourceFile[], root: string, options: AnalyzeOptions, report: (p: Progress) => void): Promise<number> {
   const listed = new Set(sources.map((s) => s.file))
   for (const file of cache.keys()) if (!listed.has(file)) cache.delete(file)
   const changed = sources.filter((s) => {
@@ -86,33 +56,14 @@ async function updateCache(cache: FileCache, sources: SourceFile[], root: string
     // A file that could not be read may be readable now, without having changed.
     return !known || known.mtimeMs !== s.mtimeMs || known.size !== s.size || known.problems.some((p) => p.reason === 'read')
   })
-  if (!changed.length) return 0
-  const readers = new Map<Language, Reader<unknown>>()
-  const readerOf = async (file: string): Promise<Reader<unknown>> => {
-    const language = languageOf(file, languages)
-    if (!language) throw new Error(`no language for ${file}`)
-    let reader = readers.get(language)
-    if (!reader) readers.set(language, (reader = await language.open(wasmDir)))
-    return reader
-  }
-  try {
-    const pause = pacer()
-    const load = async (s: SourceFile): Promise<{ s: SourceFile; source: SourceText | Error }> => ({
-      s,
-      source: await loadSource(root, s.file).catch((e: unknown) => (e instanceof Error ? e : new Error(String(e)))),
-    })
-    let done = 0
-    report({ phase: 'read', done, total: changed.length, at: changed[0]?.file ?? '' })
-    for await (const { s, source } of readAhead(changed, load)) {
-      // Before parsing, so that a file that takes long is the one named.
-      report({ phase: 'read', done: done++, total: changed.length, at: s.file })
-      cache.set(s.file, extract(await readerOf(s.file), s, source))
-      await pause()
-    }
-  } finally {
-    for (const r of readers.values()) r.close()
-  }
-  return changed.length
+  const total = changed.length
+  if (!total) return 0
+  const started = new Set<string>()
+  report({ phase: 'read', done: 0, total, at: changed[0]?.file ?? '' })
+  const { wasmDir, languages, threads } = options
+  // The threads know only the languages that there are.
+  await readFiles(changed, { root, wasmDir }, languages ?? LANGUAGES, languages ? undefined : threads, (at) => report({ phase: 'read', done: started.add(at).size - 1, total, at }), (file, is) => cache.set(file, is))
+  return total
 }
 
 /** Analyses a project folder. Yields between files so that the calling thread can answer messages. */
@@ -122,7 +73,7 @@ export async function analyze(root: string, options: AnalyzeOptions): Promise<An
   const languages = options.languages ?? LANGUAGES
   const sources = await listSources(root, rulesOf(languages), (at, folders, files) => report({ phase: 'scan', folders, files, at }))
   const cache = options.cache ?? new Map<string, ExtractedFile>()
-  const filesRead = await updateCache(cache, sources, root, options.wasmDir, languages, report)
+  const filesRead = await updateCache(cache, sources, root, options, report)
   const read = new Map<Language, unknown[]>()
   const problems: FileProblem[] = []
   const files = new Set<string>()

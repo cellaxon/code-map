@@ -3,8 +3,6 @@ import type { Node } from 'web-tree-sitter'
 import { isComment, kids as allKids } from '../syntax'
 import type { ItemData, TypeData } from './model'
 
-/** Without a prototype: looking up a name such as "constructor" must not find anything of Object. */
-export const nameTable = <T = string>(): Record<string, T> => Object.create(null) as Record<string, T>
 export const kids = (n: Node | null): Node[] => (n ? allKids(n).filter((c) => !isComment(c)) : [])
 export const field = (n: Node | null, name: string): Node | null => n?.childForFieldName(name) ?? null
 
@@ -110,12 +108,12 @@ export function readUse(n: Node | null, prefix: string, add: (alias: string, pat
 export const boundsOf = (n: Node | null, rename?: (path: string) => string): TypeData[] => kids(n).flatMap((k) => typeOf(k, rename) ?? []).filter((t) => !MARKERS.has(t.name))
 
 /** What is demanded of type parameters, beside them and after "where". */
-export function allBounds(n: Node, rename?: (path: string) => string): Record<string, TypeData[]> | undefined {
-  const out = nameTable<TypeData[]>()
+export function allBounds(n: Node, rename?: (path: string) => string): Map<string, TypeData[]> | undefined {
+  const out = new Map<string, TypeData[]>()
   const add = (name: string, bounds: TypeData[]): void => {
-    out[name] = [...(out[name] ?? []), ...bounds]
+    out.set(name, [...(out.get(name) ?? []), ...bounds])
   }
   for (const p of kids(field(n, 'type_parameters'))) if (p.type === 'type_parameter') add(field(p, 'name')?.text ?? '', boundsOf(field(p, 'bounds'), rename))
   for (const w of kids(n).filter((k) => k.type === 'where_clause').flatMap(kids)) if (w.type === 'where_predicate') add(pathOf(field(w, 'left')), boundsOf(field(w, 'bounds'), rename))
-  return Object.keys(out).length ? out : undefined
+  return out.size ? out : undefined
 }

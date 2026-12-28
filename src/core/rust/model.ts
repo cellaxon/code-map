@@ -1,5 +1,6 @@
 // Plain data extracted from one source file. Nothing here refers to a syntax tree, so it can be
-// serialised, cached, or sent between threads.
+// serialised, cached, or sent between threads. Names out of the source are the keys of a Map: in an
+// object, "toString" or "constructor" would find what every object has.
 
 /** A type as it is written. References are left out: they change nothing about what can be called. */
 export interface TypeData {
@@ -85,7 +86,7 @@ export interface FunctionData {
   attributes?: string[]
   /** The address that utoipa is told: #[utoipa::path(get, path = "/orders")]. */
   route?: { http: string[]; path: string }
-  bounds?: Record<string, TypeData[]>
+  bounds?: Map<string, TypeData[]>
   /** What is brought in with "use a::*" inside of it. */
   globs?: string[]
   params: TypeData[]
@@ -105,9 +106,9 @@ export interface ItemData {
   /** Type parameters in order. */
   params?: string[]
   /** Of a struct; those without a name are called "0", "1"... */
-  fields?: Record<string, TypeData>
+  fields?: Map<string, TypeData>
   /** Of an enum: what each variant holds. */
-  variants?: Record<string, Record<string, TypeData>>
+  variants?: Map<string, Map<string, TypeData>>
   /** What an alias stands for, or the type of a constant. */
   type?: TypeData
   /** Of a constant. */
@@ -134,9 +135,9 @@ export interface ImplData {
   type: TypeData
   trait?: TypeData
   line: number
-  bounds?: Record<string, TypeData[]>
+  bounds?: Map<string, TypeData[]>
   /** Associated types. */
-  types?: Record<string, TypeData>
+  types?: Map<string, TypeData>
   consts?: ItemData[]
   functions: FunctionData[]
 }
@@ -149,7 +150,7 @@ export interface ModuleData {
   /** By a macro. */
   made?: true
   /** Name to full path. */
-  uses: Record<string, string>
+  uses: Map<string, string>
   globs: string[]
   items: ItemData[]
   impls: ImplData[]
@@ -176,7 +177,7 @@ export interface CrateData {
   /** Files that tests, benchmarks and examples start from. */
   others?: string[]
   /** Dependencies under another name than their own. */
-  renamed?: Record<string, string>
+  renamed?: Map<string, string>
 }
 
 /** A file with SQL that a macro may refer to. */

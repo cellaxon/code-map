@@ -578,7 +578,7 @@ export class Resolver {
       if (REPOSITORY_METHOD.test(call.name) && this.program.role(c) === 'repository') return this.resolveOn(self, call, m, res)
     }
     const { statics, staticStars } = m.owner.unit
-    const named = statics[call.name]
+    const named = statics.get(call.name)
     for (const owner of named ? [named] : staticStars) {
       const [cls] = this.program.classesNamed(owner)
       if (cls && this.matches(selfType(cls), call, m).length) return this.resolveOn(selfType(cls), call, m, res)

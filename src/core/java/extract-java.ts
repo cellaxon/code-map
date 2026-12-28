@@ -14,9 +14,6 @@ import type {
 import { ALTERNATIVE, CONFIGURED } from '../sql-tables'
 import { firstError, isComment, kids, lineOf, parse } from '../syntax'
 
-/** Without a prototype: looking up a Java name such as "toString" must not find a method of Object. */
-const nameTable = <T = string>(): Record<string, T> => Object.create(null) as Record<string, T>
-
 export const CLASS_KIND: Record<string, ClassKind> = {
   class_declaration: 'class',
   interface_declaration: 'interface',
@@ -70,7 +67,7 @@ const MAX_TEXT = 50_000
 export const extractJava = (parser: Parser, file: string, source: string): JavaFileData => parse(parser, source, (root) => extractFile(root, file))
 
 export function extractFile(root: Node, file: string): JavaFileData {
-  const data: JavaFileData = { file, pkg: '', imports: nameTable(), stars: [], statics: nameTable(), staticStars: [], classes: [] }
+  const data: JavaFileData = { file, pkg: '', imports: new Map(), stars: [], statics: new Map(), staticStars: [], classes: [] }
   const top = kids(root)
   for (const n of top) {
     if (n.type === 'package_declaration') data.pkg = kids(n).find((c) => c.type.endsWith('identifier'))?.text ?? ''
@@ -88,8 +85,8 @@ function addImport(n: Node, data: JavaFileData): void {
   const star = kids(n).some((c) => c.type === 'asterisk')
   const dot = id.lastIndexOf('.')
   if (star) (isStatic ? data.staticStars : data.stars).push(id)
-  else if (isStatic) data.statics[id.slice(dot + 1)] = id.slice(0, dot)
-  else data.imports[id.slice(dot + 1)] = id
+  else if (isStatic) data.statics.set(id.slice(dot + 1), id.slice(0, dot))
+  else data.imports.set(id.slice(dot + 1), id)
 }
 
 function annotationValues(v: Node): string[] {
@@ -114,7 +111,7 @@ function annotationsOf(node: Node): AnnotationData[] {
   if (!mods) return []
   const out: AnnotationData[] = []
   for (const a of kids(mods).filter(isAnnotation).flatMap((w) => [w, ...repeated(w)])) {
-    const args = nameTable<string[]>()
+    const args: AnnotationData['args'] = {}
     const list = a.childForFieldName('arguments')
     for (const v of list ? kids(list) : []) {
       if (isComment(v)) continue
@@ -176,15 +173,15 @@ function noteGiven(call: Node, type: string, out: InPlace): void {
 const orNothing = (inPlace: InPlace): { inPlace?: InPlace } => (inPlace.types.length || inPlace.given.length ? { inPlace } : {})
 
 /** <T extends Order & Named>: Order. */
-function boundsOf(node: Node): { bounds?: Record<string, string> } {
-  const bounds = nameTable()
+function boundsOf(node: Node): { bounds?: Map<string, string> } {
+  const bounds = new Map<string, string>()
   const list = kids(node).find((c) => c.type === 'type_parameters')
   for (const p of list ? kids(list) : []) {
     const name = kids(p).find((c) => c.type.endsWith('identifier'))?.text
     const [first] = kids(p).find((c) => c.type === 'type_bound')?.namedChildren ?? []
-    if (name && first) bounds[name] = first.text
+    if (name && first) bounds.set(name, first.text)
   }
-  return Object.keys(bounds).length ? { bounds } : {}
+  return bounds.size ? { bounds } : {}
 }
 
 /** Declared type of a variable, including array dimensions written after the name. */
@@ -207,8 +204,8 @@ function declareClass(n: Node, outer: string | undefined, data: JavaFileData): v
     ...boundsOf(n),
     annotations: annotationsOf(n),
     interfaces: [],
-    fields: {},
-    constants: nameTable(),
+    fields: new Map(),
+    constants: new Map(),
     methods: [],
   }
   data.classes.push(cls)
@@ -220,8 +217,8 @@ function declareClass(n: Node, outer: string | undefined, data: JavaFileData): v
   }
   // record components
   for (const p of paramsOf(n.childForFieldName('parameters'))) {
-    cls.fields[p.name] = p.type
-    if (p.value) (cls.values ??= nameTable())[p.name] = p.value
+    cls.fields.set(p.name, p.type)
+    if (p.value) (cls.values ??= new Map()).set(p.name, p.value)
   }
   const body = n.childForFieldName('body')
   const relate = (m: Node, annotations: AnnotationData[], name: string, type: string): void => {
@@ -233,7 +230,7 @@ function declareClass(n: Node, outer: string | undefined, data: JavaFileData): v
   for (const m of members) {
     if (m.type === 'enum_constant') {
       const constant = m.childForFieldName('name')?.text
-      if (constant) cls.fields[constant] = name
+      if (constant) cls.fields.set(constant, name)
       noteGiven(m, name, inPlace)
     } else if (m.type === 'field_declaration' || m.type === 'constant_declaration') {
       const annotations = annotationsOf(m)
@@ -242,20 +239,20 @@ function declareClass(n: Node, outer: string | undefined, data: JavaFileData): v
         const field = d.type === 'variable_declarator' ? d.childForFieldName('name')?.text : undefined
         if (!field) continue
         const type = declaredType(m.childForFieldName('type'), d)
-        cls.fields[field] = type
-        if (asks.length) (cls.injected ??= nameTable())[field] = { ...beanName(asks), ...(asks.some((a) => a.name === 'Resource') ? { resource: true } : {}) }
+        cls.fields.set(field, type)
+        if (asks.length) (cls.injected ??= new Map()).set(field, { ...beanName(asks), ...(asks.some((a) => a.name === 'Resource') ? { resource: true } : {}) })
         const configured = valueOf(annotations)
-        if (configured) (cls.values ??= nameTable())[field] = configured
+        if (configured) (cls.values ??= new Map()).set(field, configured)
         relate(m, annotations, field, type)
         const value = d.childForFieldName('value')
         noteInPlace(value, type, inPlace)
-        if (value && type === 'String' && (m.type === 'constant_declaration' || hasModifier(m, 'final')) && CONSTANT_VALUE.has(value.type)) cls.constants[field] = value.text
+        if (value && type === 'String' && (m.type === 'constant_declaration' || hasModifier(m, 'final')) && CONSTANT_VALUE.has(value.type)) cls.constants.set(field, value.text)
       }
     } else if (['method_declaration', 'constructor_declaration', 'annotation_type_element_declaration'].includes(m.type)) {
       const method = extractMethod(m)
       cls.methods.push(method)
       // The constructor puts it into the field of that name.
-      if (method.name === '<init>') for (const p of method.params) if (p.value) (cls.values ??= nameTable())[p.name] ??= p.value
+      if (method.name === '<init>') for (const p of method.params) if (p.value && !cls.values?.has(p.name)) (cls.values ??= new Map()).set(p.name, p.value)
       const property = /^get([A-Z].*)$/.exec(method.name)?.[1]
       if (property && method.annotations.some((a) => RELATIONS.has(a.name))) relate(m, method.annotations, property.charAt(0).toLowerCase() + property.slice(1), method.ret)
     } else if (m.type === 'compact_constructor_declaration') {

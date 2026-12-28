@@ -77,19 +77,19 @@ impl<T: Base> Store for Pg<T> where T: Other {
 }
 `)
     const [m] = data.modules
-    expect({ ...m?.uses }).toEqual({ Arc: 'std::sync::Arc', fmt: 'std::fmt', Show: 'std::fmt::Display' })
+    expect(m?.uses).toEqual(new Map([['Arc', 'std::sync::Arc'], ['fmt', 'std::fmt'], ['Show', 'std::fmt::Display']]))
     expect(m?.globs).toEqual(['super::model'])
     expect(m?.items.map((i) => `${i.kind} ${i.name}:${i.line}`)).toEqual(['struct Order:5', 'struct Wrapper:6', 'enum Shape:7', 'type Outcome:8', 'const TABLE:9', 'trait Store:11'])
-    expect(m?.items[0]).toMatchObject({ fields: { id: { name: 'i64' }, lines: { name: 'Vec', args: [{ name: 'Line' }] } }, derives: ['Debug', 'FromRow'] })
-    expect(m?.items[1]?.fields?.[0]).toEqual({ name: 'Arc', args: [{ name: 'Store', dyn: true }] })
-    expect(m?.items[2]?.variants).toMatchObject({ Dot: {}, Round: { size: { name: 'u8' } }, Pair: { 0: { name: 'A' }, 1: { name: 'B' } } })
+    expect(m?.items[0]).toMatchObject({ fields: new Map([['id', { name: 'i64' }], ['lines', { name: 'Vec', args: [{ name: 'Line' }] }]]), derives: ['Debug', 'FromRow'] })
+    expect(m?.items[1]?.fields?.get('0')).toEqual({ name: 'Arc', args: [{ name: 'Store', dyn: true }] })
+    expect(m?.items[2]?.variants).toEqual(new Map([['Dot', new Map()], ['Round', new Map([['size', { name: 'u8' }]])], ['Pair', new Map([['0', { name: 'A' }], ['1', { name: 'B' }]])]]))
     expect(m?.items[4]?.value).toEqual({ k: 'text', text: 'orders' })
     expect(m?.items[5]).toMatchObject({ supers: [{ name: 'Base' }], functions: [{ name: 'find', method: true, hasBody: false }] })
     expect(m?.impls[0]).toMatchObject({
       type: { name: 'Pg', args: [{ name: 'T' }] },
       trait: { name: 'Store' },
-      bounds: { T: [{ name: 'Base' }, { name: 'Other' }] },
-      types: { Key: { name: 'i64' } },
+      bounds: new Map([['T', [{ name: 'Base' }, { name: 'Other' }]]]),
+      types: new Map([['Key', { name: 'i64' }]]),
       consts: [{ name: 'NAME' }],
       functions: [{ name: 'find', line: 17, start: 16, endLine: 17, hasBody: true, params: [{ name: 'i64' }], ret: { name: 'Outcome' }, attributes: ['instrument'] }],
     })
@@ -111,8 +111,7 @@ fn yes() {}`)
 
   it('gives plain data', () => {
     const data = read(`fn a(State(s): State<App>) { let x = s.find(|y| y.go())?; format!("{x}"); }`)
-    expect(JSON.parse(JSON.stringify(data))).toEqual(data)
-    expect(structuredClone(data)).toEqual(data)
+    expect(structuredClone(data)).toStrictEqual(data)
   })
 })
 
@@ -267,7 +266,7 @@ package = "my-web"`
       lib: { name: 'app_core', path: 'lib/main.rs' },
       bins: [{ name: 'tool', path: 'tools/x.rs' }],
       others: ['src/tests/mod.rs'],
-      renamed: { db: 'my_db', web: 'my_web' },
+      renamed: new Map([['db', 'my_db'], ['web', 'my_web']]),
     })
     expect(readCargo('Cargo.toml', '[workspace]\nmembers = ["a"]')).toBeNull()
   })
