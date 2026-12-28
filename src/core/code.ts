@@ -34,7 +34,7 @@ export interface FunctionInfo {
 
 /** Where the outside gets in. */
 export interface EntryPoint {
-  /** Stable like the others: it may not contain what often changes, such as the path. */
+  /** Stable like the others. It contains the address only where the function alone does not tell entry points apart. */
   id: string
   /** HTTP method, or the entry type in capitals. */
   http: string
@@ -105,7 +105,6 @@ const simpleName = (name: string): string => name.slice(Math.max(name.lastIndexO
 /** All code of a project, to look things up. */
 export class Codebase {
   private byId?: { owners: Map<string, OwnerInfo>; functions: Map<string, FunctionInfo> }
-
   readonly owners: readonly OwnerInfo[]
   readonly entryPoints: readonly EntryPoint[]
 
