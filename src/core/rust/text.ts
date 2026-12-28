@@ -1,9 +1,10 @@
 import { ALTERNATIVE } from '../sql-tables'
 import { BUILT } from './library'
 import type { Expr, FunctionData } from './model'
-import type { Place, Places } from './place'
-import { isConst, isModule, type ConstInfo, type Program, type RType, type RustFunction, type Scope } from './program'
+import { scopeIn, type Place, type Places } from './place'
+import { isConst, isModule, type ConstInfo, type Program, type RType, type RustFunction } from './program'
 import type { Resolver } from './resolver'
+import { BUILDS, isSeaQuery, SeaQuery } from './sea-query'
 import { composeSql } from './sql-builder'
 
 /** Their result is the text they are called on, as far as that matters here. */
@@ -15,22 +16,19 @@ const EACH = /^(?:map|for_each|flat_map|filter_map)$/
 const MAX_TEXT = 50_000
 const MAX_DEPTH = 12
 
-const scopeIn = ({ in: { scope, f }, on }: Place): Scope => {
-  if (!on) return scope
-  // impl<T: Route> Linked for T
-  const name = f.impl?.data.type.name ?? ''
-  return { ...scope, on, ...(scope.params?.has(name) ? { params: new Map([...scope.params, [name, on]]) } : {}) }
-}
 
 /** Puts text together from what the code says. What is only known while the program runs stays as "${name}". */
 export class Texts {
   private readonly constants = new Map<ConstInfo, RustFunction>()
+  private readonly seaQuery: SeaQuery
 
   constructor(
     private readonly program: Program,
     private readonly resolver: Resolver,
     private readonly places: Places,
-  ) {}
+  ) {
+    this.seaQuery = new SeaQuery(program, places, (at, e) => this.read(at, e, 0))
+  }
 
   /** Nothing if no part of it is known. */
   of(f: RustFunction, e: Expr | undefined): string | undefined {
@@ -46,6 +44,12 @@ export class Texts {
       return l?.more ? undefined : e.i < f.data.params.length ? e.i : this.parameter(f, l?.init)
     }
     if (e?.k === 'try') return this.parameter(f, e.of)
+    if (e?.k === 'field') {
+      // let (sql, values) = query.build(PostgresQueryBuilder);
+      const of = e.of.k === 'local' ? f.data.locals[e.of.i]?.init : e.of
+      const made = of?.k === 'call' ? f.data.calls[of.i] : undefined
+      return made?.on && BUILDS.test(made.name) ? this.parameter(f, made.on) : undefined
+    }
     const call = e?.k === 'call' ? f.data.calls[e.i] : undefined
     if (!call) return undefined
     return call.on ? (SAME.test(call.name) && (!call.args.length || call.name === 'map_err') ? this.parameter(f, call.on) : undefined) : MAKES.test(call.name) ? this.parameter(f, call.args[0]) : undefined
@@ -69,7 +73,11 @@ export class Texts {
 
   private read(at: Place, e: Expr | undefined, depth: number, before?: number): string | undefined {
     if (!e || depth > MAX_DEPTH) return undefined
-    if ((e.k === 'local' || e.k === 'call') && isBuilder(at.in.typeOf(e))) return this.built(at, e, depth, before)
+    if (e.k === 'local' || e.k === 'call') {
+      const type = at.in.typeOf(e)
+      if (isBuilder(type)) return this.built(at, e, depth, before)
+      if (isSeaQuery(type)) return this.seaQuery.text(at, e, before)
+    }
     const next = (x: Expr | undefined): string | undefined => this.read(at, x, depth + 1)
     switch (e.k) {
       case 'text':
@@ -87,8 +95,7 @@ export class Texts {
         return all.length ? all.join(ALTERNATIVE) : undefined
       }
       case 'field':
-        // let (sql, name) = if all { ("select ...", "a") } else { ... };
-        return this.any(tuples(at, e.of).map((x) => next(x.of[Number(e.name)])))
+        return this.part(at, e.of, e.name, depth + 1)
       case 'closure':
         return next(e.value)
       case 'given': {
@@ -160,6 +167,7 @@ export class Texts {
       // ["a", "b"].join(" and ")
       if (data.name === 'join' || data.name === 'concat') return next(data.on)?.replaceAll(ALTERNATIVE, data.args[0] ? (next(data.args[0]) ?? ' ') : '')
       if (data.name === 'then' || data.name === 'then_some' || data.name === 'map' || data.name === 'map_or') return this.either(at, data.args, depth)
+      if (isSeaQuery(call.on)) return data.name === 'to_string' ? this.read(at, data.on, depth, i) : undefined
       return SAME.test(data.name) ? this.read(at, data.on, depth) : undefined
     }
     if (/^(?:new|with_capacity|default)$/.test(data.name) && !data.args.some((a) => next(a) !== undefined)) return /(?:String|QueryBuilder)::\w+$/.test(data.path ?? '') ? '' : undefined
@@ -170,6 +178,39 @@ export class Texts {
   private built(at: Place, e: Expr, depth: number, before?: number): string | undefined {
     const calls = this.places.steps(at, e, before).map((s) => ({ name: s.call.name, args: s.call.data.args.map((a) => this.read(s.at, a, depth + 1) ?? `\${${nameOf(s.at, a)}}`) }))
     return composeSql(calls)?.slice(0, MAX_TEXT)
+  }
+
+  /** One of the parts of a tuple, also if there are several of them: let (sql, name) = if all { ("select ...", "a") } else { ... }; */
+  private part(at: Place, e: Expr | undefined, name: string, depth: number): string | undefined {
+    if (!e || depth > MAX_DEPTH) return undefined
+    const next = (x: Expr | undefined, place = at): string | undefined => this.part(place, x, name, depth + 1)
+    switch (e.k) {
+      case 'tuple':
+        return this.read(at, e.of[Number(name)], depth + 1)
+      case 'local': {
+        const from = at.given?.get(e.i)
+        return from ? next(from.e, from.at) : next(at.in.f.data.locals[e.i]?.init)
+      }
+      case 'either':
+        return this.any(e.of.map((x) => next(x)))
+      case 'list':
+        return this.any([e.of, ...(e.more ?? [])].map((x) => next(x)))
+      case 'elem':
+      case 'try':
+        return next(e.of)
+      case 'call': {
+        const { data, on, targets } = at.in.call(e.i)
+        const [f] = targets
+        if (f?.hasBody && targets.length === 1) {
+          const place = this.places.enter(at, e.i, f)
+          return this.any(f.data.returns.map((r) => next(r, place)))
+        }
+        // let (sql, values) = query.build(PostgresQueryBuilder);
+        return isSeaQuery(on) && BUILDS.test(data.name) && name === '0' ? this.read(at, data.on, depth + 1, e.i) : undefined
+      }
+      default:
+        return undefined
+    }
   }
 
   private either(at: Place, args: Expr[], depth: number): string | undefined {
@@ -188,14 +229,6 @@ function joined(parts: { text: string; local: number | undefined }[]): string {
   if (!first || several.some((p) => p !== first && (p.local === undefined || p.local !== first.local))) return whole((p) => p.text)
   const all = first.text.split(ALTERNATIVE).map((one) => whole((p) => (several.includes(p) ? one : p.text)))
   return all.length * (all[0]?.length ?? 0) < MAX_TEXT ? all.join(ALTERNATIVE) : whole((p) => p.text)
-}
-
-/** What a value may be that is taken apart: also one of a list. */
-function tuples(at: Place, e: Expr | undefined, depth = 0): Extract<Expr, { k: 'tuple' }>[] {
-  if (!e || depth > 6) return []
-  if (e.k === 'tuple') return [e]
-  const from = e.k === 'local' ? [at.in.f.data.locals[e.i]?.init] : e.k === 'either' ? e.of : e.k === 'elem' ? [e.of] : e.k === 'list' ? [e.of, ...(e.more ?? [])] : []
-  return from.flatMap((x) => tuples(at, x, depth + 1))
 }
 
 /** What to call a part that is not known. */

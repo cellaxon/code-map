@@ -2,12 +2,16 @@ import type { Node, Parser } from 'web-tree-sitter'
 import { firstError, parse } from '../syntax'
 import { Body } from './extract-body'
 import type { FunctionData, ImplData, ItemData, ModuleData, RustFileData, TypeData } from './model'
+import { snake } from './as-sql'
 import { documentedRoute } from './macro-text'
 import { allBounds, boundsOf, field, ITEMS, kids, nameTable, readUse, typeOf } from './nodes'
 
 export const TEST = /^#\[\s*(?:(?:\w+::)*test\b|(?:\w+::)*rstest\b|cfg\s*\(\s*(?:all\s*\(\s*)?test\b)/
 /** To the grammar "&raw" is only the start of "&raw const x", even if there is a variable of this name. */
 const readable = (source: string): string => source.replace(/&raw\b(?!\s+(?:const|mut)\b)/g, '&(raw)')
+/** #[iden = "users"], #[iden(rename = "users")], #[sea_orm(iden = "users")] */
+const IDEN = /^#\[\s*(?:iden|sea_orm)\s*(?:=|\(\s*(?:rename|iden)\s*=)\s*"([^"]+)"/
+const IDEN_OF_TABLE = new RegExp(`${IDEN.source.slice(1)}[^\\]]*\\]\\s*Table\\b`)
 export const extractRust = (parser: Parser, file: string, source: string): RustFileData =>
   parse(parser, readable(source), (root) => {
     const data: RustFileData = { file, modules: [] }
@@ -58,7 +62,14 @@ export class Extractor {
     const line = (within?.body.shift ?? 0) + (field(n, 'name') ?? n).startPosition.row + 1
     const rename = within ? (path: string): string => within.body.rename(path) : undefined
     const kind = ITEMS[n.type]
-    if (kind) here.items.push(this.declaration(kind, n, name, line, attributes, rename, within?.body))
+    if (kind) {
+      const item = this.declaration(kind, n, name, line, attributes, rename, within?.body)
+      here.items.push(item)
+      // sea_query::enum_def makes an enum with the names of the table and its columns.
+      const made = attributes.flatMap((a) => /^#\[\s*(?:\w+::)*enum_def\b(.*)/s.exec(a.text)?.[1] ?? [])[0]
+      const said = (key: string): string | undefined => new RegExp(`\\b${key}\\s*=\\s*"([^"]*)"`).exec(made ?? '')?.[1]
+      if (made !== undefined) here.items.push({ kind: 'enum', name: `${said('prefix') ?? ''}${name}${said('suffix') ?? 'Iden'}`, line, variants: Object.assign(nameTable<Record<string, TypeData>>(), { Table: nameTable<TypeData>() }), derives: ['Iden'], table: said('table_name') ?? snake(name) })
+    }
     else if (n.type === 'function_item') here.functions.push(this.function(n, attributes, name, within?.body))
     else if (n.type === 'impl_item') this.implementation(n, line, rename)
     else if (n.type === 'use_declaration') readUse(field(n, 'argument'), '', (alias, path) => (here.uses[alias] = path), here.globs)
@@ -79,6 +90,10 @@ export class Extractor {
     const derives = attributes.flatMap((a) => /^#\[\s*derive\s*\(([^)]*)\)/.exec(a.text)?.[1]?.split(',') ?? []).flatMap((d) => d.trim().split('::').at(-1) || [])
     if (derives.length) item.derives = derives
     const content = field(n, 'body')
+    if (derives.some((d) => /Iden(?:Static)?$/.test(d))) {
+      const table = attributes.flatMap((a) => IDEN.exec(a.text)?.[1] ?? [])[0] ?? IDEN_OF_TABLE.exec(content?.text ?? '')?.[1]
+      if (table) item.table = table
+    }
     if (kind === 'struct') item.fields = fieldsOf(content, rename)
     else if (kind === 'enum') {
       item.variants = nameTable()

@@ -1,6 +1,6 @@
 // Follows a value through variables, arguments and helper functions, to the calls that it was made with.
 import type { Expr, FunctionData } from './model'
-import type { Program, RType, RustFunction } from './program'
+import type { Program, RType, RustFunction, Scope } from './program'
 import type { FunctionReader, Resolver, RustCall } from './resolver'
 
 /** Index of a variable, or what a method is called on. */
@@ -21,10 +21,18 @@ interface Given {
   before: number
 }
 
+/** What names mean there. */
+export const scopeIn = ({ in: { scope, f }, on }: Place): Scope => {
+  if (!on) return scope
+  // impl<T: Route> Linked for T
+  const name = f.impl?.data.type.name ?? ''
+  return { ...scope, on, ...(scope.params?.has(name) ? { params: new Map([...scope.params, [name, on]]) } : {}) }
+}
+
 /** A call that had a part in making a value. */
 export interface Step {
   at: Place
-  call: RustCall
+  call: RustCall & { index: number }
 }
 
 const MAX_DEPTH = 12
@@ -75,13 +83,13 @@ export class Places {
     const call = (p: Place, i: number, depth: number): void => {
       if (!isNew(p, `${i}`)) return
       const c = p.in.call(i)
-      const targets = c.targets.filter((f) => f.hasBody)
+      const targets = this.targets(p, c)
       if (!targets.length) {
         if (c.data.on) value(p, c.data.on, depth, i)
-        out.push({ at: p, call: c })
+        out.push({ at: p, call: { ...c, index: i } })
         return
       }
-      for (const f of targets.slice(0, 4)) {
+      for (const f of targets) {
         const to = this.enter(p, i, f)
         for (const r of f.data.returns) value(to, r, depth + 1, Infinity)
       }
@@ -139,6 +147,22 @@ export class Places {
     }
     value(at, e, 0, before)
     return out
+  }
+
+  /** What a call runs. Of several implementations it is the one for the type that the caller hands over, or none. */
+  private targets(at: Place, { targets, data }: RustCall): RustFunction[] {
+    const own = targets.filter((f) => f.hasBody)
+    if (own.length < 2) return own
+    const type = data.on && this.typeOf(at, data.on)
+    const f = type?.item && type.item.kind !== 'trait' ? this.program.method(type, data.name) : undefined
+    return f?.hasBody ? [f] : []
+  }
+
+  /** The type of a value, by what the caller hands over. */
+  private typeOf(at: Place, e: Expr): RType | undefined {
+    const given = e.k === 'self' ? at.given?.get('self') : e.k === 'local' ? at.given?.get(e.i) : undefined
+    const from = given && this.typeOf(given.at, given.e)
+    return from?.item ? this.program.strip(from) : this.program.strip(e.k === 'self' && at.on ? at.on : at.in.typeOf(e))
   }
 
   /** The calls that are made on each variable of a function, or that get it as an argument. */

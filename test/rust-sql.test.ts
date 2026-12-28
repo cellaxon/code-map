@@ -134,3 +134,46 @@ lazy_static! { static ref ONE: String = one("marks");\n pub static ref OTHER: St
     expect(program.functions.flatMap((f) => resolver.calls(f).flatMap((c) => statements.of(c)?.tables.map((t) => t.name) ?? []))).toEqual(['orders', 'items'])
   })
 })
+
+describe('statements put together with sea-query', () => {
+  const names = `use sea_query::{Alias, CommonTableExpression, Expr, PostgresQueryBuilder, Query, enum_def}; use sea_query_binder::SqlxBinder;
+#[derive(sea_query::Iden)] enum Orders { Table, Id } #[derive(Iden)] #[iden = "line_items"] enum Items { Table, #[iden = "item_id"] Id } #[derive(Iden)] enum Marks { #[iden = "order_marks"] Table, Id } #[enum_def] struct UserAccess { id: i64 }`
+
+  it('are read from the calls that make them', async () => {
+    expect(await statementsOf(`
+      let (sql, values) = Query::select().column(Orders::Id).from(Orders::Table).left_join(Items::Table, Expr::col(Items::Id).eq(1)).and_where(Expr::exists(Query::select().from(Marks::Table).take())).build_sqlx(PostgresQueryBuilder);
+      sqlx::query_as_with::<_, Order, _>(&sql, values).fetch_all(db).await?;
+      let mut q = Query::update();
+      q.table(Orders::Table).value(Orders::Id, 1);
+      if all { q.and_where(Expr::col(Orders::Id).in_subquery(Query::select().from(UserAccessIden::Table).take())); }
+      let (sql, values) = q.build_sqlx(PostgresQueryBuilder);
+      sqlx::query_with(&sql, values).execute(db).await?;
+      query(&Query::insert().into_table((Alias::new("app"), Alias::new("logs"))).to_string(PostgresQueryBuilder));
+      let sql = Query::delete().from_table(Items::Table).to_owned().to_string(PostgresQueryBuilder);
+      query(&sql);
+    `, names)).toEqual(['query_as_with: SELECT orders | orders,line_items,order_marks', 'query_with: UPDATE orders | orders!,user_access', 'query: INSERT logs | logs!', 'query: DELETE line_items | line_items!'])
+  })
+
+  it('may hold named queries, and go through functions and traits of the project', async () => {
+    const more = `${names}
+trait Filter { fn condition(&self) -> impl IntoCondition; } struct Mine; struct Marked;
+impl Filter for Mine { fn condition(&self) -> impl IntoCondition { Condition::all().add_option(self.user().map(|u| Expr::col(Orders::Id).in_subquery(Query::select().from(Items::Table).take()))) } }
+impl Filter for Marked { fn condition(&self) -> impl IntoCondition { Expr::exists(Query::select().from(Marks::Table).take()) } }
+trait Ext { fn only<F: Filter>(&mut self, f: F) -> &mut Self; }
+impl Ext for sea_query::SelectStatement { fn only<F: Filter>(&mut self, f: F) -> &mut Self { let c = f.condition(); self.cond_where(c) } } impl Ext for sea_query::DeleteStatement { fn only<F: Filter>(&mut self, f: F) -> &mut Self { self.cond_where(f.condition()) } }
+fn orders() -> SelectStatement { Query::select().from(Orders::Table).take() }
+async fn load(db: &PgPool, q: SelectStatement) { let (sql, values) = q.build_sqlx(PostgresQueryBuilder); sqlx::query_with(&sql, values).fetch_all(db).await }`
+    expect(await statementsOf(`
+      let mine = Mine; let (sql, values) = orders().only(mine).build_sqlx(PostgresQueryBuilder); sqlx::query_with(&sql, values);
+      let (sql, values) = Query::delete().from_table(Orders::Table).only(Marked).build_sqlx(PostgresQueryBuilder); sqlx::query_with(&sql, values);
+      let part = CommonTableExpression::new().query(orders()).table_name(Alias::new("part")).to_owned();
+      let (sql, values) = Query::with().cte(part).query(Query::select().from(Alias::new("part")).take()).build_sqlx(PostgresQueryBuilder); sqlx::query_with(&sql, values);
+      load(db, orders()).await?;
+    `, more)).toEqual(['query_with: SELECT orders | orders,line_items', 'query_with: DELETE orders | orders!,order_marks', 'query_with: SELECT orders | orders', 'load: SELECT orders | orders'])
+  })
+
+  it('stay unknown if their start is not known', async () => {
+    expect(await statementsOf('let (sql, values) = given.build_sqlx(PostgresQueryBuilder); sqlx::query_with(&sql, values);', names)).toEqual(['query_with: ?'])
+    expect(await statementsOf('let (sql, values) = Query::select().from(table_of(name)).build_sqlx(PostgresQueryBuilder); sqlx::query_with(&sql, values);', names)).toEqual(['query_with: SELECT ${table} | ${table}'])
+  })
+})

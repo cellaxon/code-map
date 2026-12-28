@@ -1,6 +1,7 @@
 // What is known about the standard library and a few others: as much as it takes to follow a value of the project
 // through them.
 import { ownItem, type RType } from './program'
+import { isSeaQuery } from './sea-query'
 import { ROUTERS } from './verbs'
 
 /** Something of a library that is of no further interest. Its methods lead nowhere and hand out more of the same. */
@@ -118,6 +119,7 @@ export function resultOf(on: RType, { name, types, args }: MethodUse): RType | u
   if (LOCKS.has(on.name) && /^(?:lock|read|write|lock_owned|read_owned|write_owned|get_mut|try_lock|try_read|try_write|into_inner)$/.test(name)) return held
   if (on.name === 'QueryBuilder') return name === 'build' ? make('SqlQuery', LIBRARY) : name.startsWith('build_query') ? make('SqlQuery', types.at(-1)) : on
   if (on.name === 'SqlBuilder' && !on.item) return BUILT.test(name) ? make('Result', TEXT) : on
+  if (isSeaQuery(on)) return name === 'to_string' ? TEXT : name.startsWith('build') ? make('()', TEXT, LIBRARY) : name === 'query' ? make('WithQuery') : on
   if (ROUTERS.has(on.name)) return name === 'split_for_parts' ? make('()', make('Router'), LIBRARY) : on
   if (on.name === 'SqlQuery') {
     if (name === 'fetch_one') return make('Result', held)
@@ -141,6 +143,8 @@ export function returnOf(path: string, args: (RType | undefined)[], types: (RTyp
   const name = parts.at(-1) ?? ''
   const of = parts.at(-2) ?? ''
   const [first] = args
+  // sea_query::Query::select()
+  if (of === 'Query' && /^(?:select|insert|update|delete|with)$/.test(name)) return make(name === 'with' ? 'WithClause' : `${name[0]?.toUpperCase()}${name.slice(1)}Statement`)
   if (name === 'Some') return some(first)
   if (name === 'Ok') return make('Result', first)
   if (name === 'Err') return make('Result', undefined, first)

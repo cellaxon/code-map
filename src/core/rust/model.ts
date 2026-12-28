@@ -118,6 +118,8 @@ export interface ItemData {
   /** Traits that one that has this trait has as well. */
   supers?: TypeData[]
   derives?: string[]
+  /** The table that it is said to stand for: #[iden = "users"]. */
+  table?: string
 }
 
 export interface ImplData {
