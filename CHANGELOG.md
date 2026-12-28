@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.0
+
+- Rust: queries of Diesel and diesel_async. The map leads to the tables that a query starts from, joins or changes, as `table!` declares them, and a change of a table in the schema leads to the APIs that use it.
+- Rust: statements made with SeaQuery and SQL made with `sql_builder`, with their tables.
+- Rust: SQL is found in more places: handed over as an argument, in a list or a tuple, returned by a closure, or taken from a constant of a trait.
+- The first analysis of a large project reads its files in several threads, and analyzing again after a change takes less time. Small projects are read as before.
+
 ## 0.7.0
 
 Tested with ten large open source projects, five in Rust with axum and five in Java with Spring. This is what came out of it.

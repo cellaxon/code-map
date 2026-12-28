@@ -12,7 +12,7 @@ Pick an API of your Java Spring or Rust axum project and see the code it runs th
 
 ## What you can do
 
-- **Follow an API to its data.** See the controller or handler, services, MyBatis mappers, Spring Data repositories or SQLx queries, and the SQL, entities and DTOs behind each endpoint. Click any step to open its code.
+- **Follow an API to its data.** See the controller or handler, services, MyBatis mappers, Spring Data repositories, SQLx or Diesel queries, and the SQL, entities and DTOs behind each endpoint. Click any step to open its code.
 - **See where it leaves your application.** Requests to other services and messages are at the end of a path, with their address or topic. When the listener or the controller is in the same project, the path goes on there.
 - **See what runs without a request.** Scheduled jobs, message listeners, filters, middleware, interceptors and code that runs at the start are in the same list.
 - **See what your changes affect.** The Changes tab lists the APIs that run through code you have changed, before you commit or for a whole branch.
@@ -66,9 +66,9 @@ Support for axum is new. If something is missing or wrong in your project, [tell
 | Middleware and extractors | `from_fn`, `from_extractor` and types with `FromRequest` or `FromRequestParts` that lead to data. They are listed on their own, not as a part of each API |
 | Code at the start | `main`, when it leads to data |
 | Calls | Functions and methods by the type they are called on, traits and their implementations, also behind `Arc<dyn Trait>` and type parameters |
-| Data access | SQLx: `query`, `query_as`, `query_scalar`, their macros, the `query_file` macros, `raw_sql` and `QueryBuilder` |
-| Tables | Names in that SQL, also when it is put together with `format!`, constants or `push_str` |
-| Not supported | Diesel, SeaORM, tokio-postgres, SQL that a builder such as SeaQuery puts together, requests to other services, scheduled jobs, routes that other macros write, tower services of your own, frameworks other than axum |
+| Data access | SQLx: `query`, `query_as`, `query_scalar`, their macros, the `query_file` macros, `raw_sql` and `QueryBuilder`; SQL made with `sql_builder`; statements of SeaQuery; Diesel and diesel_async, with their `table!` declarations and `sql_query` |
+| Tables | Names in that SQL, also when it is put together with `format!`, constants or `push_str`, or handed to the function that runs it. For SeaQuery and Diesel, the tables that a statement starts from, joins, changes or asks in a subquery |
+| Not supported | SeaORM, tokio-postgres, queries that are kept in a variable while the program runs, requests to other services, scheduled jobs, routes that other macros write, tower services of your own, frameworks other than axum |
 
 Code Map reads the source without running it, so the map can be incomplete. It shows where: uncertain connections are
 dashed, and the **Gaps** tab lists what it couldn't follow.
