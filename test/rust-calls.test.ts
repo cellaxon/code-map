@@ -26,6 +26,28 @@ describe('crates and modules', () => {
     expect(await callsOf(files, 'my_web::api#list')).toEqual(['my_web::api::v1#one', 'my_web::util#helper', 'my_web::util#other', 'my_web#main'])
   })
 
+  it('finds names through modules that bring in each other', async () => {
+    const files = {
+      'src/lib.rs': 'mod a; mod b; mod c; mod shape; pub use a::*; pub use b::*; pub use c::*; use shape::Shape::*;\nfn start() { one(); two(); three(); nowhere(); take(Round); deep::four(); }\nfn take(s: shape::Shape) {}',
+      'src/a.rs': 'use super::*; use crate::b::*; pub fn one() { two(); three(); }',
+      'src/b.rs': 'use super::*; use crate::c::*; use crate::a::*; pub fn two() { one(); three(); }',
+      'src/c.rs': 'use super::*; use crate::a::*; use crate::b::*; pub fn three() { one(); two(); }  pub mod deep { use super::*; pub fn four() { one(); } }',
+      'src/shape.rs': 'pub enum Shape { Round }',
+    }
+    expect(await callsOf(files, 'app#start')).toEqual(['app::a#one', 'app::b#two', 'app::c#three', 'app#take', 'app::c::deep#four'])
+    expect(await callsOf(files, 'app::a#one')).toEqual(['app::b#two', 'app::c#three'])
+    expect(await callsOf(files, 'app::c::deep#four')).toEqual(['app::a#one'])
+  })
+
+  it('is not held up by a module that brings in all of many others', async () => {
+    const names = Array.from({ length: 12 }, (_, i) => `m${i}`)
+    const files = Object.fromEntries(names.map((n) => [`src/${n}.rs`, `pub fn of_${n}() {}`]))
+    const lib = `${names.map((n) => `mod ${n}; pub use ${n}::*;`).join(' ')} struct A; impl Default for A { fn default() -> Self { missing(); lost::missing(); of_m11(); A } }`
+    const started = performance.now()
+    expect(await callsOf({ 'src/lib.rs': lib, ...files }, 'app::A#default')).toEqual(['app::m11#of_m11'])
+    expect(performance.now() - started).toBeLessThan(5000)
+  })
+
   it('keeps a library and the programs beside it apart', async () => {
     const files = {
       'src/lib.rs': 'pub mod jobs; pub fn run() {}',

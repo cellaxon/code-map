@@ -96,6 +96,7 @@ export class Program {
   /** Types of libraries for which the project has written something, by name. */
   private readonly externals = new Map<string, TypeInfo>()
   private readonly found = new Map<string, Found | undefined>()
+  private readonly globs = new Map<ModuleInfo, (ModuleInfo | TypeInfo)[]>()
   private readonly folderOfCrate = new Map<string, string>()
 
   constructor(
@@ -229,13 +230,37 @@ export class Program {
     if (this.crates.has(head) && (rest.length || used)) return inside(this.modules.get(head), rest)
     const real = this.renamed(head, m)
     if (real) return inside(this.modules.get(real), rest)
-    for (const g of m.data.globs) {
-      const start = g.split('::')[0] ?? ''
-      if (!this.isOwn(start, m)) continue
-      const hit = this.find(`${g}::${path}`, m, wants, depth + 1)
+    for (const from of this.broughtIn(m)) {
+      const hit = isModule(from) ? (this.walk(from, [head, ...rest], wants, depth, true) ?? (head in from.data.uses ? this.find(path, from, wants, depth + 1) : undefined)) : rest.length ? undefined : this.inType(from, head)
       if (hit && !('external' in hit)) return hit
     }
     return rest.length ? { external: path } : undefined
+  }
+
+  /**
+   * The modules and enums whose names a module has through "use a::*", also those that these have in the same way.
+   * Modules often bring in each other, so a name must not be looked up along every way there is.
+   */
+  private broughtIn(m: ModuleInfo): (ModuleInfo | TypeInfo)[] {
+    const all = new Set<ModuleInfo | TypeInfo>([m])
+    for (const from of all) if (isModule(from)) for (const x of this.globsOf(from)) all.add(x)
+    all.delete(m)
+    return [...all]
+  }
+
+  private globsOf(m: ModuleInfo): (ModuleInfo | TypeInfo)[] {
+    const known = this.globs.get(m)
+    if (known) return known
+    const all: (ModuleInfo | TypeInfo)[] = []
+    // The place itself may have come in through another one that was read before.
+    this.globs.set(m, all)
+    for (const g of m.data.globs) {
+      if (!this.isOwn(g.split('::')[0] ?? '', m)) continue
+      const is = this.find(g, m, 'type')
+      const of = is && 'alias' in is ? this.type({ name: g }, { module: m })?.item : is
+      if (isModule(of) || isType(of)) all.push(of)
+    }
+    return all
   }
 
   private renamed(name: string, m: ModuleInfo): string | undefined {
@@ -259,14 +284,15 @@ export class Program {
     if (next && rest.length) {
       if (isModule(next)) return this.walk(next, rest, wants, depth)
       const type = 'alias' in next ? this.type({ name: head }, { module: m }, depth + 1)?.item : next
-      const [name = ''] = rest
-      if (!type) return undefined
-      if (type.data.variants && name in type.data.variants) return { variant: name, of: type }
-      return this.memberOf(type, name)
+      return type && this.inType(type, rest[0] ?? '')
     }
     if (directly) return undefined
     if (head in m.data.uses || m.data.globs.length) return this.find(whole, m, wants, depth + 1)
     return undefined
+  }
+
+  private inType(type: TypeInfo, name: string): Found | undefined {
+    return type.data.variants && name in type.data.variants ? { variant: name, of: type } : this.memberOf(type, name)
   }
 
   /** A function or constant of a type. */
