@@ -2,7 +2,9 @@ import { readCargo } from '../../src/core/rust/cargo'
 import { extractRust } from '../../src/core/rust/extract'
 import { Program } from '../../src/core/rust/program'
 import { Resolver } from '../../src/core/rust/resolver'
+import { Routes } from '../../src/core/rust/routes'
 import { createRustParser } from '../../src/core/rust/syntax'
+import { Texts } from '../../src/core/rust/text'
 import { wasmDir } from './project'
 
 /** The parts of a Rust project, by file. A Cargo.toml for a crate "app" is added if there is none. */
@@ -20,4 +22,10 @@ export async function rustProgram(files: Record<string, string>): Promise<{ prog
   } finally {
     parser.delete()
   }
+}
+
+/** Endpoints as "GET /orders <- app::orders#list". */
+export async function routesOf(files: Record<string, string>): Promise<string[]> {
+  const { program, resolver } = await rustProgram(files)
+  return new Routes(program, resolver, new Texts(program, resolver)).find().map((e) => `${e.http} ${e.path} <- ${e.method.id}${e.pathLiteral ? '' : ' ?'}`)
 }

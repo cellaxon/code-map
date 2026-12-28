@@ -131,7 +131,10 @@ export class Body {
 
   /** Text is added to a variable. */
   private add(on: Expr | undefined, text: Expr): void {
-    const local = on?.k === 'local' ? this.f.locals[on.i] : undefined
+    let to = on
+    // query.push("...").push_bind(id).push("...")
+    while (to?.k === 'call' && this.f.calls[to.i]?.name.startsWith('push')) to = this.f.calls[to.i]?.on
+    const local = to?.k === 'local' ? this.f.locals[to.i] : undefined
     if (local && text.k !== 'unknown') (local.more ??= []).push(text)
   }
 
@@ -337,6 +340,7 @@ export class Body {
     const of = [this.value(field(n, 'left')), this.value(field(n, 'right'))]
     const operator = field(n, 'operator')?.type ?? ''
     if (/^(?:&&|\|\||[<>=!]=?|==)$/.test(operator)) return ofType('bool')
+    if (operator === '|') return this.either(of)
     return operator === '+' ? { k: 'join', of } : (of[0] ?? UNKNOWN)
   }
 
