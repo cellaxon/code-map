@@ -15,8 +15,16 @@ const TIMEOUT_MS = 300_000
 const root = resolve(import.meta.dirname, '../..')
 const wanted = process.argv.slice(2)
 const modes = wanted.length ? wanted : ['trusted', 'untrusted']
-const code = process.env.CODEMAP_VSCODE ?? (await downloadAndUnzipVSCode({ version: process.env.CODEMAP_VSCODE_VERSION ?? 'stable', cachePath: join(root, '.vscode-test') }))
+const code = process.env.CODEMAP_VSCODE ?? onMac(await downloadAndUnzipVSCode({ version: process.env.CODEMAP_VSCODE_VERSION ?? 'stable', cachePath: join(root, '.vscode-test') }))
 await esbuild.build({ ...nodeBundle, entryPoints: [join(root, 'test/integration/suite.ts')], outfile: join(root, 'tmp/integration/suite.cjs') })
+
+/** VS Code for macOS has renamed its executable. The downloader knows the new name from 4.0 on, which needs a newer Node. */
+function onMac(executable) {
+  if (process.platform !== 'darwin' || existsSync(executable)) return executable
+  const name = /<key>CFBundleExecutable<\/key>\s*<string>([^<]+)</.exec(readFileSync(resolve(executable, '../../Info.plist'), 'utf8'))?.[1]
+  if (!name) throw new Error(`no executable in ${resolve(executable, '../../..')}`)
+  return resolve(executable, '..', name)
+}
 
 async function run(mode) {
   const dir = mkdtempSync(join(tmpdir(), 'codemap-it-'))
