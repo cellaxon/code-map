@@ -66,7 +66,7 @@ function controllerEndpoints(program: Program, cls: ClassInfo): Handler[] {
     if (!t.cls) continue
     const bindings = bindingsOf(t)
     for (const m of t.cls.methods) {
-      const signature = `${m.name}(${signatureOf(program, m, bindings)})`
+      const signature = `${m.name}(${signatureOf(m, bindings)})`
       let h = handlers.get(signature)
       if (!h) handlers.set(signature, (h = { mapping: null }))
       if (m.hasBody) h.method ??= m

@@ -100,10 +100,13 @@ const unescape = (text: string): string => text.replace(/\\([\s\S])/g, (_, c: st
 const PLAIN = /^(?:"[^"\\]*"|true|false)$/
 
 /** Erased parameters after substitution: save(Foo) overrides save(T) of Base<Foo>, but remove(Long[]) is not remove(Long). */
-export const signatureOf = (program: Program, m: MethodInfo, bindings?: Map<string, RType>): string =>
+export const signatureOf = (m: MethodInfo, bindings?: Map<string, RType>): string =>
   m.params
-    .map((p) => program.resolveType(p.type, m.owner, m, bindings))
-    .map((t) => t.base + '[]'.repeat(t.dims))
+    .map((p) => {
+      const t = parseType(p.type)
+      const bound = bindings?.get(t.name)
+      return (bound ?? t).base + '[]'.repeat(t.dims + (bound?.dims ?? 0))
+    })
     .join()
 
 export const SUPERTYPES_OF_ANYTHING = new Set(['Object', 'Serializable', 'Comparable', 'Cloneable'])
@@ -136,6 +139,10 @@ export class Program {
   private readonly generated = new Set<ClassInfo>()
   private readonly resolveCache = new Map<ClassInfo, Map<string, Resolved>>()
   private readonly superCache = new Map<ClassInfo, RType[]>()
+  /** Simple names of classes that are in another class. */
+  private readonly nested = new Set<string>()
+  /** By class and name: the methods, with the type through which the class has them. */
+  private readonly methodsOf = new Map<ClassInfo, Map<string, { through: RType | null; own: MethodInfo[] }[]>>()
   private readonly roleCache = new Map<ClassInfo, Role>()
   private readonly annotationTypes = new Map<string, ClassInfo[]>()
   private readonly constantArgs = new Map<AnnotationData, AnnotationData>()
@@ -175,6 +182,7 @@ export class Program {
     this.classById.set(id, cls)
     push(this.byFqn, data.fqn, cls)
     push(this.bySimple, data.name, cls)
+    if (data.outer) this.nested.add(data.name)
     if (cls.kind === 'annotation') push(this.annotationTypes, cls.name, cls)
     for (const m of cls.methods) {
       this.methodById.set(m.id, m)
@@ -212,6 +220,7 @@ export class Program {
     }
     for (let c: ClassInfo | undefined = from; c; c = this.outerOf(c)) {
       if (c.name === name) return { cls: c }
+      if (!this.nested.has(name)) continue
       const nested = this.pick(`${c.fqn}.${name}`, from)
       if (nested.cls) return nested
       for (const s of this.supertypes(c)) {
@@ -314,6 +323,23 @@ export class Program {
     const out = [t]
     for (const s of this.supertypes(t.cls)) if (s.cls && !out.some((o) => o.cls === s.cls)) out.push(substitute(s, bindings))
     return out
+  }
+
+  /** The methods that a type and what it extends have under a name, with its type arguments filled in. */
+  methodsIn(t: RType, name: string): { method: MethodInfo; bindings: Map<string, RType> | undefined }[] {
+    if (!t.cls) return []
+    let all = this.methodsOf.get(t.cls)
+    if (!all) {
+      this.methodsOf.set(t.cls, (all = new Map()))
+      for (const s of this.lineage(selfType(t.cls))) {
+        for (const [key, own] of Map.groupBy(s.cls?.methods ?? [], (m) => m.name)) push(all, key, { through: s.cls === t.cls ? null : s, own })
+      }
+    }
+    const outer = bindingsOf(t)
+    return (all.get(name) ?? []).flatMap(({ through, own }) => {
+      const bindings = bindingsOf(through ? substitute(through, outer) : t)
+      return own.map((method) => ({ method, bindings }))
+    })
   }
 
   /** What a type inherits from MyBatis-Plus, if anything. */

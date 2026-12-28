@@ -113,8 +113,7 @@ export class Graph {
 
   /** Visits the path breadth first, so that every vertex is seen at its shortest depth. */
   private walk(e: Entry, visit: (v: Vertex, depth: number, isCut: boolean) => void): void {
-    const { all } = this.vertices
-    const seen = new Uint32Array((all.length >> 5) + 1)
+    const seen = new Uint32Array((this.vertices.all.length >> 5) + 1)
     let level: Vertex[] = []
     for (const { vertex } of e.starts) {
       if (has(seen, vertex.index)) continue
@@ -127,11 +126,10 @@ export class Graph {
         const isCut = depth >= this.maxDepth && !!v.leadsToData
         visit(v, depth, isCut)
         if (isCut) continue
-        for (const { to } of v.out) {
-          const target = all[to]
-          if (!target || has(seen, to) || !this.vertices.isUseful(to)) continue
-          add(seen, to)
-          next.push(target)
+        for (const to of v.next) {
+          if (has(seen, to.index)) continue
+          add(seen, to.index)
+          next.push(to)
         }
       }
       level = next
@@ -146,9 +144,8 @@ export class Graph {
       add(e.members, v.index)
       add(this.reached, v.index)
       const { id, op, uncertain, kind } = v.node
-      const others = this.vertices.get(id).length > 1
       if (!versions.has(id)) info.nodes++
-      if (others) versions.add(id)
+      if (this.vertices.isOneOfMany(v)) versions.add(id)
       if (op === 'write') info.writes = true
       if (uncertain) info.uncertain = true
       if (kind === 'sql' || kind === 'entity') info.data = true
@@ -158,7 +155,7 @@ export class Graph {
       if (isCut) {
         this.cut.add(v)
         info.uncertain = true
-      } else if (!info.uncertain) info.uncertain = v.out.some((a) => a.edge.uncertain && this.vertices.isUseful(a.to))
+      } else if (v.isGuess) info.uncertain = true
     })
     for (const v of [...e.requests, ...e.responses]) count(v)
     return info

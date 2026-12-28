@@ -122,7 +122,7 @@ export function clientRequest(program: Program, cls: ClassInfo, method: MethodIn
 /** `service` is the name or the start of an address; with an address, there may be a name as well. */
 export function clientAddress(program: Program, cls: ClassInfo, method: MethodInfo): { verb?: string; service: string; name?: string; path: string } {
   const feign = program.effectiveAnnotations(cls.annotations, cls).find((a) => a.name === 'FeignClient')
-  const wanted = signatureOf(program, method, undefined)
+  const wanted = signatureOf(method)
   // The mapping may be on an interface that the client extends, which can be shared with the controller.
   const lineage = program.lineage(selfType(cls))
   let mapping: AnnotationData | undefined
@@ -132,7 +132,7 @@ export function clientAddress(program: Program, cls: ClassInfo, method: MethodIn
     if (!declaring) continue
     const base = program.effectiveAnnotations(declaring.annotations, declaring).find((a) => a.name === 'RequestMapping' || a.name === 'HttpExchange')
     prefix ||= textIn(base, 'value', 'path', 'url')
-    const declared = declaring.methods.find((x) => x.name === method.name && signatureOf(program, x, bindingsOf(t)) === wanted)
+    const declared = declaring.methods.find((x) => x.name === method.name && signatureOf(x, bindingsOf(t)) === wanted)
     mapping ??= declared && program.effectiveAnnotations(declared.annotations, declaring).find((a) => Object.hasOwn(CLIENT_METHODS, a.name) || isRetrofit(declaring, a))
   }
   const verb = mapping && (CLIENT_METHODS[mapping.name] || RETROFIT[mapping.name] || /\b[A-Z]{3,}\b/.exec(mapping.args.method?.[0] ?? '')?.[0])

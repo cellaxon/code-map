@@ -373,15 +373,15 @@ export class Resolver {
   private matches(on: RType, call: CallData, m: MethodInfo, bodyOnly = false): Match[] {
     const found: Match[] = []
     const signatures = new Set<string>()
-    for (const t of this.program.lineage(on)) {
-      const bindings = bindingsOf(t)
-      for (const method of t.cls?.methods ?? []) {
-        if (method.name !== call.name || (bodyOnly && !method.hasBody)) continue
-        const signature = signatureOf(this.program, method, bindings)
+    const all = this.program.methodsIn(on, call.name)
+    for (const { method, bindings } of all) {
+      if (bodyOnly && !method.hasBody) continue
+      if (all.length > 1) {
+        const signature = signatureOf(method, bindings)
         if (signatures.has(signature)) continue
         signatures.add(signature)
-        if (accepts(method, call.argc)) found.push(bindings ? { method, bindings } : { method })
       }
+      if (accepts(method, call.argc)) found.push(bindings ? { method, bindings } : { method })
     }
     const left = this.narrow(found, call, m)
     // selectList(wrapper) in the project's own selectList(filter) is the one that MyBatis-Plus adds.
@@ -790,10 +790,14 @@ export class Resolver {
       for (const x of declared) this.notePassed(x.method, call)
       // Classes that share a method share what it does as well, unless it is known which of them is meant.
       const selves = new Map<MethodInfo, ClassInfo>()
-      for (const t of targets) {
-        const [c, more] = [...methods].filter(([, list]) => list.includes(t)).map(([x]) => x)
-        if (c && !more) selves.set(t, c)
+      const shared = new Set<MethodInfo>()
+      for (const [c, list] of methods) {
+        for (const t of list) {
+          if (selves.has(t)) shared.add(t)
+          else selves.set(t, c)
+        }
       }
+      for (const t of shared) selves.delete(t)
       res = { ...res, selves }
       const several = open || new Set(targets.map((t) => t.owner)).size > 1
       if (several && !res.doubt && !overload && (call.argc < 0 ? this.isForElements(call, m) : this.isOneOfMany(call.obj, m))) return { ...res, targets, ret, any: true }

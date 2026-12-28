@@ -33,6 +33,8 @@ export abstract class CallGraph<M extends FunctionInfo, C extends Call<M>> imple
   /** Every function with a body, and the versions of those that need them. */
   protected abstract readonly calls: Map<M, C[]>
   private reachesData = new Set<M>()
+  /** Asked for again and again when many functions are looked at with all that is below them. */
+  private readonly below = new Map<M, { callees: M[]; data: string[] }>()
   /** The classes that records leave for a choice: none when they do not agree. */
   private readonly answers = new Map<string, { owners: OwnerInfo[]; edge: EdgeData }>()
 
@@ -87,8 +89,17 @@ export abstract class CallGraph<M extends FunctionInfo, C extends Call<M>> imple
     return [...this.calls.keys()].filter((m) => !m.self)
   }
 
-  private callees(m: M): M[] {
-    return [...(this.calls.get(m) ?? []).flatMap((c) => c.targets), ...this.linked(m).flatMap(({ to }) => (this.isStatement(to) ? [] : [to]))]
+  /** The functions that a function calls, each once, and the names of the data that it works on itself. */
+  private next(m: M): { callees: M[]; data: string[] } {
+    let next = this.below.get(m)
+    if (!next) {
+      const calls = this.calls.get(m) ?? []
+      const callees = new Set(calls.flatMap((c) => c.targets))
+      for (const { to } of this.linked(m)) if (!this.isStatement(to)) callees.add(to)
+      next = { callees: [...callees], data: [...calls.flatMap((c) => this.dataName(c) ?? []), ...this.linkedStatements(m).map((to) => `${to.owner.name}.${to.name}`)] }
+      this.below.set(m, next)
+    }
+    return next
   }
 
   private linked(m: M): { to: M; edge: EdgeData }[] {
@@ -107,16 +118,13 @@ export abstract class CallGraph<M extends FunctionInfo, C extends Call<M>> imple
     return this.linked(m).flatMap(({ to }) => (this.isStatement(to) ? [to] : []))
   }
 
-  private dataNames(m: M): string[] {
-    return [...(this.calls.get(m) ?? []).flatMap((c) => this.dataName(c) ?? []), ...this.linkedStatements(m).map((to) => `${to.owner.name}.${to.name}`)]
-  }
-
   private computeReachesData(): Set<M> {
     const callers = new Map<M, M[]>()
     const queue: M[] = []
     for (const m of this.calls.keys()) {
-      if (this.dataNames(m).length) queue.push(m)
-      for (const c of this.callees(m)) {
+      const { callees, data } = this.next(m)
+      if (data.length) queue.push(m)
+      for (const c of callees) {
         const list = callers.get(c)
         if (list) list.push(m)
         else callers.set(c, [m])
@@ -130,7 +138,7 @@ export abstract class CallGraph<M extends FunctionInfo, C extends Call<M>> imple
   /** Functions that lead to data access but that no known entry point reaches and nothing calls. */
   entryCandidates(isReached: (node: string) => boolean): EntryCandidate[] {
     const called = new Set<string>()
-    for (const m of this.calls.keys()) for (const c of this.callees(m)) if (c.id !== m.id) called.add(c.id)
+    for (const m of this.calls.keys()) for (const c of this.next(m).callees) if (c.id !== m.id) called.add(c.id)
     return this.functionsWithBody()
       .filter((m) => !called.has(m.id) && this.leadsToData(m) && !isReached(`m:${m.id}`) && !this.needsNoCaller(m))
       .map((m) => {
@@ -144,8 +152,9 @@ export abstract class CallGraph<M extends FunctionInfo, C extends Call<M>> imple
     const data = new Set<string>()
     for (const m of seen) {
       if (!this.leadsToData(m)) continue
-      for (const name of this.dataNames(m)) data.add(name)
-      for (const c of this.callees(m)) seen.add(c)
+      const next = this.next(m)
+      for (const name of next.data) data.add(name)
+      for (const c of next.callees) seen.add(c)
     }
     return data
   }

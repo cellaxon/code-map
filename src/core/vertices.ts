@@ -28,6 +28,10 @@ export interface Vertex extends VertexData {
   /** The versions of a method have the same ID: to the outside they are one node. */
   node: NodeData
   out: Arc[]
+  /** Where a path goes on from here, once everything is connected. */
+  next: Vertex[]
+  /** One of these ways is a guess. */
+  isGuess?: boolean
   types?: TypeRef[]
 }
 interface Place {
@@ -58,7 +62,7 @@ export class Vertices {
   use(node: NodeData, data?: VertexData): Vertex {
     let v = this.byId.get(node.id)
     if (!v) {
-      v = { index: this.all.length, node, out: [], ...data }
+      v = { index: this.all.length, node, out: [], next: [], ...data }
       this.all.push(v)
       this.byId.set(node.id, v)
     }
@@ -67,7 +71,7 @@ export class Vertices {
 
   /** One more vertex for the same node. */
   addVersion(node: NodeData, data: VertexData): Vertex {
-    const v: Vertex = { index: this.all.length, node, out: [], ...data }
+    const v: Vertex = { index: this.all.length, node, out: [], next: [], ...data }
     this.all.push(v)
     this.versionsOf.set(node.id, [...(this.versionsOf.get(node.id) ?? []), v])
     return v
@@ -93,6 +97,11 @@ export class Vertices {
   /** To be called once everything is connected. */
   finish(): void {
     this.useful = this.computeUseful()
+    for (const v of this.all) {
+      const arcs = v.out.filter((a) => this.useful[a.to])
+      v.next = arcs.flatMap((a) => this.all[a.to] ?? [])
+      v.isGuess = arcs.some((a) => a.edge.uncertain)
+    }
     this.tableKey = tableKeys(this.all.flatMap((v) => (v.uses ?? []).map((u) => u.name)))
     for (const vertex of this.all) {
       for (const { name, op, along, at } of vertex.uses ?? []) {
@@ -134,6 +143,11 @@ export class Vertices {
   get(id: string): Vertex[] {
     const known = this.find(id)
     return [...(known ? [known] : []), ...(this.versionsOf.get(id) ?? [])]
+  }
+
+  /** Whether several vertices are the same node. */
+  isOneOfMany({ node }: Vertex): boolean {
+    return (this.versionsOf.get(node.id)?.length ?? 0) > (this.byId.has(node.id) ? 0 : 1)
   }
 
   /** False for calls into plain classes and entities that lead nowhere. */

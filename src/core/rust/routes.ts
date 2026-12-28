@@ -1,6 +1,6 @@
 // Puts together the addresses of axum routers, which may be built over several functions.
 import type { EntryPoint } from '../code'
-import type { Expr } from './model'
+import type { Expr, TypeData } from './model'
 import type { ModuleInfo, Program, RType, RustFunction, TypeInfo } from './program'
 import type { Resolver, RustCall } from './resolver'
 import type { Texts } from './text'
@@ -68,15 +68,15 @@ export class Routes {
     const returned = this.returned(f, new Map(), 0)
     if (!routers.length) return returned
     this.seen = new Set()
-    const found = routers.map((c) => ({ c, routes: this.call(f, calls.indexOf(c), new Map(), 0) }))
-    // Later ones contain the earlier ones.
     const parts = this.seen
-    return withoutPrefix(distinct([...found.flatMap(({ c, routes }) => (parts.has(c) ? [] : routes)), ...returned]))
+    // Later ones contain the earlier ones, so a chain is read once, from its end.
+    const found = new Map(routers.toReversed().flatMap((c) => (parts.has(c) ? [] : [[c, this.call(f, calls.indexOf(c), new Map(), 0)] as const])))
+    return withoutPrefix(distinct([...routers.flatMap((c) => (parts.has(c) ? [] : (found.get(c) ?? []))), ...returned]))
   }
 
   /** A function that hands on what another one has built, as part of something else. */
   private returned(f: RustFunction, given: Given, depth: number): Route[] {
-    return /\b(?:Api|OpenApi)?Router\b/.test(JSON.stringify(f.data.ret ?? '')) ? f.data.returns.flatMap((r) => this.router(f, r, given, depth + 1)) : []
+    return f.data.ret && namesRouter(f.data.ret) ? f.data.returns.flatMap((r) => this.router(f, r, given, depth + 1)) : []
   }
 
   private router(f: RustFunction, e: Expr | undefined, given: Given, depth: number): Route[] {
@@ -240,6 +240,9 @@ export class Routes {
     return is
   }
 }
+
+/** (Router<State>, OpenApi) */
+const namesRouter = (t: TypeData): boolean => /\b(?:Api|OpenApi)?Router\b/.test(t.name) || !!t.args?.some(namesRouter)
 
 /** if prefix.is_empty() { router } else { Router::new().nest(prefix, router) }: a prefix that is not known says nothing about an address that there is without it. */
 function withoutPrefix(routes: Route[]): Route[] {

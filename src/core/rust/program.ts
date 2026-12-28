@@ -105,7 +105,7 @@ export class Program {
   private readonly impls: ImplInfo[] = []
   /** Types of libraries for which the project has written something, by name. */
   private readonly externals = new Map<string, TypeInfo>()
-  private readonly found = new Map<string, Found | undefined>()
+  private readonly found = { type: new Map<ModuleInfo, Map<string, Found | undefined>>(), value: new Map<ModuleInfo, Map<string, Found | undefined>>() }
   private readonly globs = new Map<ModuleInfo, (ModuleInfo | TypeInfo)[]>()
   private readonly folderOfCrate = new Map<string, string>()
 
@@ -162,7 +162,9 @@ export class Program {
     const f: RustFunction = { id: '', name: lastOf(name), owner, file: module.file, line, start, endLine, hasBody, data, module, ...(on ? { on } : {}), ...(impl ? { impl } : {}) }
     owner.methods.push(f)
     this.functions.push(f)
-    if (on) this.methodsByName.set(f.name, [...(this.methodsByName.get(f.name) ?? []), f])
+    const same = this.methodsByName.get(f.name)
+    if (on && same) same.push(f)
+    else if (on) this.methodsByName.set(f.name, [f])
     return f
   }
 
@@ -211,12 +213,14 @@ export class Program {
 
   /** What a path means in a module. Types and values may share a name. */
   find(path: string, m: ModuleInfo, wants: 'type' | 'value', depth = 0): Found | undefined {
-    const key = `${wants}|${m.fqn}|${path}`
-    if (this.found.has(key)) return this.found.get(key)
+    let known = this.found[wants].get(m)
+    if (!known) this.found[wants].set(m, (known = new Map()))
+    const hit = known.get(path)
+    if (hit || known.has(path)) return hit
     if (depth > 16) return undefined
-    this.found.set(key, undefined)
+    known.set(path, undefined)
     const is = this.search(path.startsWith('::') ? path.slice(2) : path, m, wants, depth)
-    this.found.set(key, is)
+    known.set(path, is)
     return is
   }
 
