@@ -10,6 +10,7 @@ const HELP: [title: MessageKey, text: MessageKey][] = [
   ['help.start', 'help.startText'],
   ['help.table', 'help.tableText'],
   ['help.changes', 'help.changesText'],
+  ['help.large', 'help.largeText'],
   ['help.lines', 'help.linesText'],
   ['help.cursor', 'help.cursorText'],
   ['help.gaps', 'help.gapsText'],

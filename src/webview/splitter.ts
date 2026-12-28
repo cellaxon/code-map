@@ -1,5 +1,5 @@
 import { MIN_SIZE, type Layout } from '../shared/layout'
-import { h } from './dom'
+import { h, onDrag } from './dom'
 
 const KEY_STEP = 24
 
@@ -15,20 +15,15 @@ export class Splitter {
     const e = (this.element = h('div', { id: 'splitter', tabIndex: 0, title: label }))
     e.setAttribute('role', 'separator')
     e.setAttribute('aria-label', label)
-    e.addEventListener('pointerdown', (down) => {
-      if (down.button !== 0) return
-      e.setPointerCapture(down.pointerId)
-      e.classList.add('dragging')
+    onDrag(e, (down) => {
       const start = this.size
       const from = this.along(down)
-      const move = (m: PointerEvent): void => this.set(start + from - this.along(m))
-      e.addEventListener('pointermove', move)
-      // Also comes after pointerup and pointercancel.
-      e.addEventListener('lostpointercapture', () => {
-        e.removeEventListener('pointermove', move)
-        e.classList.remove('dragging')
-        if (this.size !== start) this.onDone()
-      }, { once: true })
+      return {
+        move: (m) => this.set(start + from - this.along(m)),
+        end: () => {
+          if (this.size !== start) this.onDone()
+        },
+      }
     })
     e.addEventListener('dblclick', () => {
       delete this.layout[this.side]

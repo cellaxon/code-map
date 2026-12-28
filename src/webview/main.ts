@@ -6,7 +6,9 @@ import { describe, GraphView, summary, transaction, type Direction, type View } 
 import { connect } from './host'
 import { ListView, type ListState } from './list'
 import { Message, showProgress } from './message'
+import { Minimap } from './minimap'
 import { httpTag, recordTitle, rowTag } from './parts'
+import { PathFind } from './path-find'
 import type { Layout } from '../shared/layout'
 import { toMermaid } from '../shared/mermaid'
 import type { ShowTarget } from '../shared/protocol'
@@ -37,6 +39,8 @@ let current = saved.endpoint
 let selected: string | undefined
 const flows = new Map<string, Promise<Flow>>()
 let shownFlow: Flow | undefined
+/** The table in the details. */
+let shownTable: string | undefined
 /** Changed code, once an API was picked among those it affects. */
 let marks: Marks | undefined
 
@@ -45,6 +49,8 @@ let marks: Marks | undefined
 const heading = h('h2', { className: 'break' }, t('ui.pick'))
 const copyButton = iconButton('copy', t('ui.copyMermaid'), () => run(copyMermaid()))
 copyButton.hidden = true
+const findButton = iconButton('search', t('ui.findStep', { key: /Mac/.test(navigator.userAgent) ? '⌘F' : 'Ctrl+F' }), () => pathFind.open())
+findButton.hidden = true
 const backButton = iconButton('back', t('ui.back'), () => run(travel(-1)))
 const forwardButton = iconButton('forward', t('ui.forward'), () => run(travel(1)))
 const graphBox = h('div', { id: 'graph', tabIndex: 0 })
@@ -72,17 +78,48 @@ function arrange(change: Partial<Layout>): void {
 /** Explains the kinds of lines, when the path has any. */
 const legend = h('div', { id: 'legend', className: 'small muted' })
 const foldButton = h('button', { className: 'icon-button', onclick: () => graph.foldAll() })
-/** The button folds the path, or unfolds it as soon as something is folded. */
+/** The button folds the path, or unfolds it as soon as something is folded, which is remembered. */
 function showFolding(): void {
   const isFolded = graph.folded.length > 0
   const label = t(isFolded ? 'ui.unfoldAll' : 'ui.foldAll')
   foldButton.replaceChildren(icon(isFolded ? 'unfold' : 'fold'))
   foldButton.title = label
   foldButton.setAttribute('aria-label', label)
+  save()
+}
+const pathFind: PathFind = new PathFind({
+  t,
+  nodes: () => shownFlow?.nodes ?? [],
+  onFound: (found, typed) => {
+    graph.mark(new Set(found.map((n) => n.id)))
+    if (typed) graph.bring()
+  },
+  onGo: (n) => (graph.select(n.id), showFolding(), run(showNode(n))),
+  onClose: () => graphBox.focus(),
+})
+const minimap: Minimap = new Minimap({
+  t,
+  layout,
+  overview: () => graph.overview(),
+  onMove: (to) => graph.moveTo(to),
+  onZoom: (factor, at) => graph.zoomAt(factor, at),
+  onPan: (by) => graph.panBy(by),
+  onDone: () => host.saveLayout(layout),
+})
+const mapButton = iconButton('map', t('ui.mapToggle'), () => {
+  if (layout.mapHidden) delete layout.mapHidden
+  else layout.mapHidden = true
+  showMinimap()
+  host.saveLayout(layout)
+})
+function showMinimap(): void {
+  minimap.apply()
+  mapButton.setAttribute('aria-pressed', String(!layout.mapHidden))
 }
 const controls = h(
   'div',
   { id: 'controls' },
+  mapButton,
   foldButton,
   iconButton('plus', t('ui.zoomIn'), () => graph.zoomBy(1.25)),
   iconButton('minus', t('ui.zoomOut'), () => graph.zoomBy(0.8)),
@@ -105,7 +142,7 @@ const list = host.preview
       onError: (e) => report(e),
     })
   : undefined
-const listButton = iconButton('search', t('ui.showList'), () => run(host.request('list', {})))
+const listButton = iconButton('list', t('ui.showList'), () => run(host.request('list', {})))
 listButton.hidden = !!list
 app.classList.toggle('with-list', !!list)
 app.append(
@@ -113,13 +150,13 @@ app.append(
   h(
     'div',
     { id: 'content' },
-    h('main', { id: 'main' }, h('div', { id: 'title' }, listButton, backButton, forwardButton, heading, copyButton, openDetail), h('div', { id: 'stage' }, graphBox, legend, controls)),
+    h('main', { id: 'main' }, h('div', { id: 'title' }, listButton, backButton, forwardButton, heading, findButton, copyButton, openDetail), h('div', { id: 'stage' }, graphBox, pathFind.element, legend, minimap.element, controls)),
     h('section', { id: 'detail' }, splitter.element, h('div', { id: 'detail-bar' }, h('h3', {}, t('ui.detail')), dockButtons), detail),
   ),
 )
 arrange({})
 
-const graph = new GraphView({ container: graphBox, t, onNode: (n) => run(pick(n)), onFocus: (n) => run(showNode(n)), onEdge: showEdge, onFold: (id) => run(folded(id)), onViewChange: () => save() })
+const graph: GraphView = new GraphView({ container: graphBox, t, onNode: (n) => run(pick(n)), onFocus: (n) => run(showNode(n)), onEdge: showEdge, onFold: (id) => run(folded(id)), onViewChange: () => save(), onDraw: () => minimap.draw(), corner: () => minimap.covers() })
 
 const report = (e: unknown): void => {
   detail.replaceChildren(h('div', { className: 'warning', role: 'alert' }, t('ui.error', { message: errorText(t, e) })))
@@ -202,7 +239,14 @@ function renderLegend(flow: Flow): void {
   )
 }
 
-async function showEndpoint(id: string, options: { node?: string; view?: View } = {}): Promise<void> {
+/** What the user looks at, to be shown again on the new map. A table is shown over the node that was selected before. */
+const looking = (): { view: View; node?: string; table?: string } => {
+  const node = shownTable ? places[here]?.node : selected
+  return { view: graph.view(), ...(node ? { node } : {}), ...(shownTable ? { table: shownTable } : {}) }
+}
+
+/** `again` keeps what the user looks at when the path arrives, which may be something else than before it was asked for. */
+async function showEndpoint(id: string, wanted: { node?: string; view?: View; again?: true } = {}): Promise<void> {
   const endpoint = project.endpoints.find((e) => e.id === id)
   if (!endpoint) return
   current = id
@@ -210,18 +254,24 @@ async function showEndpoint(id: string, options: { node?: string; view?: View } 
   else void host.request('shown', { endpoint: id })
   const flow = await loadFlow(id)
   if (current !== id) return // a newer selection overtook this one
+  const options: { node?: string; view?: View; table?: string } = wanted.again ? looking() : wanted
   shownFlow = flow
   copyButton.hidden = false
+  findButton.hidden = false
   heading.replaceChildren(httpTag(endpoint.http), ` ${endpoint.path}`)
   renderLegend(flow)
+  graph.mark(new Set())
   graph.show(id, flow, marks, options.view)
   showFolding()
   const node = flow.nodes.find((n) => n.id === options.node) ?? flow.nodes.find((n) => n.kind === 'controller' || n.kind === 'handler') ?? flow.nodes[0]
   visit({ endpoint: id, ...(node ? { node: node.id } : {}) })
   if (node) {
     graph.select(node.id)
-    await showNode(node)
+    // Unfolds the way to it.
+    showFolding()
+    await (options.table ? showTable(options.table) : showNode(node))
   }
+  pathFind.search()
   settled = true
   save()
 }
@@ -288,7 +338,6 @@ function dataBelow(start: string): FlowNode[] {
 /** After a step was folded or unfolded, its details say so. */
 async function folded(id: string): Promise<void> {
   showFolding()
-  save()
   const node = shownFlow?.nodes.find((n) => n.id === id)
   if (node) await showNode(node)
 }
@@ -309,7 +358,7 @@ function dataList(id: string): HTMLElement | false {
   const rows = data.map((d) =>
     h(
       'button',
-      { className: 'datum', title: `${d.file}:${d.line}`, onclick: () => (graph.select(d.id), run(pick(d))) },
+      { className: 'datum', title: `${d.file}:${d.line}`, onclick: () => (graph.select(d.id), showFolding(), run(pick(d))) },
       h('span', { className: `op ${d.kind === 'external' ? d.kind : (d.op ?? '')}` }, d.kind === 'external' ? t('ui.external') : d.op && d.op !== 'unknown' ? t(`op.${d.op}`) : t(`kind.${d.kind}`)),
       h('span', { className: 'cut' }, d.label),
       h('span', { className: 'muted cut' }, describe(t, d)),
@@ -333,9 +382,13 @@ function tableChips(n: Partial<FlowNode>): HTMLElement | false {
 
 /** Who writes and who reads a table. */
 async function showTable(id: string): Promise<void> {
-  selected = id
+  selected = shownTable = id
   const table = await host.request('table', { id })
   if (selected !== id) return
+  if (!pathFind.isOpen) {
+    graph.mark(new Set(shownFlow?.nodes.filter((n) => n.tables?.some((x) => x.id === id)).map((n) => n.id)))
+    graph.bring()
+  }
   if (!table) return detail.replaceChildren(h('div', { className: 'muted' }, t('ui.tableNoReach')))
   const apis = (op: 'read' | 'write', title: 'ui.tableWrites' | 'ui.tableReads'): HTMLElement | false => {
     const list = table.reach.filter((e) => e.op === op)
@@ -358,6 +411,9 @@ async function showTable(id: string): Promise<void> {
 async function showNode(n: TypeRef & Partial<FlowNode>): Promise<void> {
   if (n.kind === 'table') return showTable(n.id)
   selected = n.id
+  shownTable = undefined
+  // The steps that use the table that was shown before.
+  if (!pathFind.isOpen) graph.mark(new Set())
   const full: FlowNode = { depth: 0, ...n }
   const record = recordOf(full)
   if (shownFlow?.nodes.some((x) => x.id === n.id) && current) visit({ endpoint: current, node: n.id })
@@ -401,14 +457,13 @@ async function pick(n: TypeRef & Partial<FlowNode>): Promise<void> {
 
 async function reload(): Promise<void> {
   const keep = current
-  const node = selected
   project = await host.request('project', {})
   flows.clear()
   if (!project.endpoints.length) return message.empty()
   message.hide()
   if (list) run(list.show(project))
   const id = project.endpoints.some((e) => e.id === keep) ? keep : undefined
-  if (id) await showEndpoint(id, { ...(node ? { node } : {}), view: graph.view() })
+  if (id) await showEndpoint(id, { again: true })
   else await showFirst()
 }
 
@@ -467,7 +522,11 @@ async function start(): Promise<void> {
     // Not before the first path is there, which would replace what was asked for.
     else if (e.event === 'show') run(initial.then(() => showTarget(e.target)))
   })
-  new ResizeObserver(() => graph.resize()).observe(graphBox)
+  showMinimap()
+  new ResizeObserver(() => {
+    graph.resize()
+    minimap.apply()
+  }).observe(graphBox)
   // VS Code changes the class and the variables of the page when the theme changes.
   const themed = new MutationObserver(() => graph.restyle())
   themed.observe(document.body, { attributes: true, attributeFilter: ['class'] })
@@ -476,9 +535,14 @@ async function start(): Promise<void> {
   await initial
 }
 
+document.addEventListener('keydown', (e) => {
+  if (e.key.toLowerCase() !== 'f' || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || !shownFlow) return
+  e.preventDefault()
+  pathFind.open()
+})
 if (!list) {
   document.addEventListener('keydown', (e) => {
-    if (e.key !== '/') return
+    if (e.key !== '/' || e.target instanceof HTMLInputElement) return
     e.preventDefault()
     run(host.request('list', {}))
   })

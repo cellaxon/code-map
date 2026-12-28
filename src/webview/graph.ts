@@ -3,7 +3,8 @@ import dagre from 'cytoscape-dagre'
 import type { Flow, FlowEdge, FlowNode, Marks } from '../core/types'
 import type { Translate } from '../shared/messages'
 import { Folding, type Beyond } from './folding'
-import { BUTTON, FONT_SIZE, graphStyle, HEIGHT, TEXT_WIDTH, WIDTH, type Direction } from './graph-style'
+import { BUTTON, COLOR, FONT_SIZE, graphStyle, HEIGHT, TEXT_WIDTH, WIDTH, type Direction } from './graph-style'
+import type { Box, Overview, Point } from './overview'
 import { around, besides, type Place } from './route'
 
 cytoscape.use(dagre)
@@ -35,7 +36,6 @@ function fitter(font: string, width = TEXT_WIDTH): (text: string) => string {
   }
 }
 
-type Point = { x: number; y: number }
 export type { Direction }
 export interface View {
   zoom: number
@@ -52,6 +52,10 @@ export interface GraphOptions {
   /** What comes after this node was folded or unfolded. */
   onFold: (id: string) => void
   onViewChange: () => void
+  /** The map was drawn. */
+  onDraw: () => void
+  /** The size of what lies over the lower right corner of the map. */
+  corner: () => { width: number; height: number } | undefined
 }
 
 /** The path of one endpoint on a 2D canvas, laid out in layers. Drag pans, the wheel zooms. */
@@ -61,6 +65,8 @@ export class GraphView {
   turned = false
   private cy: Core
   private key = ''
+  /** The colours of the theme, by the name of their variable. */
+  private readonly colors = new Map<string, string>()
   private folding = new Folding({ nodes: [], edges: [] })
   private marks: Marks = { changed: [], near: [] }
   private hits: ReadonlySet<string> = new Set()
@@ -92,6 +98,7 @@ export class GraphView {
       o.container.title = over ? o.t((e.target as NodeSingular).data('folded') ? 'ui.unfold' : 'ui.fold') : ''
     })
     this.cy.on('mouseover mouseout', 'node', (e: EventObject) => void (e.target as NodeSingular).toggleClass('over', e.type === 'mouseover'))
+    this.cy.on('render', () => o.onDraw())
     this.cy.on('viewport dragfree', () => o.onViewChange())
     this.cy.on('dragfree', 'node', () => {
       this.remember()
@@ -256,6 +263,70 @@ export class GraphView {
     this.cy.zoom({ level: this.cy.zoom() * factor, renderedPosition: { x: this.cy.width() / 2, y: this.cy.height() / 2 } })
   }
 
+  // --- seen from the minimap --------------------------------------------------------------------------------
+
+  /** Nothing while no path is shown. */
+  overview(): Overview | undefined {
+    const nodes = this.cy.nodes().toArray() as NodeSingular[]
+    if (!nodes.length) return undefined
+    const css = (name: string): string => this.color(name)
+    const boxOf = ({ x, y }: Point): Box => ({ x1: x - WIDTH / 2, y1: y - HEIGHT / 2, x2: x + WIDTH / 2, y2: y + HEIGHT / 2 })
+    const shapes = nodes.map((n) => {
+      const d = n.data() as Record<'changed' | 'near' | 'hit' | 'hitAfter', boolean> & { kind: FlowNode['kind'] }
+      const halo = n.selected() || d.hit || d.hitAfter ? css('--accent') : d.changed || d.near ? css('--changed') : undefined
+      return { box: boxOf(n.position()), color: css(COLOR[d.kind]), dim: n.hasClass('dim'), ...(halo ? { halo } : {}) }
+    })
+    const box = shapes.reduce<Box>((b, n) => ({ x1: Math.min(b.x1, n.box.x1), y1: Math.min(b.y1, n.box.y1), x2: Math.max(b.x2, n.box.x2), y2: Math.max(b.y2, n.box.y2) }), { x1: Infinity, y1: Infinity, x2: -Infinity, y2: -Infinity })
+    const { x1, y1, x2, y2 } = this.cy.extent()
+    const lines = this.cy.edges().toArray().map((e) => ({ from: { ...(e as EdgeSingular).source().position() }, to: { ...(e as EdgeSingular).target().position() } }))
+    return { nodes: shapes, lines, box, view: { x1, y1, x2, y2 }, colors: { line: css('--edge'), panel: css('--panel'), view: css('--accent') }, across: this.direction === 'LR' }
+  }
+
+  private color(name: string): string {
+    let value = this.colors.get(name)
+    if (value === undefined) this.colors.set(name, (value = getComputedStyle(document.body).getPropertyValue(name).trim()))
+    return value
+  }
+
+  /** Shows a place in the middle, but never so far out that no step is in sight. */
+  moveTo(p: Point): void {
+    const box = this.overview()?.box
+    if (!box) return
+    const zoom = this.cy.zoom()
+    const [w, h] = [this.cy.width() / 2, this.cy.height() / 2]
+    const within = (at: number, from: number, to: number, half: number, size: number): number => Math.max(from + size - half, Math.min(to - size + half, at))
+    const to = { x: within(p.x, box.x1, box.x2, w / zoom, WIDTH), y: within(p.y, box.y1, box.y2, h / zoom, HEIGHT) }
+    this.cy.pan({ x: w - to.x * zoom, y: h - to.y * zoom })
+  }
+
+  /** Zooms around a place, which moves into the middle when it is not in sight. */
+  zoomAt(factor: number, at?: Point): void {
+    if (!at) return this.zoomBy(factor)
+    const { x1, y1, x2, y2 } = this.cy.extent()
+    if (at.x < x1 || at.x > x2 || at.y < y1 || at.y > y2) this.moveTo(at)
+    this.cy.zoom({ level: this.cy.zoom() * factor, position: at })
+  }
+
+  panBy(by: Point): void {
+    this.cy.panBy(by)
+  }
+
+  /** Moves a path that is in sight as a whole out from under the minimap, as far as there is room beside it. */
+  private clearCorner(): void {
+    const corner = this.o.corner()
+    if (!corner) return
+    const [left, top] = [this.cy.width() - corner.width, this.cy.height() - corner.height]
+    const covered = this.cy.nodes().toArray().map((n) => (n as NodeSingular).renderedBoundingBox()).filter((b) => b.x2 > left && b.y2 > top)
+    if (!covered.length) return
+    const all = this.cy.nodes().renderedBoundingBox()
+    const [x, y] = [Math.max(...covered.map((b) => b.x2)) - left, Math.max(...covered.map((b) => b.y2)) - top]
+    const [roomX, roomY] = [all.x1 - MARGIN / 2, all.y1 - MARGIN / 2]
+    if (x <= roomX && (x <= y || y > roomY)) this.cy.panBy({ x: -x, y: 0 })
+    else if (y <= roomY) this.cy.panBy({ x: 0, y: -y })
+  }
+
+  // ---------------------------------------------------------------------------------------------------------
+
   /** Arrows along the path go to the next or previous step, the others to neighbours in the same step. */
   private onKey(e: KeyboardEvent): void {
     const node = this.cy.nodes(':selected').first() as NodeSingular
@@ -290,6 +361,7 @@ export class GraphView {
   }
 
   restyle(): void {
+    this.colors.clear()
     this.cy.style(graphStyle(this.direction))
   }
 
@@ -325,7 +397,7 @@ export class GraphView {
       this.cy.zoom(1)
       const b = this.cy.nodes('[kind="endpoint"]').boundingBox()
       this.cy.pan(this.direction === 'LR' ? { x: MARGIN - b.x1, y: this.cy.height() / 2 - (b.y1 + b.y2) / 2 } : { x: this.cy.width() / 2 - (b.x1 + b.x2) / 2, y: MARGIN - b.y1 })
-    }
+    } else this.clearCorner()
   }
 
   private layout(): void {

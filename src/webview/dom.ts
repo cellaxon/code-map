@@ -10,6 +10,7 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<
 /** Outlines on a 16 by 16 grid. */
 const ICONS = {
   search: 'M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10M10.6 10.6 14 14',
+  list: 'M6 4h8M6 8h8M6 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01',
   back: 'M10 3 5 8l5 5',
   forward: 'm6 3 5 5-5 5',
   chevron: 'm6 4 4 4-4 4',
@@ -20,6 +21,8 @@ const ICONS = {
   unfold: 'M2 8h12M8 6V1.5M5.8 3.5 8 1.5l2.2 2M8 10v4.5M5.8 12.5 8 14.5l2.2-2',
   turn: 'M3 5h8a2 2 0 0 1 2 2v6M10.5 10.5 13 13l2.5-2.5M5.5 2.5 3 5l2.5 2.5',
   close: 'm4 4 8 8M12 4l-8 8',
+  map: 'M2 3h12v10H2zM8 8h4v3H8z',
+  grip: 'M3 11 11 3M3 6.5 6.5 3',
   dockRight: 'M2 3h12v10H2zM10 3v10',
   dockBottom: 'M2 3h12v10H2zM2 9.5h12',
   copy: 'M5.5 5.5h8v8h-8zM3 10.5H2.5v-8h8V3',
@@ -38,6 +41,23 @@ export function icon(name: keyof typeof ICONS): SVGSVGElement {
   path.setAttribute('d', ICONS[name])
   svg.append(path)
   return svg
+}
+
+/** Follows the pointer from where it is pressed until it is let go, also outside of the element. */
+export function onDrag(e: HTMLElement, start: (down: PointerEvent) => { move: (at: PointerEvent) => void; end?: () => void } | undefined): void {
+  e.addEventListener('pointerdown', (down) => {
+    const drag = down.button === 0 ? start(down) : undefined
+    if (!drag) return
+    e.setPointerCapture(down.pointerId)
+    e.classList.add('dragging')
+    e.addEventListener('pointermove', drag.move)
+    // Also comes after pointerup and pointercancel.
+    e.addEventListener('lostpointercapture', () => {
+      e.removeEventListener('pointermove', drag.move)
+      e.classList.remove('dragging')
+      drag.end?.()
+    }, { once: true })
+  })
 }
 
 /** A button that shows only an icon; the label is its tooltip and accessible name. */
