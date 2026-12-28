@@ -2,6 +2,7 @@ import { CallGraph, type AppliedLink } from '../call-graph'
 import type { Entrance } from '../code'
 import type { TypeRef } from '../types'
 import type { EdgeData, NodeData, Vertex, Vertices } from '../vertices'
+import type { FunctionKind } from './code'
 import { isModule, type Program, type RType, type RustFunction, type TypeInfo } from './program'
 import type { Resolver, RustCall } from './resolver'
 import type { Statements } from './sql'
@@ -9,8 +10,6 @@ import { extractorOf } from './starts'
 
 /** Extractors that hand on something of the program instead of something of the request. */
 const NOT_A_SPEC = new Set(['State', 'Extension', 'Arc', 'fn'])
-const SERVICE = /(?:Service|UseCase|Manager|Facade)(?:Impl)?$|(?:^|_)(?:services?|usecases?)$/
-const STORE = /(?:Repository|Repo|Dao|Store)(?:Impl)?$|(?:^|_)(?:repositor(?:y|ies)|repos?|dao|store|db|queries)$/i
 
 /** The calls of a Rust project on the map, and the SQL they run. */
 export class RustCalls extends CallGraph<RustFunction, RustCall> {
@@ -23,8 +22,8 @@ export class RustCalls extends CallGraph<RustFunction, RustCall> {
     private readonly program: Program,
     private readonly resolver: Resolver,
     private readonly statements: Statements,
-    /** Handlers, and among them those that are not in the code. */
-    private readonly handlers: Set<RustFunction>,
+    private readonly kindOf: (f: RustFunction) => FunctionKind,
+    /** Handlers that are not in the code. */
     private readonly unknown: Map<string, RustFunction>,
     map: Vertices,
     links: Map<string, AppliedLink[]>,
@@ -93,13 +92,6 @@ export class RustCalls extends CallGraph<RustFunction, RustCall> {
   }
 
   // --- building --------------------------------------------------------------------------------------------------
-
-  private kindOf(f: RustFunction): 'controller' | 'service' | 'dao' | 'class' {
-    if (this.handlers.has(f)) return 'controller'
-    const { name } = f.owner
-    if (STORE.test(name) || this.calls.get(f)?.some((c) => this.statements.of(c))) return 'dao'
-    return SERVICE.test(name) ? 'service' : 'class'
-  }
 
   protected vertex(f: RustFunction): Vertex {
     const known = this.byFunction.get(f)

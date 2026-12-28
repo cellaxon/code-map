@@ -4,7 +4,7 @@ import { Body } from './extract-body'
 import type { FunctionData, ImplData, ItemData, ModuleData, RustFileData, TypeData } from './model'
 import { allBounds, boundsOf, field, ITEMS, kids, nameTable, readUse, typeOf } from './nodes'
 
-const TEST = /^#\[\s*(?:(?:\w+::)*test\b|(?:\w+::)*rstest\b|cfg\s*\(\s*(?:all\s*\(\s*)?test\b)/
+export const TEST = /^#\[\s*(?:(?:\w+::)*test\b|(?:\w+::)*rstest\b|cfg\s*\(\s*(?:all\s*\(\s*)?test\b)/
 export const extractRust = (parser: Parser, file: string, source: string): RustFileData =>
   parse(parser, source, (root) => {
     const data: RustFileData = { file, modules: [] }

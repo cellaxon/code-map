@@ -2,9 +2,9 @@ import { execFileSync } from 'node:child_process'
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
-import type { Impact } from '../src/core/types'
 import { createTools } from '../src/mcp/tools'
 import { analyzeAt, tempProject } from './helpers/project'
+import { apis, code, repository } from './helpers/repository'
 
 const J = 'src/main/java/shop'
 const XML = 'src/main/resources/mapper/OrderMapper.xml'
@@ -51,20 +51,8 @@ class OrderService {
   'pom.xml': '<project/>\n',
 }
 
-function repository(content = files) {
-  const { root, write } = tempProject(content)
-  const git = (...args: string[]): string => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', ...args], { cwd: root, encoding: 'utf8' })
-  git('init', '-q', '-b', 'main')
-  const commit = (): string => (git('add', '-A'), git('commit', '-q', '-m', 'x'))
-  commit()
-  const change = (file: string, ...pairs: [string, string][]): void => write(file, pairs.reduce((text, [from, to]) => (expect(text).toContain(from), text.replace(from, to)), content[file] ?? ''))
-  return { root, write, git, commit, change, impact: async (base = '') => (await analyzeAt(root)).impact(base) }
-}
-const apis = (i: Impact): string[] => i.apis.map((e) => [e.http, e.path, e.state, e.was && `was ${e.was}`, e.uncertain && 'uncertain', ...e.by.map((n) => i.code[n]?.label)].filter(Boolean).join(' '))
-const code = (i: Impact): string[] => i.code.map((c) => [c.change, c.kind, c.label, c.detail && `(${c.detail})`, c.apis].filter((x) => x !== undefined).join(' '))
-
 it('finds nothing when only comments, layout and order have changed', async () => {
-  const p = repository()
+  const p = repository(files)
   p.change(`${J}/OrderService.java`, ['  OrderView find(long id) { return mapper.selectOrder(id); }\n', ''], ['  void cancel(long id) { mapper.deleteOrder(id); }\n', '  /** Moved. */\n  void cancel( long id )\r\n  {\n    // gone\n    mapper.deleteOrder( id );\n  }\n  OrderView find(long id) { return mapper.selectOrder(id); }\n'])
   p.change(`${J}/Prices.java`, ['class Prices {\n', 'class Prices {\n  // One\n  /**\n   * Two: it\'s "open\n   */\n'])
   p.change(XML, ['  <sql', '  <!-- parts -->\n\n  <sql'], ['delete from orders where', 'delete from orders\n    where'])
@@ -73,7 +61,7 @@ it('finds nothing when only comments, layout and order have changed', async () =
 })
 
 it('leads from a method, a helper and a constant to the APIs', async () => {
-  const p = repository()
+  const p = repository(files)
   p.change(`${J}/OrderService.java`, ['mapper.deleteOrder(id);', 'mapper.deleteOrder(id + 1);'], ['LIMIT = 10', 'LIMIT = 20'])
   p.change(`${J}/Prices.java`, ['return x;', 'return x + 1;'])
   const found = await p.impact()
@@ -88,7 +76,7 @@ it('leads from a method, a helper and a constant to the APIs', async () => {
 })
 
 it('follows SQL, the parts it includes and its result map', async () => {
-  const p = repository()
+  const p = repository(files)
   p.change(XML, ['id, status', 'id, status, total'])
   const part = await p.impact()
   expect(code(part)).toEqual(['changed sql <sql id="columns"> 1'])
@@ -98,7 +86,7 @@ it('follows SQL, the parts it includes and its result map', async () => {
 })
 
 it('counts a data type in the types that hold it', async () => {
-  const p = repository()
+  const p = repository(files)
   p.change(`${J}/OrderLine.java`, ['String product;', 'String product;\n  private int amount;'])
   const found = await p.impact()
   expect(code(found)).toEqual(['changed class OrderLine (amount) 1'])
@@ -138,7 +126,7 @@ it('counts what runs before every handler of a controller', async () => {
 })
 
 it('tells new, moved and removed APIs apart, and files that are not followed', async () => {
-  const p = repository()
+  const p = repository(files)
   p.change(`${J}/OrderController.java`, ['@GetMapping("/{id}")', '@GetMapping("/by-id/{id}")'], ['  @DeleteMapping("/{id}") void cancel(long id) { orders.cancel(id); }\n', '  @PutMapping("/{id}") void change(long id) { orders.find(id); }\n'])
   p.write(`${J}/PingController.java`, 'package shop;\n@RestController class PingController {\n  @GetMapping("/ping") String ping() { return "x"; }\n}\n')
   p.write('src/main/resources/application.yml', 'a: 1\n')
@@ -183,7 +171,7 @@ it('works before the first commit and explains itself outside a repository', asy
 })
 
 it('answers agents in text', async () => {
-  const p = repository()
+  const p = repository(files)
   p.change(`${J}/OrderService.java`, ['mapper.deleteOrder(id);', 'mapper.deleteOrder(id + 1);'])
   p.write('pom.xml', '<project></project>\n')
   const tool = createTools('en').find((x) => x.name === 'find_impact')
