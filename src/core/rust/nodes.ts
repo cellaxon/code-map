@@ -80,8 +80,8 @@ export function typeOf(n: Node | null, rename: (path: string) => string = (p) =>
     case 'array_type':
       return { name: '[]', args: inside([field(n, 'element')].filter((x) => x !== null)) }
     case 'function_type': {
-      const ret = typeOf(field(n, 'return_type'), rename)
-      return { name: 'fn', ...(ret ? { args: [ret] } : {}) }
+      const takes = inside(kids(field(n, 'parameters')))
+      return { name: 'fn', args: [typeOf(field(n, 'return_type'), rename) ?? { name: '()' }, ...takes] }
     }
     default: {
       const name = pathOf(n)

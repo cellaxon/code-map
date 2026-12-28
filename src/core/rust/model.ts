@@ -3,7 +3,7 @@
 
 /** A type as it is written. References are left out: they change nothing about what can be called. */
 export interface TypeData {
-  /** Path without type arguments; "()" for a tuple, "[]" for an array or a slice, "fn" for a function, whose argument is what it returns. */
+  /** Path without type arguments; "()" for a tuple, "[]" for an array or a slice, "fn" for a function, whose first argument is what it returns and the others what it takes. */
   name: string
   args?: TypeData[]
   /** Something that implements the trait of this name: dyn, impl. */
@@ -40,6 +40,8 @@ export type Expr =
   | { k: 'either'; of: Expr[] }
   /** The calls in it are those from `from` up to `to`. */
   | { k: 'closure'; value: Expr; from: number; to: number; line: number }
+  /** What a closure is given that is an argument of a call: parameter `at` of argument `arg`. */
+  | { k: 'given'; call: number; arg: number; at: number }
   | { k: 'unknown' }
 
 export interface LocalData {

@@ -32,6 +32,8 @@ function show(f: FunctionData, e: Expr | undefined): string {
       return `${show(f, e.of)}|${e.name}.${e.at}`
     case 'try':
       return `${show(f, e.of)}?`
+    case 'given':
+      return `(${show(f, { k: 'call', i: e.call })} gives ${e.arg}.${e.at})`
     case 'elem':
       return `${show(f, e.of)}[]`
     case 'text':
@@ -136,9 +138,9 @@ describe('function bodies', () => {
     expect(f.params.map((t) => t.name)).toEqual(['State', 'Path'])
     expect(variable(f, 's')).toBe(':State|State.0')
     expect(variable(f, 'n')).toBe(':Path|Path.0.1')
-    expect(variable(f, 'v')).toBe(':State|State.0.list().iter()[].1')
+    expect(variable(f, 'v')).toBe('(:State|State.0.list().iter().map() gives 0.0).1')
     expect(f.locals.find((l) => l.name === 'x')?.type).toEqual({ name: 'Bar' })
-    expect(f.locals.find((l) => l.name === 'e')?.init).toBeUndefined()
+    expect(variable(f, 'e')).toBe('(:State|State.0.all().map_err() gives 0.0)')
   })
 
   it('tells variables of the same name apart, and values that were assigned later', () => {

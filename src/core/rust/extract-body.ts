@@ -4,17 +4,13 @@ import type { Extractor } from './extract'
 import { asArguments } from './macro-text'
 import type { CallData, Expr, FunctionData, LocalData } from './model'
 import { field, isItem, kids, pathOf, readUse, typeOf } from './nodes'
+import { VERBS } from './verbs'
 
 const UNKNOWN: Expr = { k: 'unknown' }
 const ofType = (name: string): Expr => ({ k: 'type', type: { name } })
 const LITERALS: Record<string, Expr> = { integer_literal: ofType('i32'), float_literal: ofType('f64'), boolean_literal: ofType('bool'), char_literal: ofType('char') }
 /** They hold nothing that is worked out. */
 const SILENT = new Set(['attribute_item', 'inner_attribute_item', 'label', 'lifetime', 'token_tree', 'macro_definition', 'empty_statement', 'continue_expression', 'line_comment', 'block_comment'])
-/** Functions of axum that take the handler of an address. */
-export const VERBS: ReadonlySet<string> = new Set(['get', 'post', 'put', 'delete', 'patch', 'head', 'options', 'trace', 'connect', 'any', 'on'])
-/** Methods whose closure gets something else than what the object holds. */
-const OTHER_ARGUMENT = /^(?:map_err|or_else|unwrap_or_else|ok_or_else|inspect_err|with_context|get_or_insert_with|get_or_init|get_or_try_init|entry|or_insert_with|then|resize_with|call_once)$/
-const STARTS_WITH = /^(?:fold|try_fold|map_or|map_or_else|scan)$/
 /** Macros that only put text together from their arguments. */
 const FORMATS = /^(?:format|format_args|formatcp|concat|write|writeln|const_format)$/
 /** SQLx: the type of a row comes first. */
@@ -36,6 +32,8 @@ export class Body {
   private branch = 0
   private readonly depthOf = new Map<number, number>()
   private closures = 0
+  /** The parameters of a closure, until it is known what call it is an argument of. */
+  private readonly parameters = new Map<Expr, number[]>()
 
   constructor(
     private readonly file: Extractor,
@@ -288,7 +286,7 @@ export class Body {
         return n.lastChild?.type === ';' ? UNKNOWN : value
       }
       case 'closure_expression':
-        return this.closure(n, () => UNKNOWN)
+        return this.closure(n)
       case 'call_expression':
         return this.call(n)
       case 'macro_invocation':
@@ -325,7 +323,14 @@ export class Body {
   }
 
   private note(call: CallData): Expr {
-    return { k: 'call', i: this.f.calls.push(call) - 1 }
+    const i = this.f.calls.push(call) - 1
+    for (const [arg, a] of call.args.entries()) {
+      for (const [at, param] of (this.parameters.get(a) ?? []).entries()) {
+        const local = this.f.locals[param]
+        if (local && !local.type) local.init = { k: 'given', call: i, arg, at }
+      }
+    }
+    return { k: 'call', i }
   }
 
   private binary(n: Node): Expr {
@@ -384,16 +389,21 @@ export class Body {
     return last
   }
 
-  private closure(n: Node, init: (i: number) => Expr): Expr {
+  private closure(n: Node): Expr {
     return this.branched(() => {
-      kids(field(n, 'parameters')).forEach((p, i) => {
-        const typed = p.type === 'parameter'
-        this.bind(typed ? field(p, 'pattern') : p, init(i), typed ? typeOf(field(p, 'type'), this.renamed) : undefined)
+      const params = kids(field(n, 'parameters')).map((p) => {
+        const pattern = inner(p.type === 'parameter' ? field(p, 'pattern') : p)
+        const type = p.type === 'parameter' ? typeOf(field(p, 'type'), this.renamed) : undefined
+        const i = this.declare(pattern?.type === 'identifier' ? pattern.text : '', type ? { type } : {})
+        if (pattern?.type !== 'identifier') this.bind(pattern, { k: 'local', i })
+        return i
       })
       const [from, returns] = [this.f.calls.length, this.f.returns.length]
       const last = this.value(field(n, 'body'))
       const value = this.either([last, ...this.f.returns.splice(returns)])
-      return { k: 'closure', value, from, to: this.f.calls.length, line: this.line(n) }
+      const closure: Expr = { k: 'closure', value, from, to: this.f.calls.length, line: this.line(n) }
+      this.parameters.set(closure, params)
+      return closure
     })
   }
 
@@ -420,16 +430,9 @@ export class Body {
     return this.note({ name, path: `self::${name}`, ref: true, args: [], line: f.line })
   }
 
-  private args(nodes: Node[], name: string, on?: Expr): Expr[] {
-    if (VERBS.has(name) || name === 'fallback') return nodes.map((a) => (a.type === 'closure_expression' ? this.handler(a) : this.value(a)))
-    const out: Expr[] = []
-    for (const a of nodes) {
-      const starts = STARTS_WITH.test(name)
-      const start = out[0] ?? UNKNOWN
-      const init = (i: number): Expr => (!on || on.k === 'unknown' || OTHER_ARGUMENT.test(name) ? UNKNOWN : starts && i === 0 && /fold|scan/.test(name) ? start : { k: 'elem', of: on })
-      out.push(a.type === 'closure_expression' ? this.closure(a, init) : this.value(a))
-    }
-    return out
+  private args(nodes: Node[], name: string): Expr[] {
+    const isRoute = VERBS.has(name) || name === 'fallback'
+    return nodes.map((a) => (isRoute && a.type === 'closure_expression' ? this.handler(a) : this.value(a)))
   }
 
   private call(n: Node): Expr {
@@ -441,7 +444,7 @@ export class Body {
       const on = this.value(field(callee, 'value'))
       const at = field(callee, 'field')
       const name = at?.text ?? ''
-      const args = this.args(given, name, on)
+      const args = this.args(given, name)
       if (name === 'push_str' || name === 'push' || name === 'extend') this.add(on, args[0] ?? UNKNOWN)
       return this.note({ name, on, args, line: this.line(at ?? n), ...types })
     }
