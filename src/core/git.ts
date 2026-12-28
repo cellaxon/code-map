@@ -52,6 +52,12 @@ function run(root: string, args: string[], input = ''): Promise<Buffer> {
 const text = async (root: string, args: string[], input?: string): Promise<string> => (await run(root, args, input)).toString('utf8').trim()
 const names = async (root: string, args: string[]): Promise<string[]> => (await run(root, args)).toString('utf8').split('\0').filter(Boolean)
 
+/** Both, or the error of one, but only when both have ended: Windows does not let go of a folder that Git still runs in. */
+async function both<A, B>(a: Promise<A>, b: Promise<B>): Promise<[A, B]> {
+  await Promise.allSettled([a, b])
+  return Promise.all([a, b])
+}
+
 async function branches(root: string): Promise<string[]> {
   const lines = (await text(root, ['for-each-ref', '--sort=-committerdate', '--format=%(refname) %(HEAD) %(symref)', 'refs/heads', 'refs/remotes'])).split('\n').filter(Boolean)
   const short = (ref: string): string => ref.replace(/^refs\/(?:heads|remotes)\//, '')
@@ -97,10 +103,10 @@ async function contents(root: string, commit: string, prefix: string, files: str
 /** What differs from the last commit, or, with a branch, from where the two parted; files not yet added included. */
 export async function changesSince(root: string, base: string): Promise<Changes> {
   const prefix = await text(root, ['rev-parse', '--show-prefix'])
-  const [commit, bases] = await Promise.all([commitOf(root, base), branches(root)])
-  const [changed, added] = await Promise.all([
+  const [commit, bases] = await both(commitOf(root, base), branches(root))
+  const [changed, added] = await both(
     names(root, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--ignore-submodules', '--relative', '--name-only', '-z', commit, '--']),
     names(root, ['ls-files', '--others', '--exclude-standard', '-z']),
-  ])
+  )
   return { bases, files: [...new Set([...changed, ...added])].sort(), before: (files) => contents(root, commit, prefix, files) }
 }
