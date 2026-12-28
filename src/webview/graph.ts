@@ -10,9 +10,11 @@ cytoscape.use(dagre)
 const COLOR: Record<NodeKind, string> = {
   endpoint: '--endpoint',
   controller: '--controller',
+  handler: '--controller',
   service: '--service',
   component: '--service',
   class: '--service',
+  function: '--service',
   dao: '--data',
   mapper: '--data',
   repository: '--data',
@@ -22,6 +24,9 @@ const COLOR: Record<NodeKind, string> = {
   entity: '--dto',
   table: '--dto',
   unknown: '--unknown',
+  type: '--dto',
+  module: '--service',
+  constant: '--service',
 }
 const READABLE_ZOOM = 0.7
 /** Around the whole path. */

@@ -22,6 +22,9 @@
     "java",
     "spring",
     "mybatis",
+    "rust",
+    "axum",
+    "sqlx",
     "call graph",
     "mcp"
   ],

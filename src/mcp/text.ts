@@ -3,10 +3,10 @@ import type { Locale } from '../shared/messages'
 
 const en = {
   instructions:
-    'Code Map traces the HTTP endpoints, scheduled methods and message listeners of a Java Spring backend down to their SQL statements and entities. Start with list_endpoints or find_usages, then trace_endpoint. Every line carries file:line, so go straight to the code.',
-  listEndpoints: 'HTTP endpoints of the Spring project, then its scheduled methods (SCHEDULER), message listeners (LISTENER), filters and interceptors that lead to data (FILTER, INTERCEPTOR) and what runs at the start (STARTUP). A filter or interceptor is not part of the paths of the requests it runs on, unless add_entry_point recorded that. The argument filter is a part of the path or handler name. Each line says whether the path writes data and whether a connection is uncertain.',
+    'Code Map traces the HTTP endpoints, scheduled methods and message listeners of a Java Spring or Rust axum backend down to their SQL statements and entities. Start with list_endpoints or find_usages, then trace_endpoint. Every line carries file:line, so go straight to the code.',
+  listEndpoints: 'HTTP endpoints of the project, then its scheduled methods (SCHEDULER), message listeners (LISTENER), filters, middleware, extractors and interceptors that lead to data (FILTER, INTERCEPTOR) and what runs at the start (STARTUP). A filter or interceptor is not part of the paths of the requests it runs on, unless add_entry_point recorded that. The argument filter is a part of the path or handler name. Each line says whether the path writes data and whether a connection is uncertain.',
   traceEndpoint:
-    'The call path of one endpoint: controller → service → mapper or repository → where it is specified (mapper XML statement, entity, request and response DTO). Requests to other services and messages are ends of the path as well: [external], with the address or queue as far as the code tells it. When the listener of a message, or the controller of a request in another module, is in the project, the path goes on there. Every line has file:line. endpoint looks like "GET /articles/{slug}", or is a part of a line of list_endpoints.',
+    'The call path of one endpoint: controller or handler → service → mapper or repository → where it is specified (SQL statement, entity, request and response DTO). Requests to other services and messages are ends of the path as well: [external], with the address or queue as far as the code tells it. When the listener of a message, or the controller of a request in another module, is in the project, the path goes on there. Every line has file:line. endpoint looks like "GET /articles/{slug}", or is a part of a line of list_endpoints.',
   findUsages: 'Finds the endpoints that pass through a class, method, mapper statement id, entity, DTO or file (the impact of a change), and those that read or write a database table. name is a part of the name.',
   findImpact:
     'Finds the endpoints that the changed code affects: the uncommitted changes, or with base everything that differs from where the current branch left that branch. Lists affected, new, moved and removed endpoints, the changed methods, SQL and types, and changed files that are not followed. Comments and formatting do not count. Use it before a commit or for a review, then trace_endpoint for details.',
@@ -20,6 +20,7 @@ const en = {
   markChecked:
     'Records that you read the code of a gap and that there is nothing to add: a method that nothing calls, or a call whose implementation is really chosen while the program runs. The gap is not listed again until its code or its candidates change; the map stays as it is. class and method are those of the gap. line is needed for an uncertain connection in a method. Where the gap is at the declaration of a class, such as SQL that was not found for an inherited method, leave method out to settle all gaps of the class, or give the method to settle one. Do not use it for something you could not find out.',
   removeAnnotation: 'Deletes a record. The id is given when it is recorded and by list_gaps.',
+  argClass: 'Class, type or trait, or the module of a function outside of one; the full name where several have it, for example "shop::orders"',
   argType: 'Kind of entry point',
   argName: 'Text to display, for example "mutation updateArticle" or "JWT check on every request"',
   argMethod: 'Method name; with parameter types when it is overloaded, for example "handle(String)"',
@@ -70,10 +71,10 @@ export type McpText = typeof en
 
 const ko: McpText = {
   instructions:
-    'Code Map은 Java Spring 백엔드의 HTTP 엔드포인트, 스케줄러, 메시지 리스너가 어떤 SQL 구문과 엔티티까지 닿는지 잇는다. list_endpoints나 find_usages로 시작해 trace_endpoint로 경로를 본다. 줄마다 file:line이 있으니 바로 코드로 가면 된다.',
-  listEndpoints: 'Spring 프로젝트의 HTTP 엔드포인트와 스케줄러(SCHEDULER), 메시지 리스너(LISTENER), 데이터에 닿는 필터와 인터셉터(FILTER, INTERCEPTOR), 시작할 때 실행되는 코드(STARTUP) 목록. 필터와 인터셉터는 add_entry_point로 적어 두지 않으면 요청의 경로에 합쳐지지 않는다. 인자 filter는 경로·핸들러 이름의 부분 문자열. 각 줄에 쓰기 여부와 불확실한 연결 여부를 표시한다.',
+    'Code Map은 Java Spring 또는 Rust axum 백엔드의 HTTP 엔드포인트, 스케줄러, 메시지 리스너가 어떤 SQL 구문과 엔티티까지 닿는지 잇는다. list_endpoints나 find_usages로 시작해 trace_endpoint로 경로를 본다. 줄마다 file:line이 있으니 바로 코드로 가면 된다.',
+  listEndpoints: '프로젝트의 HTTP 엔드포인트와 스케줄러(SCHEDULER), 메시지 리스너(LISTENER), 데이터에 닿는 필터·미들웨어·추출기와 인터셉터(FILTER, INTERCEPTOR), 시작할 때 실행되는 코드(STARTUP) 목록. 필터와 인터셉터는 add_entry_point로 적어 두지 않으면 요청의 경로에 합쳐지지 않는다. 인자 filter는 경로·핸들러 이름의 부분 문자열. 각 줄에 쓰기 여부와 불확실한 연결 여부를 표시한다.',
   traceEndpoint:
-    '엔드포인트 하나의 호출 경로: 컨트롤러 → 서비스 → Mapper/Repository → 명세 파일(Mapper XML 구문, 엔티티, 요청·응답 DTO). 다른 서비스 호출과 메시지 발송도 경로의 끝으로 나온다: [external], 코드에서 알 수 있는 만큼의 주소나 큐 이름과 함께. 메시지를 받는 리스너나 다른 모듈에서 요청을 받는 컨트롤러가 프로젝트 안에 있으면 경로가 그리로 이어진다. 줄마다 file:line. endpoint는 "GET /articles/{slug}" 형식 또는 list_endpoints 줄의 일부.',
+    '엔드포인트 하나의 호출 경로: 컨트롤러나 핸들러 → 서비스 → Mapper/Repository → 명세 파일(SQL 구문, 엔티티, 요청·응답 DTO). 다른 서비스 호출과 메시지 발송도 경로의 끝으로 나온다: [external], 코드에서 알 수 있는 만큼의 주소나 큐 이름과 함께. 메시지를 받는 리스너나 다른 모듈에서 요청을 받는 컨트롤러가 프로젝트 안에 있으면 경로가 그리로 이어진다. 줄마다 file:line. endpoint는 "GET /articles/{slug}" 형식 또는 list_endpoints 줄의 일부.',
   findUsages: '클래스·메서드·Mapper 구문 id·엔티티·DTO·파일 이름으로 그것을 거치는 엔드포인트를, 테이블 이름으로 그 테이블을 읽거나 쓰는 엔드포인트를 찾는다(변경 영향 범위). name은 부분 문자열.',
   findImpact:
     '바뀐 코드가 영향을 주는 엔드포인트를 찾는다. 기본은 커밋하지 않은 변경이고, base를 주면 현재 브랜치가 그 브랜치에서 갈라진 뒤의 모든 변경이다. 영향받는·새로 생긴·주소가 바뀐·없어진 엔드포인트와 바뀐 메서드·SQL·타입, 따라가지 못한 파일을 보여 준다. 주석과 서식은 세지 않는다. 커밋 전이나 리뷰할 때 쓰고, 자세한 경로는 trace_endpoint로 본다.',
@@ -86,6 +87,7 @@ const ko: McpText = {
   markChecked:
     '빈 곳의 코드를 읽었고 넣을 것이 없음을 기록한다. 아무도 부르지 않는 메서드이거나, 구현이 정말로 실행할 때 정해지는 호출일 때 쓴다. 그 코드나 후보가 바뀌기 전까지 목록에 다시 나오지 않고, 지도는 그대로다. class와 method는 그 빈 곳의 것이고, 메서드 안의 불확실한 연결이면 line도 필요하다. 빈 곳이 클래스 선언 줄에 있으면(예: SQL을 찾지 못한 상속 메서드) method를 비워 그 클래스의 빈 곳을 모두 정하거나, method를 적어 하나만 정한다. 알아내지 못한 것에는 쓰지 않는다.',
   removeAnnotation: '기록 하나를 지운다. id는 기록할 때와 list_gaps에서 알려 준다.',
+  argClass: '클래스, 타입, 트레이트 이름. 그 밖에 있는 함수면 모듈 이름. 같은 이름이 여러 개면 전체 이름. 예: "shop::orders"',
   argType: '진입점의 종류',
   argName: '표시 이름. 예: "mutation updateArticle", "모든 요청의 JWT 인증"',
   argMethod: '메서드 이름. 오버로드가 있으면 매개변수 타입까지. 예: "handle(String)"',

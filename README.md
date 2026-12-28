@@ -1,6 +1,6 @@
 # CELLAXON Code Map
 
-Pick an API of your Java Spring project and see the code it runs through, from the controller to the SQL.
+Pick an API of your Java Spring or Rust axum project and see the code it runs through, from the controller or handler to the SQL.
 
 ![The path of an order API from the controller through services and MyBatis mappers to its SQL statements, in VS Code](https://cellaxon.com/assets/products/code-map/overview-en.png)
 
@@ -11,9 +11,9 @@ Pick an API of your Java Spring project and see the code it runs through, from t
 
 ## What you can do
 
-- **Follow an API to its data.** See the controller, services, MyBatis mappers or Spring Data repositories, and the SQL, entities and DTOs behind each endpoint. Click any step to open its code.
+- **Follow an API to its data.** See the controller or handler, services, MyBatis mappers, Spring Data repositories or SQLx queries, and the SQL, entities and DTOs behind each endpoint. Click any step to open its code.
 - **See where it leaves your application.** Requests to other services and messages are at the end of a path, with their address or topic. When the listener or the controller is in the same project, the path goes on there.
-- **See what runs without a request.** Scheduled jobs, message listeners, filters, interceptors and code that runs at the start are in the same list.
+- **See what runs without a request.** Scheduled jobs, message listeners, filters, middleware, interceptors and code that runs at the start are in the same list.
 - **See what your changes affect.** The Changes tab lists the APIs that run through code you have changed, before you commit or for a whole branch.
 - **Check before you change.** Pick a mapper, a query or the method at the cursor to see which APIs, jobs and listeners use it.
 - **Find the APIs of a table.** Search for a table to see which APIs write it, which only read it, and the SQL they use.
@@ -26,7 +26,7 @@ The interface is in English and Korean and follows the display language of VS Co
 
 ## Get started
 
-You need VS Code 1.101 or later and a folder with a Maven or Gradle project. You do not have to build the project.
+You need VS Code 1.101 or later and a folder with a Maven, Gradle or Cargo project. You do not have to build the project.
 
 1. Install **CELLAXON Code Map** from the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=cellaxon.cellaxon-code-map) or [Open VSX](https://open-vsx.org/extension/cellaxon/cellaxon-code-map).
 2. Open the project folder and select **Code Map** in the Activity Bar. The analysis runs in the background and shows its progress.
@@ -34,9 +34,9 @@ You need VS Code 1.101 or later and a folder with a Maven or Gradle project. You
 4. Click a step of the path to open its code beside the map.
 
 To start from code instead, click **Show in Code Map** above a method that handles an API, a schedule or a
-message, or right-click any method in a Java file.
+message, or right-click any method in a Java or Rust file.
 
-## What it follows
+## What it follows in Java
 
 | Part | Support |
 |---|---|
@@ -55,6 +55,20 @@ message, or right-click any method in a Java file.
 | Not on its own | Aspects, functional routes, events published by a library |
 | Not supported | Kotlin and Groovy sources, frameworks other than Spring |
 
+## What it follows in Rust
+
+Support for axum is new. Please [report](https://github.com/cellaxon/code-map/issues) what is missing or wrong in your project.
+
+| Part | Support |
+|---|---|
+| Endpoints | axum routers: `route`, `nest`, `merge` and `fallback`, also when they are put together over several functions, files and crates of a workspace |
+| Middleware and extractors | `from_fn`, `from_extractor` and types with `FromRequest` or `FromRequestParts` that lead to data. They are listed on their own, not as a part of each API |
+| Code at the start | `main`, when it leads to data |
+| Calls | Functions and methods by the type they are called on, traits and their implementations, also behind `Arc<dyn Trait>` and type parameters |
+| Data access | SQLx: `query`, `query_as`, `query_scalar`, their macros, the `query_file` macros, `raw_sql` and `QueryBuilder` |
+| Tables | Names in that SQL, also when it is put together with `format!`, constants or `push_str` |
+| Not supported | Diesel, SeaORM, tokio-postgres, requests to other services, scheduled jobs, routes that a macro writes (such as `utoipa-axum`), tower services of your own, frameworks other than axum |
+
 Code Map reads the source without running it, so the map can be incomplete. It shows where: uncertain connections are
 dashed, and the **Gaps** tab lists what it could not follow.
 
@@ -65,7 +79,7 @@ branch you choose, and lists the affected APIs with the changed code behind each
 highlighted on the map. New, moved and removed APIs are listed too.
 
 Methods, SQL statements, result maps, fields and data types are compared one by one, so comments and formatting do not
-count. A constant is followed only within its own class. Changed files that Code Map does not read, such as
+count. In Java a constant is followed only within its own class. Changed files that Code Map does not read, such as
 `application.yml`, are listed at the end. This needs Git, a project in a Git repository, and a trusted folder.
 
 ## Fill in gaps with an agent

@@ -108,7 +108,7 @@ export class RustCalls extends CallGraph<RustFunction, RustCall> {
       line: f.line,
       ...(missing ? { uncertain: true, note: 'missingSource' as const } : {}),
     }
-    const v = this.map.use(node, { method: f, leadsToData: this.leadsToData(f), isPlain: kind === 'class' || (kind !== 'controller' && isModule(owner)), typesOf: () => this.typesOf(f) })
+    const v = this.map.use(node, { method: f, leadsToData: this.leadsToData(f), isPlain: kind === 'function' || (kind !== 'handler' && isModule(owner)), typesOf: () => this.typesOf(f) })
     this.byFunction.set(f, v)
     return v
   }

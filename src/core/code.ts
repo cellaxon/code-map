@@ -17,7 +17,7 @@ export interface OwnerInfo {
 }
 
 export interface FunctionInfo {
-  /** `<ID of the owner>#<name>(<types of the parameters>)`: stable like the ID of the owner. */
+  /** `<ID of the owner>#<name>(<types of the parameters>)`, without the types in a language that has no overloads: stable like the ID of the owner. */
   id: string
   name: string
   owner: OwnerInfo

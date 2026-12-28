@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- New: Rust projects with axum and SQLx. The list shows the endpoints of the routers, and the map leads from the handler through services and traits to the SQL and its tables. Middleware and extractors that lead to data and `main` are in the list as well. The Changes tab, gaps, notes and the MCP server work as they do for Java. See the README for what is followed and what is not.
+
 ## 0.5.1
 
 - The ✓ button is there for every uncertain connection, also for those at the declaration of a class: SQL that was not found for a method the mapper inherits, an entity that was not found, or several classes of the same name. The gap comes back when the declaration changes. Agents can do the same with `mark_checked`, for one gap or for all of the class. Versions before 0.5.1 still list these gaps and tell agents that the note can be deleted, so update everyone who shares the file.

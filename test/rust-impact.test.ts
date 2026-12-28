@@ -79,7 +79,7 @@ it('leads from functions, constants and SQL to the APIs', async () => {
   p.change('sql/remove.sql', ['id = $1', 'id = $1 and open'])
   p.change('src/main.rs', ['from locks', 'from locks where old'])
   const found = await p.impact()
-  expect(code(found)).toEqual(['changed sql remove.sql 1', 'changed controller shop.main 1', 'changed class orders.LIMIT 1', 'changed class store.COLUMNS 1', 'changed class text.trim 1'].map((s) => s.replace('controller shop.main', 'dao shop.main')))
+  expect(code(found)).toEqual(['changed sql remove.sql 1', 'changed dao shop.main 1', 'changed constant orders.LIMIT 1', 'changed constant store.COLUMNS 1', 'changed function text.trim 1'])
   expect(apis(found)).toEqual(['GET /orders store.COLUMNS', 'POST /orders orders.LIMIT text.trim', 'DELETE /orders/{id} remove.sql', 'STARTUP shop.main shop.main'])
   expect(found.code[0]).toMatchObject({ id: 'sql:sql/remove.sql', file: 'sql/remove.sql', line: 1 })
   expect(found.marks.changed).toContain('sql:sql/remove.sql')
@@ -89,11 +89,11 @@ it('follows types into those that hold them and to where they are made', async (
   const p = repository(files)
   p.change('src/orders.rs', ['pub count: i32', 'pub count: i64'], ['Order { id: r.id }', 'Order { id: r.id + 1 }'])
   const found = await p.impact()
-  expect(code(found)).toEqual(['changed class Line (count) 1', 'changed class Order.from 2'])
+  expect(code(found)).toEqual(['changed type Line (count) 1', 'changed function Order.from 2'])
   expect(apis(found)).toEqual(['GET /orders Order.from', 'POST /orders Line Order.from'])
   p.change('src/orders.rs', ['pub struct Row { pub id: i64 }', 'pub struct Row { pub id: i32 }'])
   const row = await p.impact()
-  expect(code(row)).toEqual(['changed class Row (id) 1'])
+  expect(code(row)).toEqual(['changed type Row (id) 1'])
   expect(apis(row)).toEqual(['GET /orders Row'])
 })
 
@@ -103,7 +103,7 @@ it('tells which addresses are new, gone or different', async () => {
   const found = await p.impact()
   expect(apis(found)).toEqual(['GET /health added orders.router orders.health', 'DELETE /v2/orders/{id} moved was DELETE /orders/{id} orders.router', 'STARTUP shop.main orders.router'])
   expect(found.removed.map((r) => `${r.http} ${r.path}`)).toEqual(['POST /orders'])
-  expect(code(found)).toEqual(['changed class orders.router 3', 'added controller orders.health 1'])
+  expect(code(found)).toEqual(['changed function orders.router 3', 'added handler orders.health 1'])
 })
 
 it('counts what is taken out of the request, and new and removed files as a whole', async () => {
@@ -112,7 +112,7 @@ it('counts what is taken out of the request, and new and removed files as a whol
   p.write('src/prices.rs', 'pub struct Price; impl Price { pub fn of() {} }\npub fn total() {}\n')
   p.change('src/main.rs', ['mod text;', 'mod text; mod prices;'])
   const found = await p.impact()
-  expect(code(found)).toEqual(['changed class User.from_request_parts 1', 'added class prices 0'])
+  expect(code(found)).toEqual(['changed function User.from_request_parts 1', 'added module prices 0'])
   expect(apis(found)).toEqual(['POST /orders User.from_request_parts'])
 })
 

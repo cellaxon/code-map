@@ -214,7 +214,7 @@ export function createTools(locale: Locale): Tool[] {
         properties: {
           type: { type: 'string', enum: [...ENTRY_TYPES], description: m.argType },
           name: string(m.argName),
-          class: string(),
+          class: string(m.argClass),
           method: string(m.argMethod),
           applies_to: { type: 'array', items: { type: 'string' } },
           note: string(m.argEntryNote),
@@ -234,9 +234,9 @@ export function createTools(locale: Locale): Tool[] {
       inputSchema: {
         type: 'object',
         properties: {
-          from_class: string(),
+          from_class: string(m.argClass),
           from_method: string(m.argMethod),
-          to_class: string(),
+          to_class: string(m.argClass),
           to_method: string(m.argMethod),
           line: { type: 'integer', description: m.argLine },
           note: string(),
@@ -254,7 +254,7 @@ export function createTools(locale: Locale): Tool[] {
       description: m.markChecked,
       inputSchema: {
         type: 'object',
-        properties: { class: string(), method: string(m.argGapMethod), line: { type: 'integer', description: m.argGapLine }, note: string(m.argReason) },
+        properties: { class: string(m.argClass), method: string(m.argGapMethod), line: { type: 'integer', description: m.argGapLine }, note: string(m.argReason) },
         required: ['class', 'note'],
       },
       annotations: { readOnlyHint: false, destructiveHint: false },

@@ -1,7 +1,8 @@
 // The map as it is sent to the webview, the MCP tools and the CLI. Plain data only: the webview
 // imports these types, so nothing here may depend on Node.
 
-export type NodeKind = 'endpoint' | 'controller' | 'service' | 'component' | 'class' | 'dao' | 'mapper' | 'repository' | 'sql' | 'external' | 'dto' | 'entity' | 'table' | 'unknown'
+/** Functions outside of a class are a handler, or a service or dao after the name of their module, or a function. The last three only occur in the list of changed code. */
+export type NodeKind = 'endpoint' | 'controller' | 'handler' | 'service' | 'component' | 'class' | 'function' | 'dao' | 'mapper' | 'repository' | 'sql' | 'external' | 'dto' | 'entity' | 'table' | 'unknown' | 'type' | 'module' | 'constant'
 export type Operation = 'read' | 'write' | 'unknown'
 export type RecordStatus = 'ok' | 'stale' | 'broken'
 
@@ -200,7 +201,7 @@ export interface ProjectStats {
   endpoints: number
   files: number
   /** What else the code consists of, in the order in which to show it. */
-  counts: Partial<Record<'classes' | 'mapperXml', number>>
+  counts: Partial<Record<'classes' | 'mapperXml' | 'modules' | 'functions', number>>
 }
 
 export interface ProjectSummary {

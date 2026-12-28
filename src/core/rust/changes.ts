@@ -137,7 +137,7 @@ class Items {
     const whole = module ?? (type && change !== 'changed' && type.file === file && !other.program.types.some((t) => t.id === type.id) ? type : undefined)
 
     if (whole) {
-      const item = this.item(`${whole.id} ${whole.file}`, { change, kind: isModule(whole) ? 'class' : this.kindOfType(whole), label: whole.name, file, line: whole.line })
+      const item = this.item(`${whole.id} ${whole.file}`, { change, kind: isModule(whole) ? 'module' : this.kindOfType(whole), label: whole.name, file, line: whole.line })
       if (kind === 'function') item.nodes.push(...this.functionsOf(part).flatMap((f) => this.nodesOf(f)))
       if (kind === 'type' && type) this.reshaped.push({ item, type })
       return
@@ -153,19 +153,19 @@ class Items {
       if (f.impl?.trait && !f.impl.trait.item && owner && !extractorOf(owner)) this.reshaped.push({ item, type: owner })
     } else if (kind === 'type' || kind === 'field') {
       const label = type?.name ?? (part.owner || name)
-      const item = this.item(`t ${of.fqn} ${label} ${file}`, { change: 'changed', kind: type ? this.kindOfType(type) : 'class', label, file, line })
+      const item = this.item(`t ${of.fqn} ${label} ${file}`, { change: 'changed', kind: type ? this.kindOfType(type) : 'type', label, file, line })
       if (kind === 'field') item.details.add(name)
       if (type) this.reshaped.push({ item, type, ...(kind === 'field' ? { field: name } : {}) })
       else if (kind === 'type') this.wanted.push({ item, name, isMeant: (x) => !!x && 'alias' in x && x.module.fqn === of.fqn && x.alias.name === name, users: [] })
       if (type?.kind === 'trait') item.nodes.push(...type.methods.flatMap((f) => this.nodesOf(f)))
     } else if (kind === 'impl') {
       const label = [part.trait.replace(/<.*/, '').split('::').at(-1), part.owner.split('::').at(-1)].filter(Boolean).join(' for ')
-      const item = this.item(`i ${of.fqn} ${label} ${file}`, { change, kind: owner ? this.kindOfType(owner) : 'class', label, file, line })
+      const item = this.item(`i ${of.fqn} ${label} ${file}`, { change, kind: owner ? this.kindOfType(owner) : 'type', label, file, line })
       item.nodes.push(...of.data.impls.length ? this.implFunctions(part, own.program).flatMap((f) => this.nodesOf(f)) : [])
       if (owner) this.reshaped.push({ item, type: owner })
     } else {
       const isMacro = kind === 'macro'
-      const item = this.item(`${kind} ${of.fqn} ${part.owner} ${name} ${file}`, { change, kind: 'class', label: isMacro ? `${name}!` : `${owner?.name ?? of.name}.${name}`, file, line })
+      const item = this.item(`${kind} ${of.fqn} ${part.owner} ${name} ${file}`, { change, kind: isMacro ? 'function' : 'constant', label: isMacro ? `${name}!` : `${owner?.name ?? of.name}.${name}`, file, line })
       if (isMacro) this.wanted.push({ item, name: `${name}!`, isMeant: () => true, users: [] })
       for (const constant of isMacro ? (part.declares ?? []) : [name]) {
         this.wanted.push({ item, name: constant, isMeant: (x) => !!x && 'const' in x && x.const.name === constant && x.module.fqn === of.fqn, users: [] })
@@ -182,7 +182,7 @@ class Items {
   }
 
   private kindOfType(t: TypeInfo): ChangeItem['kind'] {
-    return this.versions.isOnMap(`dto:${t.id}`) ? 'dto' : 'class'
+    return this.versions.isOnMap(`dto:${t.id}`) ? 'dto' : 'type'
   }
 
   private functionsOf(part: Declaration): RustFunction[] {

@@ -101,7 +101,7 @@ it('records an addition, uses it in the next answer, and removes it', async () =
   const { root, write } = tempProject(Object.fromEntries([...files, 'src/main/resources/mapper/OrderMapper.xml'].map((f) => [f, read(f)])))
   const c = client(new Session(root, { wasmDir }))
   const refused = await c.request('tools/call', { name: 'add_entry_point', arguments: { type: 'scheduler', name: 'x', class: 'Nope', method: 'purge' } })
-  expect(refused.result).toEqual({ isError: true, content: [{ type: 'text', text: 'Class Nope was not found.' }] })
+  expect(refused.result).toEqual({ isError: true, content: [{ type: 'text', text: 'There is no class, type or module Nope.' }] })
 
   const added = await c.call('add_entry_point', { type: 'scheduler', name: 'nightly purge', class: 'OrderService', method: 'purge', note: 'cron' })
   const id = /Recorded (r[0-9a-f]+): scheduler "nightly purge" -> OrderService\.purge\(\)/.exec(added)?.[1] ?? ''

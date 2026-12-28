@@ -61,7 +61,7 @@ describe('the map of an axum project', () => {
     const a = await shop()
     expect(a.summary.endpoints.map((e) => `${e.http} ${e.path} ${e.handler} ${e.writes ? 'writes' : e.data ? 'reads' : '-'}${e.uncertain ? ' ?' : ''}`)).toEqual(['GET /orders orders.ping -', 'POST /orders orders.place writes', 'GET /orders/{id} orders.show reads'])
     expect(path(a, 'ep:shop::orders#place')).toEqual([
-      'endpoint POST /orders', 'controller orders.place', 'service OrderService.place', 'dao OrderStore.insert', 'sql INSERT orders', 'sql INSERT history', 'dto NewOrder', 'dto Order',
+      'endpoint POST /orders', 'handler orders.place', 'service OrderService.place', 'dao OrderStore.insert', 'sql INSERT orders', 'sql INSERT history', 'dto NewOrder', 'dto Order',
     ])
     const { nodes, edges } = a.flow('ep:shop::orders#place')
     expect(nodes.filter((n) => n.io).map((n) => `${n.io} ${n.label}`)).toEqual(['request NewOrder', 'response Order'])
@@ -121,7 +121,7 @@ pub async fn audit(State(app): State<App>, r: Request, next: Next) -> Response {
       'FILTER auth.audit auth.audit true', 'FILTER CurrentUser CurrentUser.from_request_parts true', 'FILTER MaybeUser MaybeUser.from_request_parts true',
       'STARTUP shop(bin).main shop(bin).main true',
     ])
-    expect(path(a, 'ep:filter:shop::auth::CurrentUser#from_request_parts')).toEqual(['endpoint FILTER CurrentUser', 'class CurrentUser.from_request_parts', 'dao MaybeUser.from_request_parts', 'sql SELECT sessions'])
+    expect(path(a, 'ep:filter:shop::auth::CurrentUser#from_request_parts')).toEqual(['endpoint FILTER CurrentUser', 'function CurrentUser.from_request_parts', 'dao MaybeUser.from_request_parts', 'sql SELECT sessions'])
     // No parameter of a handler: nothing uses it.
     expect(a.summary.gaps.entryCandidates.map((c) => c.class)).toEqual(['shop::auth::Unused'])
     // What is taken out of the request is not what the caller sends.

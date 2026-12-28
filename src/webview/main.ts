@@ -199,7 +199,7 @@ async function showEndpoint(id: string, options: { node?: string; view?: View } 
   heading.replaceChildren(httpTag(endpoint.http), ` ${endpoint.path}`)
   renderLegend(flow)
   graph.show(id, flow, marks, options.view)
-  const node = flow.nodes.find((n) => n.id === options.node) ?? flow.nodes.find((n) => n.kind === 'controller') ?? flow.nodes[0]
+  const node = flow.nodes.find((n) => n.id === options.node) ?? flow.nodes.find((n) => n.kind === 'controller' || n.kind === 'handler') ?? flow.nodes[0]
   visit({ endpoint: id, ...(node ? { node: node.id } : {}) })
   if (node) {
     graph.select(node.id)
