@@ -1,4 +1,5 @@
-import { isAnalysedPath } from '../core/source-files'
+import { FILE_RULES } from '../core/file-rules'
+import { mayHoldSources, rulesFor } from '../core/source-files'
 
 export type ChangeKind = 'create' | 'change' | 'delete'
 
@@ -10,9 +11,9 @@ const FILE = /(?:~|\.(?:bak|bat|class|cmd|cs|css|csv|gif|gradle|groovy|html?|ico
  * the one for the folder itself, so whatever could be a folder counts too.
  */
 export function affectsMap(file: string, kind: ChangeKind): boolean {
-  if (file === '.codemap/links.json' || isAnalysedPath(file)) return true
+  if (file === '.codemap/links.json' || rulesFor(file, FILE_RULES)) return true
   if (kind === 'change') return false
-  return file === '.codemap' || (!FILE.test(file) && isAnalysedPath(`${file}/x.java`))
+  return file === '.codemap' || (!FILE.test(file) && mayHoldSources(file, FILE_RULES))
 }
 
 /** Runs one job at a time. A request that arrives meanwhile is served by one more run after it. */

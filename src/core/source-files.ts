@@ -2,11 +2,19 @@ import { readFileSync, type Dirent } from 'node:fs'
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
-/** Folders for what a build writes. Below a source root the same names are ordinary packages: `adapter/out`. */
-const BUILD_DIRS = new Set(['target', 'build', 'out', 'dist', 'bin'])
-const SOURCE_ROOT = /(?:^|\/)src\/[^/]+\/(?:java|resources)\//
-/** Test source sets: test, integrationTest, testFixtures... */
-const TEST_SOURCES = /(?:^|\/)src\/[^/]*test[^/]*\//i
+/** Which files a language is written in. */
+export interface FileRules {
+  /** Every file that is read. */
+  sources: RegExp
+  /** Those with functions in them, in which the editor offers the map. */
+  code: RegExp
+  /** ID of the language in VS Code. */
+  editorLanguage: string
+  /** They show that a folder holds such a project. */
+  projectFiles: string[]
+  /** Whether a folder holds only tests or what a build writes, given that the folders around it do not. */
+  isSkipped(folder: string): boolean
+}
 
 export interface SourceFile {
   /** Relative to the analysed folder, with forward slashes. */
@@ -15,20 +23,24 @@ export interface SourceFile {
   size: number
 }
 
-/** Whether a folder is left out, given that the folders around it are not. */
-function isSkipped(folder: string): boolean {
+const isHidden = (folder: string): boolean => {
   const name = folder.slice(folder.lastIndexOf('/') + 1)
-  return name.startsWith('.') || name === 'node_modules' || (BUILD_DIRS.has(name) && !SOURCE_ROOT.test(folder)) || TEST_SOURCES.test(`${folder}/`)
+  return name.startsWith('.') || name === 'node_modules'
 }
+const isLeftOut = (folder: string, rules: FileRules): boolean => isHidden(folder) || rules.isSkipped(folder)
 
-export function isAnalysedPath(file: string): boolean {
-  if (!/\.(java|xml)$/.test(file)) return false
-  for (let at = file.indexOf('/'); at >= 0; at = file.indexOf('/', at + 1)) if (isSkipped(file.slice(0, at))) return false
+/** Whether a language looks into the folders around a file. */
+function isLookedInto(file: string, rules: FileRules): boolean {
+  for (let at = file.indexOf('/'); at >= 0; at = file.indexOf('/', at + 1)) if (isLeftOut(file.slice(0, at), rules)) return false
   return true
 }
 
-/** Lists Java and XML files. Symbolic links are not followed; folders that cannot be read are skipped. */
-export async function listSources(root: string, onFolder?: (folder: string, folders: number, files: number) => void): Promise<SourceFile[]> {
+/** The rules under which a file is read; none for other files. */
+export const rulesFor = (file: string, all: readonly FileRules[]): FileRules | undefined => all.find((r) => r.sources.test(file) && isLookedInto(file, r))
+export const mayHoldSources = (folder: string, all: readonly FileRules[]): boolean => all.some((r) => isLookedInto(`${folder}/`, r))
+
+/** Lists the files to read. Symbolic links are not followed; folders that cannot be read are skipped. */
+export async function listSources(root: string, all: readonly FileRules[], onFolder?: (folder: string, folders: number, files: number) => void): Promise<SourceFile[]> {
   const out: SourceFile[] = []
   const add = async (file: string): Promise<void> => {
     try {
@@ -45,8 +57,8 @@ export async function listSources(root: string, onFolder?: (folder: string, fold
     await Promise.all(
       entries.map((e) => {
         const path = dir ? `${dir}/${e.name}` : e.name
-        if (e.isDirectory()) return isSkipped(path) ? undefined : walk(path)
-        return e.isFile() && isAnalysedPath(path) ? add(path) : undefined
+        if (e.isDirectory()) return all.every((r) => isLeftOut(path, r)) ? undefined : walk(path)
+        return e.isFile() && rulesFor(path, all) ? add(path) : undefined
       }),
     )
   }

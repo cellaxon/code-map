@@ -1,7 +1,7 @@
 // What the map needs to know about the code of a project, whatever language it is written in. Each language has a
 // folder of its own that provides this, and nothing outside of it depends on how: see languages.ts.
 import type { AppliedLink } from './call-graph'
-import type { EntryCandidate, UnusedStatement } from './types'
+import type { ChangedCode, EntryCandidate, ProjectStats, UnusedStatement } from './types'
 import type { Vertex, Vertices } from './vertices'
 
 /** What functions belong to: a class, or the module for a function outside of one. */
@@ -53,10 +53,32 @@ export interface EntryPoint {
 export interface Code {
   readonly owners: readonly OwnerInfo[]
   readonly entryPoints: readonly EntryPoint[]
+  readonly counts: ProjectStats['counts']
   /** The functions of which one runs when this one is called: itself, or what implements it. None for code of another language. */
   implementations(id: string): FunctionInfo[]
+  /** What differs in some files of this language. */
+  compare(files: string[], versions: FileVersions): Promise<Comparison>
   /** Puts everything that can be part of a path on the map. The links are what records add, by the ID of the function that calls. */
   connect(map: Vertices, links: Map<string, AppliedLink[]>, entries: readonly EntryPoint[]): Connected
+}
+
+/** Two versions of files. Nothing for a file that there is or was not. */
+export interface FileVersions {
+  wasmDir: string
+  before(file: string): string | undefined
+  now(file: string): Promise<string | undefined>
+  /** Whether a node is part of the map, which is of the current version. */
+  isOnMap(node: string): boolean
+}
+/** A change, the nodes that stand for it on the map, and functions that it affects without a call. */
+export type ChangeItem = Omit<ChangedCode, 'apis'> & { nodes: string[]; near: string[] }
+export interface Comparison {
+  items: ChangeItem[]
+  /** Both empty when the change cannot have to do with them. */
+  before: readonly EntryPoint[]
+  now: readonly EntryPoint[]
+  /** Files that have nothing to do with the map after all. */
+  others: string[]
 }
 
 /** Where a path starts, and the types that go in and come out. */

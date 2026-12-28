@@ -1,5 +1,6 @@
 import { basename, join } from 'node:path'
 import * as vscode from 'vscode'
+import { FILE_RULES } from '../core/file-rules'
 import type { EndpointRef, MethodHit, Progress } from '../core/types'
 import { progressText, toLocale, translator } from '../shared/messages'
 import { Debounce } from './changes'
@@ -15,7 +16,8 @@ import { UsageLog } from './usage-log'
 
 /** The cursor rests this long before the side bar follows it. */
 const CURSOR_MS = 200
-const BUILD_FILES = '**/{pom.xml,build.gradle,build.gradle.kts}'
+/** Same as the activation events in package.json. */
+const PROJECT_FILES = `**/{${FILE_RULES.flatMap((r) => r.projectFiles).join()}}`
 
 /** For the integration test only. */
 export interface TestApi {
@@ -108,7 +110,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
 
   const localFolders = (): vscode.WorkspaceFolder[] => (vscode.workspace.workspaceFolders ?? []).filter((f) => f.uri.scheme === 'file')
   const buildFolders = async (): Promise<vscode.WorkspaceFolder[]> => {
-    const found = await Promise.all(localFolders().map(async (f) => ((await vscode.workspace.findFiles(new vscode.RelativePattern(f, BUILD_FILES), undefined, 1)).length ? f : undefined)))
+    const found = await Promise.all(localFolders().map(async (f) => ((await vscode.workspace.findFiles(new vscode.RelativePattern(f, PROJECT_FILES), undefined, 1)).length ? f : undefined)))
     return found.filter((f) => f !== undefined)
   }
   const analyseAll = async (): Promise<void> => {
@@ -191,7 +193,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
   const methodAtCursor = async (): Promise<Cursor | undefined> => {
     const editor = vscode.window.activeTextEditor
     const folder = editor && vscode.workspace.getWorkspaceFolder(editor.document.uri)
-    if (!editor || folder?.uri.scheme !== 'file' || !editor.document.uri.path.endsWith('.java')) return undefined
+    if (!editor || folder?.uri.scheme !== 'file' || !FILE_RULES.some((r) => r.code.test(editor.document.uri.path))) return undefined
     const project = projectOf(folder)
     const hit = await project.request('methodAt', { file: project.relative(editor.document.uri), line: editor.selection.active.line + 1 })
     return hit ? { project, hit } : undefined
@@ -276,7 +278,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
       void followCursor()
     }),
     cursorMoved,
-    vscode.languages.registerCodeLensProvider({ language: 'java', scheme: 'file' }, links),
+    vscode.languages.registerCodeLensProvider(FILE_RULES.map((r) => ({ language: r.editorLanguage, scheme: 'file' })), links),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (links.affectedBy(e)) links.refresh()
     }),

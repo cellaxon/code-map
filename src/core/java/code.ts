@@ -1,19 +1,24 @@
 import type { AppliedLink } from '../call-graph'
-import type { Code, EntryPoint, FunctionInfo } from '../code'
+import type { Code, Comparison, EntryPoint, FunctionInfo, FileVersions } from '../code'
 import type { Vertices } from '../vertices'
 import { JavaCalls } from './calls'
+import { compareJava } from './changes'
 import { findEndpoints, type Handler } from './endpoints'
 import type { ClassInfo, Program } from './program'
 import { findTriggers } from './triggers'
+
+export const entryPointsOf = (program: Program): Handler[] => [...findEndpoints(program), ...findTriggers(program)]
 
 /** The Java code of a project. */
 export class JavaCode implements Code {
   readonly owners: readonly ClassInfo[]
   readonly entryPoints: readonly Handler[]
+  readonly counts: { classes: number; mapperXml: number }
 
   constructor(readonly program: Program) {
     this.owners = program.classes
-    this.entryPoints = [...findEndpoints(program), ...findTriggers(program)]
+    this.counts = { classes: program.classes.length, mapperXml: program.namespaces.size }
+    this.entryPoints = entryPointsOf(program)
   }
 
   implementations(id: string): FunctionInfo[] {
@@ -26,6 +31,10 @@ export class JavaCode implements Code {
     const signature = id.slice(id.indexOf('#'))
     const found = program.implementersOf(m.owner).flatMap((c) => c.methods.filter((x) => x.hasBody && x.id.endsWith(signature)))
     return found.length ? found : [m]
+  }
+
+  compare(files: string[], versions: FileVersions): Promise<Comparison> {
+    return compareJava(this, files, versions)
   }
 
   connect(map: Vertices, links: Map<string, AppliedLink[]>, entries: readonly EntryPoint[]): JavaCalls {

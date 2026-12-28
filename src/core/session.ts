@@ -2,6 +2,7 @@ import { statSync } from 'node:fs'
 import { join } from 'node:path'
 import { analyze, fingerprint, type Analysis, type AnalyzeOptions, type FileCache } from './analyze'
 import { STORE_FILE } from './records'
+import { LANGUAGES } from './languages'
 import { listSources } from './source-files'
 
 /** Keeps one project's map up to date for a process that answers questions about it. */
@@ -41,6 +42,6 @@ export class Session {
     } catch {
       // no records yet
     }
-    return `${store}\n${fingerprint(await listSources(this.root))}`
+    return `${store}\n${fingerprint(await listSources(this.root, (this.options.languages ?? LANGUAGES).map((l) => l.files)))}`
   }
 }

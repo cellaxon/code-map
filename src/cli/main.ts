@@ -57,7 +57,7 @@ async function main(): Promise<void> {
     return
   }
   const { stats } = summary
-  console.log(`endpoints ${stats.endpoints}, classes ${stats.javaClasses}, mapper XML ${stats.mapperXml}, gaps ${openGaps(summary.gaps)}`)
+  console.log(`endpoints ${stats.endpoints}, ${Object.entries(stats.counts).map(([what, n]) => `${what} ${n}, `).join('')}gaps ${openGaps(summary.gaps)}`)
   if (command === 'serve') {
     const url = await startServer({ session, locale, port: Number(values.port), assets: join(__dirname, 'webview'), open: (file, line) => openEditor(values.editor, file, line) })
     console.log(url)

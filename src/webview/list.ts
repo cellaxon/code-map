@@ -349,7 +349,7 @@ export class ListView {
 
   private renderHeader(project: ProjectSummary): void {
     const { stats: s, gaps: g } = project
-    this.stats.replaceChildren(h('b', {}, project.name), ` ${this.t('ui.stats', { classes: s.javaClasses, mappers: s.mapperXml })}`)
+    this.stats.replaceChildren(h('b', {}, project.name), ` ${Object.entries(s.counts).map(([what, n]) => this.t(`stats.${what as keyof typeof s.counts}`, { n })).join(' · ')}`)
     const count = (n: number): HTMLElement => h('span', { className: 'count' }, String(n))
     this.endpointsTab.replaceChildren(this.t('ui.endpoints'), count(s.endpoints))
     this.renderChangesTab()

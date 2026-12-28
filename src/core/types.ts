@@ -197,12 +197,10 @@ export interface RecordInfo {
 }
 
 export interface ProjectStats {
-  javaClasses: number
-  mapperXml: number
-  xmlStatements: number
   endpoints: number
-  roles: Record<string, number>
   files: number
+  /** What else the code consists of, in the order in which to show it. */
+  counts: Partial<Record<'classes' | 'mapperXml', number>>
 }
 
 export interface ProjectSummary {

@@ -1,21 +1,19 @@
 import { basename } from 'node:path'
-import type { Parser } from 'web-tree-sitter'
 import { Codebase } from './code'
-import { JavaCode } from './java/code'
-import { extractJava } from './java/extract-java'
-import { extractMapper } from './java/extract-mapper'
 import { Graph, type AppliedRecord } from './graph'
-import type { JavaFileData, MapperFileData } from './java/model'
-import { Program } from './java/program'
+import type { Language, Reader } from './language'
+import { LANGUAGES } from './languages'
+import { pacer } from './pace'
 import { evidenceOf, findSnippet, loadRecords, rangeHash, snippetAt, WHO_CALLS, type CodeRecord, type StoreProblem } from './records'
-import { listSources, loadSource, readAhead, readSource, splitLines, type SourceFile, type SourceText } from './source-files'
-import { createJavaParser } from './java/syntax'
+import { listSources, loadSource, readAhead, readSource, rulesFor, splitLines, type FileRules, type SourceFile, type SourceText } from './source-files'
 import { impactOf } from './impact'
-import type { EndpointRef, FileProblem, Flow, FoundCode, Impact, MethodHit, MethodLine, Progress, ProjectSummary, TableInfo, TypeRef } from './types'
+import type { EndpointRef, FileProblem, Flow, FoundCode, Impact, MethodHit, MethodLine, Progress, ProjectStats, ProjectSummary, TableInfo, TypeRef } from './types'
 
 export interface AnalyzeOptions {
-  /** Folder that holds web-tree-sitter.wasm and tree-sitter-java.wasm. */
+  /** Folder that holds web-tree-sitter.wasm and the grammars. */
   wasmDir: string
+  /** All that there are, unless said otherwise. */
+  languages?: readonly Language[]
   maxDepth?: number
   /** Keep and pass the same map to read only changed files the next time. */
   cache?: FileCache
@@ -27,8 +25,8 @@ export interface ExtractedFile {
   mtimeMs: number
   size: number
   problems: FileProblem[]
-  java?: JavaFileData
-  mapper?: MapperFileData
+  /** In the form of the language that reads it. Absent if the file has nothing to do with the map. */
+  data?: unknown
 }
 export type FileCache = Map<string, ExtractedFile>
 
@@ -39,9 +37,7 @@ export interface Timings {
   graphMs: number
 }
 
-const YIELD_EVERY_MS = 30
 const REPORT_EVERY_MS = 100
-const nextTurn = (): Promise<void> => new Promise((done) => setImmediate(done))
 
 /** Passes on the first report of each phase and then only one now and then: there may be thousands. */
 function throttle(report: AnalyzeOptions['onProgress']): (p: Progress) => void {
@@ -56,22 +52,17 @@ function throttle(report: AnalyzeOptions['onProgress']): (p: Progress) => void {
   }
 }
 
-function extract(parser: Parser, { file, mtimeMs, size }: SourceFile, source: SourceText | Error): ExtractedFile {
+function extract(reader: Reader<unknown>, { file, mtimeMs, size }: SourceFile, source: SourceText | Error): ExtractedFile {
   const problems: FileProblem[] = []
-  const done = (data?: Pick<ExtractedFile, 'java' | 'mapper'>): ExtractedFile => ({ mtimeMs, size, problems, ...data })
+  const done = (data?: unknown): ExtractedFile => ({ mtimeMs, size, problems, ...(data === undefined ? {} : { data }) })
   try {
     if (source instanceof Error) throw source
     const { text, utf8 } = source
-    if (!file.endsWith('.java')) {
-      const mapper = text.includes('<mapper') ? extractMapper(file, text) : null
-      if (!mapper) return done()
-      if (!utf8) problems.push({ file, reason: 'encoding' })
-      return done({ mapper })
-    }
-    const java = extractJava(parser, file, text)
-    if (java.syntaxErrorLine !== undefined) problems.push({ file, reason: 'syntax', line: java.syntaxErrorLine })
+    const found = reader.read(file, text)
+    if (!found) return done()
+    if (found.syntaxErrorLine !== undefined) problems.push({ file, reason: 'syntax', line: found.syntaxErrorLine })
     if (!utf8) problems.push({ file, reason: 'encoding' })
-    return done({ java })
+    return done(found.data)
   } catch (e) {
     // The message of a file system error holds the full path; its code says enough.
     const detail = e instanceof Error ? ((e as NodeJS.ErrnoException).code ?? e.message.split('\n')[0] ?? '') : String(e)
@@ -80,8 +71,14 @@ function extract(parser: Parser, { file, mtimeMs, size }: SourceFile, source: So
   }
 }
 
+const rulesOf = (languages: readonly Language[]): FileRules[] => languages.map((l) => l.files)
+function languageOf(file: string, languages: readonly Language[]): Language | undefined {
+  const rules = rulesFor(file, rulesOf(languages))
+  return languages.find((l) => l.files === rules)
+}
+
 /** Brings the cache in line with the files on disk: reads new and changed files, forgets deleted ones. */
-async function updateCache(cache: FileCache, sources: SourceFile[], root: string, wasmDir: string, report: (p: Progress) => void): Promise<number> {
+async function updateCache(cache: FileCache, sources: SourceFile[], root: string, wasmDir: string, languages: readonly Language[], report: (p: Progress) => void): Promise<number> {
   const listed = new Set(sources.map((s) => s.file))
   for (const file of cache.keys()) if (!listed.has(file)) cache.delete(file)
   const changed = sources.filter((s) => {
@@ -90,9 +87,16 @@ async function updateCache(cache: FileCache, sources: SourceFile[], root: string
     return !known || known.mtimeMs !== s.mtimeMs || known.size !== s.size || known.problems.some((p) => p.reason === 'read')
   })
   if (!changed.length) return 0
-  const parser = await createJavaParser(wasmDir)
+  const readers = new Map<Language, Reader<unknown>>()
+  const readerOf = async (file: string): Promise<Reader<unknown>> => {
+    const language = languageOf(file, languages)
+    if (!language) throw new Error(`no language for ${file}`)
+    let reader = readers.get(language)
+    if (!reader) readers.set(language, (reader = await language.open(wasmDir)))
+    return reader
+  }
   try {
-    let lastYield = performance.now()
+    const pause = pacer()
     const load = async (s: SourceFile): Promise<{ s: SourceFile; source: SourceText | Error }> => ({
       s,
       source: await loadSource(root, s.file).catch((e: unknown) => (e instanceof Error ? e : new Error(String(e)))),
@@ -102,14 +106,11 @@ async function updateCache(cache: FileCache, sources: SourceFile[], root: string
     for await (const { s, source } of readAhead(changed, load)) {
       // Before parsing, so that a file that takes long is the one named.
       report({ phase: 'read', done: done++, total: changed.length, at: s.file })
-      cache.set(s.file, extract(parser, s, source))
-      if (performance.now() - lastYield > YIELD_EVERY_MS) {
-        await nextTurn()
-        lastYield = performance.now()
-      }
+      cache.set(s.file, extract(await readerOf(s.file), s, source))
+      await pause()
     }
   } finally {
-    parser.delete()
+    for (const r of readers.values()) r.close()
   }
   return changed.length
 }
@@ -118,25 +119,27 @@ async function updateCache(cache: FileCache, sources: SourceFile[], root: string
 export async function analyze(root: string, options: AnalyzeOptions): Promise<Analysis> {
   const started = performance.now()
   const report = throttle(options.onProgress)
-  const sources = await listSources(root, (at, folders, files) => report({ phase: 'scan', folders, files, at }))
+  const languages = options.languages ?? LANGUAGES
+  const sources = await listSources(root, rulesOf(languages), (at, folders, files) => report({ phase: 'scan', folders, files, at }))
   const cache = options.cache ?? new Map<string, ExtractedFile>()
-  const filesRead = await updateCache(cache, sources, root, options.wasmDir, report)
-  const java: JavaFileData[] = []
-  const mappers: MapperFileData[] = []
+  const filesRead = await updateCache(cache, sources, root, options.wasmDir, languages, report)
+  const read = new Map<Language, unknown[]>()
   const problems: FileProblem[] = []
   const files = new Set<string>()
   for (const { file } of sources) {
     const known = cache.get(file)
     if (!known) continue
     problems.push(...known.problems)
-    if (known.java) java.push(known.java)
-    if (known.mapper) mappers.push(known.mapper)
-    if (known.java || known.mapper) files.add(file)
+    const language = known.data === undefined ? undefined : languageOf(file, languages)
+    if (!language) continue
+    files.add(file)
+    const list = read.get(language)
+    if (list) list.push(known.data)
+    else read.set(language, [known.data])
   }
   const extracted = performance.now()
   report({ phase: 'build', files: files.size })
-  const program = new Program(java, mappers)
-  const code = new Codebase([new JavaCode(program)])
+  const code = new Codebase(languages.map((l) => l.link(read.get(l) ?? [])))
   const { entries, problem } = loadRecords(root)
   const records = applyRecords(root, code, entries)
   // Someone may have recorded a job or listener already: that record, with its name and evidence, is shown instead.
@@ -144,7 +147,7 @@ export async function analyze(root: string, options: AnalyzeOptions): Promise<An
   const entryPoints = code.entryPoints.filter((h) => !h.entryType || !recorded.has(`${h.entryType}:${h.method.id}`))
   const graph = new Graph({ code, entryPoints, records, files: problems, ...(options.maxDepth === undefined ? {} : { maxDepth: options.maxDepth }) })
   const timings = { filesRead, extractMs: extracted - started, graphMs: performance.now() - extracted }
-  return new Analysis(root, options.wasmDir, sources, files, program, code, records, graph, timings, problem)
+  return new Analysis(root, options.wasmDir, languages, sources, files, code, records, graph, timings, problem)
 }
 
 /** Matches records against the current code: follows moved lines, marks what needs another look. */
@@ -184,9 +187,9 @@ export class Analysis {
   constructor(
     readonly root: string,
     readonly wasmDir: string,
+    readonly languages: readonly Language[],
     readonly sources: SourceFile[],
     private readonly files: Set<string>,
-    readonly program: Program,
     /** The code itself, to look things up. */
     readonly code: Codebase,
     readonly records: AppliedRecord[],
@@ -194,16 +197,11 @@ export class Analysis {
     readonly timings: Timings,
     storeProblem?: StoreProblem,
   ) {
-    const roles: Record<string, number> = {}
-    for (const c of program.classes) roles[program.role(c)] = (roles[program.role(c)] ?? 0) + 1
     this.summary = {
       name: basename(root),
       stats: {
-        javaClasses: program.classes.length,
-        mapperXml: program.namespaces.size,
-        xmlStatements: program.statements.size,
         endpoints: graph.endpoints.length,
-        roles,
+        counts: Object.assign({}, ...code.parts.filter((p) => Object.values(p.counts).some(Boolean)).map((p) => p.counts)) as ProjectStats['counts'],
         files: files.size,
       },
       endpoints: graph.endpoints,
