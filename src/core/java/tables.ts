@@ -46,6 +46,8 @@ export class Tables {
     const written = (table?.args.name ?? table?.args.value)?.[0]
     if (written) return { name: stringValue(written).text, at }
     const entity = this.annotation(cls, 'Entity')
+    const other = !table && !entity ? this.findStore(cls) : null
+    if (other) return other
     if (!table && !entity) return plus || this.program.isPlusEntity(cls) ? { name: schema + plusTableName(cls), assumed: true, at } : null
     // Without a table of its own, a subclass shares that of the class it extends, unless told otherwise.
     const parent = this.program.supertypes(cls).find((s) => s.cls && this.annotation(s.cls, 'Entity'))?.cls
@@ -55,6 +57,17 @@ export class Tables {
     }
     const named = entity?.args.name?.[0]
     return { name: snakeCase(named ? stringValue(named).text : cls.name), assumed: true, at }
+  }
+
+  /** Spring Data without SQL: a collection of MongoDB, an index of Elasticsearch, keys of Redis. */
+  private findStore(cls: ClassInfo): EntityTable | null {
+    const at = { file: cls.file, line: cls.line }
+    const store = this.annotation(cls, 'Document') ?? this.annotation(cls, 'RedisHash')
+    if (!store) return null
+    const { collection, indexName, value } = store.args
+    const [written] = collection ?? indexName ?? value ?? []
+    // MongoDB takes the name of the class.
+    return written ? { name: stringValue(written).text, at } : { name: store.name === 'Document' ? cls.name.charAt(0).toLowerCase() + cls.name.slice(1) : cls.fqn, assumed: true, at }
   }
 
   /** The name JPQL and the default names of collection tables use. */

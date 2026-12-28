@@ -76,7 +76,12 @@ export const REPOSITORY_BASES = new Set([
   'ListCrudRepository',
   'ListPagingAndSortingRepository',
   'JpaSpecificationExecutor',
+  'QuerydslPredicateExecutor',
   'ReactiveCrudRepository',
+  'ReactiveSortingRepository',
+  'R2dbcRepository',
+  'KeyValueRepository',
+  ...['Mongo', 'Elasticsearch', 'Cassandra', 'Couchbase', 'Neo4j'].flatMap((n) => [`${n}Repository`, `Reactive${n}Repository`]),
 ])
 
 const LOGGER_ANNOTATIONS = new Set(['Slf4j', 'XSlf4j', 'Log', 'Log4j', 'Log4j2', 'CommonsLog', 'JBossLog', 'Flogger', 'CustomLog'])
@@ -652,7 +657,7 @@ export class Program {
     if (cls.kind === 'interface' && ((has('Mapper') && !isConverter(cls)) || this.namespaces.has(cls.fqn) || cls.methods.some((m) => m.annotations.some((a) => SQL_ANNOTATIONS[a.name])))) return 'mapper'
     if (cls.kind === 'interface' && this.plus(selfType(cls))?.kind === 'mapper') return 'mapper'
     if (this.repositoryEntity(cls)) return 'repository'
-    if (has('Entity', 'Table', 'TableName', 'Document', 'MappedSuperclass')) return 'entity'
+    if (has('Entity', 'Table', 'TableName', 'Document', 'RedisHash', 'MappedSuperclass')) return 'entity'
     if (has('Service')) return 'service'
     if (has('Repository')) return 'dao'
     if (has('Component', 'Configuration')) return 'component'

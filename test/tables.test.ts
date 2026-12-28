@@ -106,6 +106,29 @@ it('finds the tables of entities, queries and EntityManager calls', async () => 
   ])
 })
 
+it('finds the collections and indexes of stores without SQL', async () => {
+  const { tables } = await tablesOf({
+    'src/a/C.java': controller(
+      `@GetMapping("/visit") Object a() { return visits.findById("1"); }
+  @PostMapping("/visit") void b(Visit v) { visits.save(v); }
+  @GetMapping("/product") Object c() { return products.byName("x"); }
+  @GetMapping("/template") Object d() { return mongo.find(new Query(), Note.class); }
+  @PutMapping("/template") void e(Note n) { mongo.updateFirst(new Query(), new Update(), Note.class); mongo.getConverter(); }
+  @GetMapping("/search") Object f() { return elastic.search(query, Product.class); }
+  @GetMapping("/session") Object g() { return sessions.findAll(); }`,
+      'Visits visits; Products products; Sessions sessions; org.springframework.data.mongodb.core.MongoTemplate mongo; ElasticsearchOperations elastic;',
+    ),
+    'src/a/Visits.java': 'package a; public interface Visits extends org.springframework.data.mongodb.repository.MongoRepository<Visit, String> { }',
+    'src/a/Products.java': 'package a; public interface Products extends ElasticsearchRepository<Product, Long> { @Query("{\\"match\\": {\\"name\\": \\"?0\\"}}") Object byName(String name); }',
+    'src/a/Sessions.java': 'package a; public interface Sessions extends CrudRepository<LoginSession, Long> { }',
+    'src/a/Visit.java': 'package a; @Document(collection = "visits") public class Visit { @Id String id; }',
+    'src/a/Note.java': 'package a; @Document public class Note { @Id String id; }',
+    'src/a/Product.java': 'package a; @Document(indexName = "product") public class Product { @Id Long id; }',
+    'src/a/LoginSession.java': 'package a; @RedisHash("sessions") public class LoginSession { @Id Long id; }',
+  })
+  expect(tables).toEqual(['note: /template read, /template write', 'product: /product read, /search read', 'sessions: /session read', 'visits: /visit read, /visit write'])
+})
+
 it('does not take an entity in a request or a response for the use of its table', async () => {
   const { tables } = await tablesOf({
     'src/a/C.java': controller('@PostMapping("/x") Item x(@RequestBody Item i) { m.a(); return i; }'),

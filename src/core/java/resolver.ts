@@ -8,6 +8,10 @@ const JDBC_TYPES = new Set(['JdbcTemplate', 'NamedParameterJdbcTemplate', 'JdbcC
 const JDBC_READ = /^(query|find|get|select|createQuery|createNativeQuery)/
 /** EntityManager methods that take an entity or its class. */
 const ENTITY_CALLS = new Set(['persist', 'merge', 'remove', 'refresh', 'lock', 'find', 'getReference'])
+/** What Spring Data offers for stores without SQL. */
+const STORES = /^(?:Reactive)?(?:Mongo|Elasticsearch(?:Rest)?)(?:Template|Operations)$/
+const STORE_WRITE = /^(?:save|insert|update|upsert|remove|delete|findAnd|replace|bulk|index$)/
+const STORE_READ = /^(?:find|get$|multiGet|query|search|stream|scroll|count|exists|aggregate|distinct|estimated)/
 /** Methods a repository or a mapper can have; the others called in a default method belong to something else. */
 const OBJECT_METHODS = new Set(['getClass', 'hashCode', 'equals', 'toString'])
 const REPOSITORY_METHOD = /^(find|get|query|search|stream|count|exists|read|select|list|page|save|delete|remove|insert|update|flush)(?!Class$)/
@@ -559,6 +563,11 @@ export class Resolver {
         const { sql } = call
         const entity = on.base === 'EntityManager' && ENTITY_CALLS.has(call.name) ? this.entityOf(this.typeOf(call.args[0], m)) : undefined
         return { ...res, ret: this.byClass(call, m), terminal: { kind: 'jdbc', api: on.base, op, ...(sql && !on.base.startsWith('SqlSession') ? { sql } : {}), ...(entity ? { entity } : {}) } }
+      }
+      if (STORES.test(on.base)) {
+        const op = STORE_WRITE.test(call.name) ? 'write' : STORE_READ.test(call.name) ? 'read' : undefined
+        const entity = op && call.args.map((a) => this.entityOf(this.typeOf(a, m))).find((e) => e)
+        if (op) return { ...res, ret: this.byClass(call, m), terminal: { kind: 'jdbc', api: on.base, op, ...(entity ? { entity } : {}) } }
       }
       // A base class for the DAOs of all entities works on the repository that its subclasses hand it.
       if (REPOSITORY_BASES.has(on.base) && REPOSITORY_METHOD.test(call.name)) {
