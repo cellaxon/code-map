@@ -9,7 +9,6 @@ export interface MethodInfo extends MethodData {
   id: string
   owner: ClassInfo
   file: string
-  /** Set for the version of an inherited method that runs on an object of this class. */
   self?: ClassInfo
 }
 export interface ClassInfo extends Omit<ClassData, 'methods'> {

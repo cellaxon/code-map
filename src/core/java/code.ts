@@ -1,4 +1,7 @@
-import type { Code, FunctionInfo } from '../code'
+import type { AppliedLink } from '../call-graph'
+import type { Code, EntryPoint, FunctionInfo } from '../code'
+import type { Vertices } from '../vertices'
+import { JavaCalls } from './calls'
 import { findEndpoints, type Handler } from './endpoints'
 import type { ClassInfo, Program } from './program'
 import { findTriggers } from './triggers'
@@ -23,5 +26,10 @@ export class JavaCode implements Code {
     const signature = id.slice(id.indexOf('#'))
     const found = program.implementersOf(m.owner).flatMap((c) => c.methods.filter((x) => x.hasBody && x.id.endsWith(signature)))
     return found.length ? found : [m]
+  }
+
+  connect(map: Vertices, links: Map<string, AppliedLink[]>, entries: readonly EntryPoint[]): JavaCalls {
+    const wanted = new Set(entries)
+    return new JavaCalls(this.program, map, links, this.entryPoints.filter((e) => wanted.has(e)))
   }
 }

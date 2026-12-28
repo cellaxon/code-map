@@ -1,5 +1,8 @@
 // What the map needs to know about the code of a project, whatever language it is written in. Each language has a
 // folder of its own that provides this, and nothing outside of it depends on how: see languages.ts.
+import type { AppliedLink } from './call-graph'
+import type { EntryCandidate, UnusedStatement } from './types'
+import type { Vertex, Vertices } from './vertices'
 
 /** What functions belong to: a class, or the module for a function outside of one. */
 export interface OwnerInfo {
@@ -25,6 +28,8 @@ export interface FunctionInfo {
   start: number
   endLine: number
   hasBody: boolean
+  /** Set for the version of an inherited method that runs on an object of this class. */
+  self?: OwnerInfo
 }
 
 /** Where the outside gets in. */
@@ -50,6 +55,24 @@ export interface Code {
   readonly entryPoints: readonly EntryPoint[]
   /** The functions of which one runs when this one is called: itself, or what implements it. None for code of another language. */
   implementations(id: string): FunctionInfo[]
+  /** Puts everything that can be part of a path on the map. The links are what records add, by the ID of the function that calls. */
+  connect(map: Vertices, links: Map<string, AppliedLink[]>, entries: readonly EntryPoint[]): Connected
+}
+
+/** Where a path starts, and the types that go in and come out. */
+export interface Entrance {
+  vertex: Vertex
+  requests: Vertex[]
+  responses: Vertex[]
+}
+
+/** The code after it was put on the map. */
+export interface Connected {
+  /** Nothing for code of another language. */
+  enter(id: string, entry?: EntryPoint): Entrance | undefined
+  /** Functions that lead to data access but that nothing calls and no path contains. */
+  entryCandidates(isReached: (node: string) => boolean): EntryCandidate[]
+  unusedStatements(): UnusedStatement[]
 }
 
 /** The simple name of something that is written in full. */
@@ -60,9 +83,11 @@ export class Codebase {
   private byId?: { owners: Map<string, OwnerInfo>; functions: Map<string, FunctionInfo> }
 
   readonly owners: readonly OwnerInfo[]
+  readonly entryPoints: readonly EntryPoint[]
 
   constructor(readonly parts: readonly Code[]) {
     this.owners = parts.flatMap((p) => p.owners)
+    this.entryPoints = parts.flatMap((p) => p.entryPoints)
   }
 
   owner(id: string): OwnerInfo | undefined {

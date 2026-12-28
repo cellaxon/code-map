@@ -8,7 +8,6 @@ import { Graph, type AppliedRecord } from './graph'
 import type { JavaFileData, MapperFileData } from './java/model'
 import { Program } from './java/program'
 import { evidenceOf, findSnippet, loadRecords, rangeHash, snippetAt, WHO_CALLS, type CodeRecord, type StoreProblem } from './records'
-import { Resolver } from './java/resolver'
 import { listSources, loadSource, readAhead, readSource, splitLines, type SourceFile, type SourceText } from './source-files'
 import { createJavaParser } from './java/syntax'
 import { impactOf } from './impact'
@@ -137,21 +136,20 @@ export async function analyze(root: string, options: AnalyzeOptions): Promise<An
   const extracted = performance.now()
   report({ phase: 'build', files: files.size })
   const program = new Program(java, mappers)
-  const javaCode = new JavaCode(program)
-  const code = new Codebase([javaCode])
+  const code = new Codebase([new JavaCode(program)])
   const { entries, problem } = loadRecords(root)
   const records = applyRecords(root, code, entries)
   // Someone may have recorded a job or listener already: that record, with its name and evidence, is shown instead.
   const recorded = new Set(records.map((r) => (r.type === 'entry' && r.status !== 'broken' ? `${r.entryType}:${r.method}` : '')))
-  const handlers = javaCode.entryPoints.filter((h) => !h.entryType || !recorded.has(`${h.entryType}:${h.method.id}`))
-  const graph = new Graph({ program, resolver: new Resolver(program), handlers, records, files: problems, ...(options.maxDepth === undefined ? {} : { maxDepth: options.maxDepth }) })
+  const entryPoints = code.entryPoints.filter((h) => !h.entryType || !recorded.has(`${h.entryType}:${h.method.id}`))
+  const graph = new Graph({ code, entryPoints, records, files: problems, ...(options.maxDepth === undefined ? {} : { maxDepth: options.maxDepth }) })
   const timings = { filesRead, extractMs: extracted - started, graphMs: performance.now() - extracted }
   return new Analysis(root, options.wasmDir, sources, files, program, code, records, graph, timings, problem)
 }
 
 /** Matches records against the current code: follows moved lines, marks what needs another look. */
 function applyRecords(root: string, code: Codebase, entries: CodeRecord[]): AppliedRecord[] {
-  const endpointIds = new Set(code.parts.flatMap((p) => p.entryPoints.map((e) => e.id)))
+  const endpointIds = new Set(code.entryPoints.map((e) => e.id))
   const texts = new Map<string, string[]>()
   const linesOf = (file: string): string[] => {
     let lines = texts.get(file)

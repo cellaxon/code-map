@@ -4,7 +4,7 @@ import { includedSql, scriptSql } from './extract-mapper'
 import type { AnnotationData } from './model'
 import { plusTableName } from './mybatis-plus'
 import type { ClassInfo, MethodInfo, Program, RType, Statement } from './program'
-import { distinctTables, isDynamic, tableUses, type SqlTable } from '../sql-tables'
+import { distinctTables, isDynamic, lastPart, tableUses, type SqlTable } from '../sql-tables'
 
 export interface EntityTable {
   name: string
@@ -14,7 +14,6 @@ export interface EntityTable {
 }
 
 export const snakeCase = (name: string): string => name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase()
-const lastPart = (key: string): string => key.slice(key.lastIndexOf('.') + 1)
 
 export class Tables {
   private readonly entityTables = new Map<ClassInfo, EntityTable | null>()
@@ -136,25 +135,4 @@ export class Tables {
 /** The class of a field, or of what a collection holds. */
 export function entityIn(t: RType | null): ClassInfo | undefined {
   return t?.cls ?? t?.args.at(-1)?.cls ?? undefined
-}
-
-/**
- * One key for all spellings of a table. A name without a schema and the same name with one are taken as the
- * same table, unless the project has it in several schemas.
- */
-export function tableKeys(names: Iterable<string>): (name: string) => string {
-  const schemas = new Map<string, Set<string>>()
-  for (const name of names) {
-    const key = name.toLowerCase()
-    const last = lastPart(key)
-    if (last === key) continue
-    const known = schemas.get(last)
-    if (known) known.add(key)
-    else schemas.set(last, new Set([key]))
-  }
-  return (name) => {
-    const key = name.toLowerCase()
-    const last = lastPart(key)
-    return (schemas.get(last)?.size ?? 0) > 1 ? key : last
-  }
 }

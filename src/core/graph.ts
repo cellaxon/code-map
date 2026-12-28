@@ -1,14 +1,10 @@
-import type { FunctionInfo } from './code'
-import type { Handler } from './java/endpoints'
+import type { AppliedLink } from './call-graph'
+import type { Codebase, Connected, Entrance, EntryPoint, FunctionInfo } from './code'
 import { CodeMapError } from './errors'
-import type { AnnotationData } from './java/model'
-import { isWrapper } from './java/mybatis-plus'
-import { selfType, type ClassInfo, type MethodInfo, type Program } from './java/program'
 import { questionOf, WHO_CALLS, type CodeRecord } from './records'
-import type { Resolver } from './java/resolver'
 import { isDynamic } from './sql-tables'
-import type { EndpointInfo, EntryCandidate, FileProblem, Flow, FlowEdge, FlowNode, Gaps, Marks, RecordStatus, TableInfo, TypeRef, UncertainItem, UnusedStatement } from './types'
-import { Vertices, type AppliedLink, type Arc, type EdgeData, type Vertex } from './vertices'
+import type { EndpointInfo, FileProblem, Flow, FlowEdge, FlowNode, Gaps, Marks, RecordStatus, TableInfo, TypeRef, UncertainItem } from './types'
+import { Vertices, type Arc, type EdgeData, type Vertex } from './vertices'
 
 /** Paths are short; this only guards against a chain that would make a drawing useless. */
 export const DEFAULT_MAX_DEPTH = 40
@@ -17,9 +13,9 @@ export const DEFAULT_MAX_DEPTH = 40
 export type AppliedRecord = CodeRecord & { status: RecordStatus; /** Labels of the gaps that a note about a class settles. */ gaps?: string[] }
 
 export interface GraphInput {
-  program: Program
-  resolver: Resolver
-  handlers: Handler[]
+  code: Codebase
+  /** Without those that a record stands for. */
+  entryPoints: readonly EntryPoint[]
   records: AppliedRecord[]
   files: FileProblem[]
   maxDepth?: number
@@ -47,7 +43,8 @@ const add = (bits: Uint32Array, i: number): void => {
 export class Graph {
   readonly endpoints: EndpointInfo[]
   readonly gaps: Gaps
-  private readonly vertices: Vertices
+  private readonly vertices = new Vertices()
+  private readonly parts: Connected[]
   private readonly entries = new Map<string, Entry>()
   private readonly maxDepth: number
   /** Vertices that are part of some path. */
@@ -66,7 +63,8 @@ export class Graph {
       if (list) list.push(link)
       else links.set(r.from, [link])
     }
-    this.vertices = new Vertices(input.program, input.resolver, links, input.handlers)
+    this.parts = input.code.parts.map((p) => p.connect(this.vertices, links, input.entryPoints))
+    this.vertices.finish()
     this.addEntries()
     const words = (this.vertices.all.length >> 5) + 1
     this.reached = new Uint32Array(words)
@@ -78,33 +76,36 @@ export class Graph {
   }
 
   private addEntries(): void {
-    const { program, handlers, records } = this.input
-    const entry = (info: Entry['info'], method: MethodInfo, p?: Provenance, on?: ClassInfo): void => {
-      this.entries.set(info.id, {
-        info,
-        starts: [{ vertex: this.vertices.start(method, on), edge: {} }],
-        ...(p ? { provenance: p } : {}),
-        requests: this.vertices.requestSpecs(method),
-        responses: this.vertices.responseSpecs(method),
-        members: new Uint32Array(0),
-      })
+    const { code, entryPoints, records } = this.input
+    const enter = (method: FunctionInfo, e?: EntryPoint): Entrance => {
+      for (const p of this.parts) {
+        const found = p.enter(method.id, e)
+        if (found) return found
+      }
+      throw new Error(`no code for ${method.id}`)
     }
-    for (const h of handlers) {
+    const add = (info: Entry['info'], { vertex, requests, responses }: Entrance, p?: Provenance): void => {
+      this.entries.set(info.id, { info, starts: [{ vertex, edge: {} }], ...(p ? { provenance: p } : {}), requests, responses, members: new Uint32Array(0) })
+    }
+    for (const e of entryPoints) {
+      const { method, controller } = e
+      const entrance = enter(method, e)
       // Most of what runs at the start only prepares the class it is in, and most filters and interceptors only look at the request.
-      if ((h.entryType === 'startup' || h.entryType === 'filter' || h.entryType === 'interceptor') && !this.vertices.leadsToData(this.vertices.start(h.method, h.controller).method ?? h.method)) continue
-      entry({ id: h.id, http: h.http, path: h.path, pathLiteral: h.pathLiteral, handler: `${h.controller.name}.${h.method.name}`, file: h.method.owner.file, line: h.method.line }, h.method, undefined, h.controller)
+      if ((e.entryType === 'startup' || e.entryType === 'filter' || e.entryType === 'interceptor') && !entrance.vertex.leadsToData) continue
+      add({ id: e.id, http: e.http, path: e.path, pathLiteral: e.pathLiteral, handler: `${controller.name}.${method.name}`, file: method.file, line: method.line }, entrance)
     }
     for (const r of records) {
-      const method = r.type === 'entry' && r.status !== 'broken' ? program.methodById.get(r.method) : undefined
+      const method = r.type === 'entry' && r.status !== 'broken' ? code.function(r.method) : undefined
       if (r.type !== 'entry' || !method) continue
       const p = provenance(r)
       const http = r.entryType.toUpperCase()
-      for (const h of handlers) {
+      const entrance = enter(method)
+      for (const e of entryPoints) {
         // "*" stands for every request, which schedulers, listeners, other filters and the start are not.
-        if (!r.appliesTo.some((id) => id === h.id || (id === '*' && !h.entryType))) continue
-        this.entries.get(h.id)?.starts.push({ vertex: this.vertices.start(method), edge: { via: `${http}: ${r.name}`, ...p } })
+        if (!r.appliesTo.some((id) => id === e.id || (id === '*' && !e.entryType))) continue
+        this.entries.get(e.id)?.starts.push({ vertex: entrance.vertex, edge: { via: `${http}: ${r.name}`, ...p } })
       }
-      entry({ id: `ep:${r.id}`, http, path: r.name, pathLiteral: true, handler: `${method.owner.name}.${method.name}`, file: method.owner.file, line: method.line, ...p }, method, p)
+      add({ id: `ep:${r.id}`, http, path: r.name, pathLiteral: true, handler: `${method.owner.name}.${method.name}`, file: method.file, line: method.line, ...p }, entrance, p)
     }
   }
 
@@ -123,7 +124,7 @@ export class Graph {
     for (let depth = 1; level.length; depth++) {
       const next: Vertex[] = []
       for (const v of level) {
-        const isCut = depth >= this.maxDepth && !!v.method && this.vertices.leadsToData(v.method)
+        const isCut = depth >= this.maxDepth && !!v.leadsToData
         visit(v, depth, isCut)
         if (isCut) continue
         for (const { to } of v.out) {
@@ -303,7 +304,7 @@ export class Graph {
   }
 
   /** The methods where paths start. */
-  handlers(): MethodInfo[] {
+  handlers(): FunctionInfo[] {
     return [...this.entries.values()].flatMap((e) => e.starts[0]?.vertex.method ?? [])
   }
 
@@ -333,13 +334,13 @@ export class Graph {
   private findGaps(): Gaps {
     const ids = (status: RecordStatus): string[] => this.input.records.filter((r) => r.type !== 'checked' && r.status === status).map((r) => r.id)
     return {
-      entryCandidates: this.entryCandidates().filter((c) => !this.isChecked([c], WHO_CALLS)),
+      entryCandidates: this.parts.flatMap((p) => p.entryCandidates((id) => this.vertices.get(id).some((v) => has(this.reached, v.index)))).filter((c) => !this.isChecked([c], WHO_CALLS)),
       uncertain: this.uncertain()
         .filter((u) => !this.isChecked([u, ...(u.also ?? [])], questionOf(u), u.label)),
       broken: ids('broken'),
       stale: ids('stale'),
       files: this.input.files,
-      unusedStatements: this.unusedStatements(),
+      unusedStatements: this.parts.flatMap((p) => p.unusedStatements()),
     }
   }
 
@@ -348,7 +349,7 @@ export class Graph {
     const answers = this.input.records.filter((r) => r.type === 'checked' && r.status !== 'broken' && r.about.includes(question) && places.some((p) => p.file === r.file && p.line === r.line))
     for (const r of answers) {
       r.status = 'ok'
-      if (label && r.type === 'checked' && this.input.program.classById.has(r.method)) (r.gaps ??= []).push(label)
+      if (label && r.type === 'checked' && this.input.code.owner(r.method)) (r.gaps ??= []).push(label)
     }
     return answers.length > 0
   }
@@ -368,7 +369,7 @@ export class Graph {
       if (!v) continue
       const arcs = versions.flatMap((x) => x.out)
       // One item per call site, listing what it could mean.
-      const sites = new Map<string, { note: FlowEdge['note']; line: number; targets: Set<string>; bean: string | undefined }>()
+      const sites = new Map<string, { note: FlowEdge['note']; line: number; targets: Set<string>; choice: string | undefined }>()
       const callOf = (a: Arc): string => `${a.edge.line}:${a.edge.note === 'eventSubtype' ? '' : this.vertices.all[a.to]?.node.label.split('.').pop()}`
       // One listener that someone added stands for all that hear the same event.
       const settled = new Set(arcs.filter((a) => a.edge.source && !a.edge.stale).flatMap((a) => [callOf(a), `${a.edge.line}:`]))
@@ -380,16 +381,16 @@ export class Graph {
         const site = sites.get(key)
         const line = edge.line ?? v.node.line
         if (site) site.targets.add(target.label)
-        else sites.set(key, { note: edge.note, line, targets: new Set([target.label]), bean: edge.note === 'multipleImpl' ? this.vertices.choiceAt(v.method, line, target.label.split('.').pop()) : undefined })
+        else sites.set(key, { note: edge.note, line, targets: new Set([target.label]), choice: edge.note === 'multipleImpl' ? arc.choice : undefined })
       }
-      for (const { note, line, targets, bean } of sites.values()) {
+      for (const { note, line, targets, choice } of sites.values()) {
         if (!note) continue
         // Many calls on one interface are one question.
-        const key = bean ?? [...targets].sort().join()
+        const key = choice ?? [...targets].sort().join()
         const first = note === 'multipleImpl' ? alike.get(key) : undefined
         if (first) {
           ;(first.also ??= []).push({ file: v.node.file, line })
-          if (bean) first.sameBean = true
+          if (choice) first.sameBean = true
           continue
         }
         const item = { label: `${v.node.label} → ${[...targets].join(', ')}`, note, file: v.node.file, line }
@@ -398,66 +399,5 @@ export class Graph {
       }
     }
     return out
-  }
-
-  /** Methods that lead to data access but that no known entry point reaches and nothing calls. */
-  private entryCandidates(): EntryCandidate[] {
-    const { vertices } = this
-    const called = vertices.called()
-    const names = (list: AnnotationData[]): string[] => list.map((a) => `@${a.name}`)
-    const out: EntryCandidate[] = []
-    for (const m of vertices.methodsWithBody()) {
-      if (this.isDataAccess(m.owner) || called.has(m.id) || !vertices.leadsToData(m) || vertices.get(`m:${m.id}`).some((v) => has(this.reached, v.index))) continue
-      if (this.isReplaced(m)) continue
-      const data = [...this.dataBelow(m)]
-      out.push({
-        id: m.id,
-        class: m.owner.fqn,
-        method: m.name,
-        file: m.owner.file,
-        line: m.line,
-        annotations: [...names(m.owner.annotations), ...names(m.annotations)],
-        supers: [...(m.owner.superclass ? [m.owner.superclass] : []), ...m.owner.interfaces],
-        reaches: data.slice(0, 8),
-        reachCount: data.length,
-      })
-    }
-    return out
-  }
-
-  /** A default method of which every implementation has its own version. */
-  private isReplaced(m: MethodInfo): boolean {
-    if (m.owner.kind !== 'interface') return false
-    const classes = this.input.program.implementersOf(m.owner).filter((c) => !c.abstract)
-    const same = (x: MethodInfo): boolean => x !== m && x.name === m.name && x.hasBody && x.params.length === m.params.length
-    return classes.length > 0 && classes.every((c) => this.input.program.lineage(selfType(c)).some((t) => t.cls !== m.owner && t.cls?.methods.some(same)))
-  }
-
-  /** Its methods are for others to call: what is left over is not an entry point. */
-  private isDataAccess(cls: ClassInfo): boolean {
-    const { program } = this.input
-    const role = program.role(cls)
-    return role === 'mapper' || role === 'repository' || isWrapper(program.libraryTypes(selfType(cls)))
-  }
-
-  private dataBelow(start: MethodInfo): Set<string> {
-    const seen = new Set([start])
-    const data = new Set<string>()
-    for (const m of seen) {
-      if (!this.vertices.leadsToData(m)) continue
-      for (const { terminal: t, name } of this.vertices.terminals(m)) data.add(`${t.kind === 'jdbc' ? t.api : t.cls.name}.${name}`)
-      for (const c of this.vertices.callees(m)) seen.add(c)
-    }
-    return data
-  }
-
-  private unusedStatements(): UnusedStatement[] {
-    const used = new Set<unknown>()
-    for (const m of this.vertices.methodsWithBody()) {
-      for (const { terminal: t, name } of this.vertices.terminals(m)) if (t.kind === 'mapper') used.add(this.vertices.statement(t.cls, name, t.decl))
-    }
-    return [...this.input.program.statements.values()]
-      .filter((s) => !used.has(s))
-      .map((s) => ({ statement: `${s.namespace.slice(s.namespace.lastIndexOf('.') + 1)}.${s.id}`, file: s.file, line: s.line }))
   }
 }
