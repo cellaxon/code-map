@@ -6,7 +6,7 @@ import { clientAddress, targetText } from './outgoing'
 import { sourceRoot, type ClassInfo, type MethodInfo, type Program } from './program'
 import type { Terminal } from './resolver'
 import { listening, type Listening } from './triggers'
-import type { Note } from './types'
+import type { Note } from '../types'
 
 export interface Next {
   method: MethodInfo

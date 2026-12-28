@@ -1,16 +1,16 @@
 // Which APIs a change of the code touches: compares two versions of the changed files declaration by
 // declaration, so that comments, formatting and code that only moved do not count, and follows what is left.
 import type { Analysis } from './analyze'
-import { findEndpoints, type Handler } from './endpoints'
-import { extractFile, parseJava } from './extract-java'
-import { mapperParts } from './extract-mapper'
+import { findEndpoints, type Handler } from './java/endpoints'
+import { extractFile, parseJava } from './java/extract-java'
+import { mapperParts } from './java/extract-mapper'
 import { changesSince } from './git'
-import type { MapperElement, JavaFileData } from './model'
-import { outline, type JavaPart } from './outline'
-import { Program, selfType, type ClassInfo, type MethodInfo } from './program'
+import type { MapperElement, JavaFileData } from './java/model'
+import { outline, type JavaPart } from './java/outline'
+import { Program, selfType, type ClassInfo, type MethodInfo } from './java/program'
 import { isAnalysedPath, loadSource } from './source-files'
-import { createJavaParser } from './syntax'
-import { findTriggers } from './triggers'
+import { createJavaParser } from './java/syntax'
+import { findTriggers } from './java/triggers'
 import type { AffectedApi, ChangedCode, EndpointRef, Impact } from './types'
 
 type Change = ChangedCode['change']

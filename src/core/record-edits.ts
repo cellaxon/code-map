@@ -1,7 +1,7 @@
 // Adding and confirming records. A record is accepted only when it points at code the analysis can see.
 import type { Analysis } from './analyze'
 import { CodeMapError } from './errors'
-import type { ClassInfo, MethodInfo } from './program'
+import type { ClassInfo, MethodInfo } from './java/program'
 import {
   ENTRY_TYPES,
   evidenceOf,

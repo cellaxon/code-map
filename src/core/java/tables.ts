@@ -4,7 +4,7 @@ import { includedSql, scriptSql } from './extract-mapper'
 import type { AnnotationData } from './model'
 import { plusTableName } from './mybatis-plus'
 import type { ClassInfo, MethodInfo, Program, RType, Statement } from './program'
-import { distinctTables, isDynamic, tableUses, type SqlTable } from './sql-tables'
+import { distinctTables, isDynamic, tableUses, type SqlTable } from '../sql-tables'
 
 export interface EntityTable {
   name: string

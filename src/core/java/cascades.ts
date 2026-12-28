@@ -2,7 +2,7 @@
 import { stringValue } from './endpoints'
 import type { AnnotationData, RelationData } from './model'
 import { bindingsOf, selfType, type ClassInfo, type Program, type RType } from './program'
-import type { SqlTable } from './sql-tables'
+import type { SqlTable } from '../sql-tables'
 import { entityIn, snakeCase, type Tables } from './tables'
 
 /** `save` is that of a repository, which persists a new entity and merges a known one. */

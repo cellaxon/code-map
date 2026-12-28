@@ -11,7 +11,7 @@ import type {
   MethodData,
   ParamData,
 } from './model'
-import { ALTERNATIVE, CONFIGURED } from './sql-tables'
+import { ALTERNATIVE, CONFIGURED } from '../sql-tables'
 
 /** Without a prototype: looking up a Java name such as "toString" must not find a method of Object. */
 const nameTable = <T = string>(): Record<string, T> => Object.create(null) as Record<string, T>

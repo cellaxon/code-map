@@ -1,7 +1,7 @@
 import type { AnnotationData, ClassData, InPlace, JavaFileData, MapperFileData, MethodData, StatementData } from './model'
 import { plusOf, type Plus } from './mybatis-plus'
 import { isClient } from './outgoing'
-import { CONFIGURED } from './sql-tables'
+import { CONFIGURED } from '../sql-tables'
 import { parseType, simpleTypeName, type TypeText } from './type-text'
 
 export interface MethodInfo extends MethodData {

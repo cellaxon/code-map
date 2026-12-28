@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { copyGrammar, nodeBundle } from '../scripts/bundle-options.mjs'
-import type { JavaFileData } from '../src/core/model'
+import type { JavaFileData } from '../src/core/java/model'
 
 let dir: string
 beforeAll(async () => {

@@ -2,9 +2,9 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { beforeAll, describe, expect, it } from 'vitest'
 import type { Parser } from 'web-tree-sitter'
-import { extractJava } from '../src/core/extract-java'
-import { extractMapper } from '../src/core/extract-mapper'
-import { createJavaParser } from '../src/core/syntax'
+import { extractJava } from '../src/core/java/extract-java'
+import { extractMapper } from '../src/core/java/extract-mapper'
+import { createJavaParser } from '../src/core/java/syntax'
 import { analyzeAt, tempProject, wasmDir } from './helpers/project'
 
 let parser: Parser

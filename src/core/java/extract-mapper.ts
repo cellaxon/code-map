@@ -1,5 +1,5 @@
 import type { MapperElement, MapperFileData, StatementData } from './model'
-import { ALTERNATIVE } from './sql-tables'
+import { ALTERNATIVE } from '../sql-tables'
 
 const ATTRS = String.raw`((?:"[^"]*"|'[^']*'|[^>"'])*)`
 const MAPPER = new RegExp(String.raw`<mapper\b${ATTRS}>`)
