@@ -44,6 +44,8 @@ async function run(mode) {
     '--skip-welcome',
     '--skip-release-notes',
     ...(mode === 'trusted' ? ['--disable-workspace-trust'] : []),
+    // The machines that run this on Linux do not let a program without an installation have a sandbox.
+    ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
   ]
   const status = await new Promise((done, fail) => {
     const child = spawn(code, args, { env, stdio: 'ignore' })
