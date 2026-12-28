@@ -191,6 +191,23 @@ const trusted: Record<string, () => Promise<void>> = {
     rmSync(folder, { recursive: true })
     await until('the endpoint to go', () => project.overview?.endpoints === before)
   },
+  'reads a Rust project beside the Java one': async () => {
+    const api = await start()
+    const [, project] = only(api.projects)
+    const before = project.overview?.endpoints ?? 0
+    const main = join(root(), 'stock', 'src', 'main.rs')
+    mkdirSync(join(root(), 'stock', 'src'), { recursive: true })
+    writeFileSync(join(root(), 'stock', 'Cargo.toml'), '[package]\nname = "stock"\n')
+    writeFileSync(main, 'use axum::{routing::get, Router};\nfn router() -> Router { Router::new().route("/stock", get(list)) }\nasync fn list() { sqlx::query("select * from stock").fetch_all(&pool()).await; }\n')
+    await until('the new endpoint', () => project.overview?.endpoints === before + 1)
+    const { endpoints } = await project.request('project', {})
+    assert.deepEqual(endpoints.filter((e) => e.path === '/stock').map((e) => [e.handler, e.data]), [['stock.list', true]])
+    const document = await vscode.workspace.openTextDocument(main)
+    const lenses = await vscode.commands.executeCommand<vscode.CodeLens[]>('vscode.executeCodeLensProvider', document.uri, 100)
+    assert.deepEqual(lenses.filter((l) => l.command?.command === 'codemap.showLine').map((l) => l.range.start.line), [2])
+    rmSync(join(root(), 'stock'), { recursive: true })
+    await until('the endpoint to go', () => project.overview?.endpoints === before)
+  },
   'notes that a gap needs nothing, and takes it back': async () => {
     const api = await start()
     const [, project] = only(api.projects)
