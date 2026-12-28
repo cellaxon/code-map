@@ -6,6 +6,7 @@ import { isModule, type Program, type RustFunction } from './program'
 import { Resolver } from './resolver'
 import { Routes, type RustEntry } from './routes'
 import { Statements } from './sql'
+import { findStarts } from './starts'
 import { Texts } from './text'
 
 /** The Rust code of a project. */
@@ -22,7 +23,8 @@ export class RustCode implements Code {
     this.texts = new Texts(program, this.resolver)
     this.owners = [...program.modules.values(), ...program.types]
     const routes = new Routes(program, this.resolver, this.texts)
-    this.entryPoints = routes.find()
+    const handlers = routes.find()
+    this.entryPoints = [...handlers, ...findStarts(program, this.resolver, handlers)]
     this.unknown = new Map(routes.unknown.map((f) => [f.id, f]))
   }
 

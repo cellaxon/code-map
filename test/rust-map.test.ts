@@ -98,3 +98,33 @@ describe('the map of an axum project', () => {
     expect(a.summary.stats.files).toBe(3)
   })
 })
+
+describe('code that runs without being called', () => {
+  const files = {
+    'src/lib.rs': `pub mod auth;`,
+    'src/main.rs': `use axum::{middleware::{from_fn, from_fn_with_state}, routing::get, Router}; use shop::auth::{self, CurrentUser, MaybeUser, Trace};
+#[tokio::main] async fn main() { sqlx::query("delete from jobs").execute(&db).await; let app = Router::new().route("/me", get(me)).route("/open", get(open)).layer(from_fn(auth::plain)).layer(from_fn_with_state(state, auth::audit)); serve(app).await }
+async fn me(user: CurrentUser, _: Trace) {} async fn open(user: Option<MaybeUser>) {}`,
+    'src/auth.rs': `pub struct CurrentUser(pub i64); pub struct MaybeUser(Option<i64>); pub struct Unused; pub struct Trace;
+impl FromRequestParts<App> for CurrentUser { type Rejection = (); async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self, ()> { MaybeUser::from_request_parts(parts, app).await } }
+impl FromRequestParts<App> for MaybeUser { async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self, ()> { sqlx::query("select * from sessions").fetch_one(&app.db).await } }
+impl FromRequestParts<App> for Trace { async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self, ()> { Ok(Trace) } }
+impl FromRequest<App> for Unused { async fn from_request(r: Request) -> Result<Self, ()> { sqlx::query("select * from other").fetch_one(&db).await } }
+pub async fn plain(r: Request, next: Next) -> Response { next.run(r).await }
+pub async fn audit(State(app): State<App>, r: Request, next: Next) -> Response { sqlx::query("insert into audit (id) values (1)").execute(&app.db).await; next.run(r).await }`,
+  }
+
+  it('is shown on its own if it leads to data', async () => {
+    const a = await analyzeAt(tempProject({ 'Cargo.toml': '[package]\nname = "shop"', ...files }).root)
+    expect(a.summary.endpoints.map((e) => `${e.http} ${e.path} ${e.handler} ${e.data}`)).toEqual([
+      'GET /me shop(bin).me false', 'GET /open shop(bin).open false',
+      'FILTER auth.audit auth.audit true', 'FILTER CurrentUser CurrentUser.from_request_parts true', 'FILTER MaybeUser MaybeUser.from_request_parts true',
+      'STARTUP shop(bin).main shop(bin).main true',
+    ])
+    expect(path(a, 'ep:filter:shop::auth::CurrentUser#from_request_parts')).toEqual(['endpoint FILTER CurrentUser', 'class CurrentUser.from_request_parts', 'dao MaybeUser.from_request_parts', 'sql SELECT sessions'])
+    // No parameter of a handler: nothing uses it.
+    expect(a.summary.gaps.entryCandidates.map((c) => c.class)).toEqual(['shop::auth::Unused'])
+    // What is taken out of the request is not what the caller sends.
+    expect(a.flow('ep:shop(bin)#me').nodes.map((n) => n.label)).toEqual(['GET /me', 'shop(bin).me'])
+  })
+})

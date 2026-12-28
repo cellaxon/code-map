@@ -1,8 +1,8 @@
 // A language of a few lines, to see that the map does not depend on Java. Unlike there, functions stand on their own in
-// a module, one of them can answer at several addresses, and something runs before it that nobody calls.
+// a module, and one of them can answer at several addresses.
 //
 //   module orders
-//   route GET /orders list after login
+//   route GET /orders list
 //   fn list
 //     call store.all        a function of another module; "call ?.all" is one on something unknown
 //     sql select * from orders
@@ -24,9 +24,8 @@ interface ToyFunction extends FunctionInfo {
 }
 interface ToyFile {
   module: Omit<OwnerInfo, 'methods'> & { methods: ToyFunction[] }
-  routes: { http: string; path: string; name: string; after: string | undefined }[]
+  routes: { http: string; path: string; name: string }[]
 }
-type ToyEntry = EntryPoint & { after: ToyFunction | undefined }
 type ToyCall = Call<ToyFunction> & { sql?: string; on?: string }
 
 function parse(file: string, text: string): ToyFile {
@@ -38,7 +37,7 @@ function parse(file: string, text: string): ToyFile {
     const [word, ...rest] = l.trim().split(' ')
     const line = i + 1
     const last = module.methods.at(-1)
-    if (word === 'route') routes.push({ http: rest[0] ?? '', path: rest[1] ?? '', name: rest[2] ?? '', after: rest[4] })
+    if (word === 'route') routes.push({ http: rest[0] ?? '', path: rest[1] ?? '', name: rest[2] ?? '' })
     else if (word === 'fn') module.methods.push({ id: `${name}#${rest[0]}()`, name: rest[0] ?? '', owner: module, file, line, start: line, endLine: line, hasBody: true, steps: [] })
     else if (last && (word === 'call' || word === 'sql')) {
       last.steps.push({ kind: word, text: rest.join(' '), line })
@@ -97,27 +96,26 @@ class ToyCalls extends CallGraph<ToyFunction, ToyCall> {
   unusedStatements(): UnusedStatement[] {
     return []
   }
-  enter(id: string, entry?: EntryPoint): Entrance | undefined {
+  enter(id: string): Entrance | undefined {
     const f = this.function(id)
-    const before = this.code.entryPoints.find((e) => e === entry)?.after
-    return f && { vertex: this.vertex(f), requests: [], responses: [], ...(before ? { before: [{ vertex: this.vertex(before), via: before.name }] } : {}) }
+    return f && { vertex: this.vertex(f), requests: [], responses: [] }
   }
 }
 
 class ToyCode implements Code {
   readonly owners: ToyFile['module'][]
   readonly functions: ToyFunction[]
-  readonly entryPoints: ToyEntry[]
+  readonly entryPoints: EntryPoint[]
   readonly counts = {}
 
   constructor(readonly files: ToyFile[]) {
     this.owners = files.map((f) => f.module)
     this.functions = this.owners.flatMap((o) => o.methods)
     this.entryPoints = files.flatMap(({ module, routes }) =>
-      routes.flatMap(({ http, path, name, after }) => {
+      routes.flatMap(({ http, path, name }) => {
         const method = module.methods.find((f) => f.name === name)
         // The function alone would not tell two addresses apart.
-        return method ? [{ id: `ep:${method.id} ${http} ${path}`, http, path, pathLiteral: true, method, controller: module, after: module.methods.find((f) => f.name === after) }] : []
+        return method ? [{ id: `ep:${method.id} ${http} ${path}`, http, path, pathLiteral: true, method, controller: module }] : []
       }),
     )
   }

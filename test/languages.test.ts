@@ -13,7 +13,7 @@ const analyzeToy = (root: string) => analyzeAt(root, undefined, [...LANGUAGES, T
 
 const files = {
   'orders.toy': `module orders
-route GET /orders list after login
+route GET /orders list
 route GET /v2/orders list
 route POST /orders place
 fn list
@@ -21,8 +21,6 @@ fn list
 fn place
   sql insert into orders (id) values (1)
   call ?.audit
-fn login
-  sql select * from users
 `,
   'store.toy': `module store
 fn all
@@ -78,15 +76,12 @@ it('maps functions without a class, next to code in another language', async () 
   ])
   expect(stats).toEqual({ endpoints: 4, files: 3, counts: { classes: 1, mapperXml: 0 } })
   const labels = (id: string): string[] => a.flow(id).nodes.map((n) => n.label)
-  // What runs before the function belongs to the one address only.
-  expect(labels('ep:orders#list() GET /orders')).toEqual(['GET /orders', 'orders.list', 'orders.login', 'store.all', 'select * from users', 'select * from orders o join items i on i.order_id = o.id'])
-  expect(a.flow('ep:orders#list() GET /orders').edges.find((e) => e.to === 'm:orders#login()')?.via).toBe('login')
-  expect(labels('ep:orders#list() GET /v2/orders')).not.toContain('orders.login')
+  expect(labels('ep:orders#list() GET /orders')).toEqual(['GET /orders', 'orders.list', 'store.all', 'select * from orders o join items i on i.order_id = o.id'])
   // A table is the same one for both languages.
   expect(a.table('table:orders')?.reach.map((r) => `${r.op} ${r.path}`)).toEqual(['write /jobs', 'write /orders', 'read /orders', 'read /v2/orders'])
   expect(a.methodAt('store.toy', 3)).toMatchObject({ id: 'm:store#all()', label: 'store.all', reach: [{ path: '/orders' }, { path: '/v2/orders' }] })
   expect(a.entryMethods('orders.toy').map((m) => m.name)).toEqual(['list', 'place'])
-  expect(a.find('login').items.map((i) => i.label)).toEqual(['orders.login'])
+  expect(a.find('place').items.map((i) => i.label)).toEqual(['orders.place'])
 })
 
 it('lists what it does not know, and takes records about it', async () => {

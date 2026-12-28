@@ -5,6 +5,7 @@ import type { EdgeData, NodeData, Vertex, Vertices } from '../vertices'
 import { isModule, type Program, type RType, type RustFunction, type TypeInfo } from './program'
 import type { Resolver, RustCall } from './resolver'
 import type { Statements } from './sql'
+import { extractorOf } from './starts'
 
 /** Extractors that hand on something of the program instead of something of the request. */
 const NOT_A_SPEC = new Set(['State', 'Extension', 'Arc', 'fn'])
@@ -146,7 +147,7 @@ export class RustCalls extends CallGraph<RustFunction, RustCall> {
     // What goes wrong is not what is asked for.
     const args = (t.name === 'Result' && !t.item ? t.args.slice(0, 1) : t.args).flatMap((a) => this.specs(a, depth + 1))
     const { item } = t
-    const isData = item && (item.kind === 'struct' || item.kind === 'enum') && !isExtractor(item) && !this.isWorking(item, 0)
+    const isData = item && (item.kind === 'struct' || item.kind === 'enum') && !extractorOf(item) && !this.isWorking(item, 0)
     return isData ? [item, ...args] : args
   }
 
@@ -175,5 +176,3 @@ export class RustCalls extends CallGraph<RustFunction, RustCall> {
 
 const distinct = <T>(list: T[]): T[] => [...new Set(list)]
 const parentOf = (path: string): string => path.slice(0, Math.max(0, path.lastIndexOf('::')))
-/** It is taken out of a request, and holds what the program makes of it. */
-export const isExtractor = (t: TypeInfo): boolean => t.impls.some((i) => /^(?:Optional)?FromRequest(?:Parts)?$/.test(i.trait?.name ?? ''))

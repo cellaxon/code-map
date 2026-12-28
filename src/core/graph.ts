@@ -84,8 +84,8 @@ export class Graph {
       }
       throw new Error(`no code for ${method.id}`)
     }
-    const add = (info: Entry['info'], { vertex, requests, responses, before = [] }: Entrance, p?: Provenance): void => {
-      this.entries.set(info.id, { info, starts: [{ vertex, edge: {} }, ...before.map((b) => ({ vertex: b.vertex, edge: { via: b.via } }))], ...(p ? { provenance: p } : {}), requests, responses, members: new Uint32Array(0) })
+    const add = (info: Entry['info'], { vertex, requests, responses }: Entrance, p?: Provenance): void => {
+      this.entries.set(info.id, { info, starts: [{ vertex, edge: {} }], ...(p ? { provenance: p } : {}), requests, responses, members: new Uint32Array(0) })
     }
     for (const e of entryPoints) {
       const { method, controller } = e
