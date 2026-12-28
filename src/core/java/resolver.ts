@@ -159,6 +159,11 @@ export class Resolver {
     switch (e.k) {
       case 'this':
         return selfType(m.self ?? m.owner)
+      case 'outer': {
+        let c: ClassInfo | undefined = m.owner
+        while (c && c.name !== e.name) c = this.program.outerOf(c)
+        return c ? selfType(c) : null
+      }
       case 'super': {
         const t = this.superType(m.owner, e.of)
         return (t?.cls && m.self && this.within(m.self, t.cls)) || t
@@ -294,6 +299,7 @@ export class Resolver {
     const [element] = on.args
     if (on.dims) return null
     if (TEXT_BUILDERS.has(on.base)) return name === 'toString' || name === 'substring' ? libraryType('String') : /^(?:append|insert|reverse|replace|delete)/.test(name) ? on : null
+    if (DATES.has(on.base)) return /^(?:now|of|parse|from|plus|minus|with|truncatedTo)/.test(name) ? on : null
     if (HELPERS.has(on.base) && TO_ARGUMENT.test(name)) return this.typeOf(call.args[0], m)
     const asked = this.byClass(call, m)
     if (asked) return asked
@@ -377,7 +383,19 @@ export class Resolver {
         if (accepts(method, call.argc)) found.push(bindings ? { method, bindings } : { method })
       }
     }
-    return this.narrow(found, call, m)
+    const left = this.narrow(found, call, m)
+    // selectList(wrapper) in the project's own selectList(filter) is the one that MyBatis-Plus adds.
+    const [only] = left
+    return only && left.length === 1 && this.program.plus(on) && call.args.some((a, i) => this.misfit(a, this.paramOf(only, i), m)) ? [] : left
+  }
+
+  private paramOf(x: Match, i: number): RType | null {
+    const p = x.method.params[i]
+    return p ? this.program.resolveType(p.type, x.method.owner, x.method, x.bindings) : null
+  }
+
+  private misfit(arg: Expr, param: RType | null, m: MethodInfo): boolean {
+    return (isFunction(arg) && !takesFunction(param)) || this.fit(this.typeOf(arg, m), param) === NO
   }
 
   private narrow(found: Match[], call: CallData, m: MethodInfo): Match[] {
@@ -387,16 +405,12 @@ export class Resolver {
     let pool = exact.length ? exact : found
     if (pool.length < 2) return pool
     const args = call.args.map((a) => this.typeOf(a, m))
-    const paramOf = (x: Match, i: number): RType | null => {
-      const p = x.method.params[i]
-      return p ? this.program.resolveType(p.type, x.method.owner, x.method, x.bindings) : null
-    }
-    const fit = (x: Match): number[] => args.map((a, i) => this.fit(a, paramOf(x, i)))
+    const fit = (x: Match): number[] => args.map((a, i) => (isFunction(call.args[i]) && !takesFunction(this.paramOf(x, i)) ? NO : this.fit(a, this.paramOf(x, i))))
     pool = pool.filter((x) => !fit(x).includes(NO))
     if (pool.length < 2) return pool.length ? pool : found
     // Only a full set of known argument types can single out one overload.
     const scored = pool.map((x) => ({ x, fits: fit(x) }))
-    const differs = (i: number): boolean => new Set(pool.map((x) => typeKey(paramOf(x, i)))).size > 1
+    const differs = (i: number): boolean => new Set(pool.map((x) => typeKey(this.paramOf(x, i)))).size > 1
     if (args.some((_, i) => differs(i) && scored.every((s) => s.fits[i] === UNSURE))) return pool
     const total = (s: { fits: number[] }): number => s.fits.reduce((a, b) => a + b, 0)
     const best = Math.max(...scored.map(total))
@@ -436,6 +450,11 @@ export class Resolver {
     if (SUPERTYPES_OF_ANYTHING.has(p)) return LOOSE
     if (SCALARS.has(a) && SCALARS.has(p)) return NUMERIC.includes(a) && NUMERIC.includes(p) && NUMERIC.indexOf(a) < NUMERIC.indexOf(p) ? LOOSE : NO
     if ((SCALARS.has(a) && param.cls) || (arg.cls && SCALARS.has(p))) return NO
+    if (param.cls && !arg.cls && ((arg.fqn && !this.program.isMissing(arg)) || isWrapper([arg]))) return NO
+    // Neither a list nor a date is ever a class of the project, or one of the other.
+    const kinds = [kindOf(a), kindOf(p)]
+    if (kinds[0] && (param.cls || (kinds[1] && kinds[0] !== kinds[1]))) return NO
+    if (kinds[1] && arg.cls && !this.program.libraryTypes(arg).some((t) => !SUPERTYPES_OF_ANYTHING.has(t.base))) return NO
     return UNSURE
   }
 
@@ -486,7 +505,7 @@ export class Resolver {
     if (!call.obj) return this.resolveUnqualified(call, m, res)
     const on = this.typeOf(call.obj, m)
     if (!on && call.name === '<init>') return res
-    if (!on) return { ...res, ret: this.byClass(call, m), unknownReceiver: true, ...(this.isFromLibrary(call.obj, m) ? { fromLibrary: true } : {}) }
+    if (!on) return { ...res, ret: this.byClass(call, m), unknownReceiver: true, ...(this.isFromLibrary(call.obj, m) || (call.name === 'build' && this.startsInLibrary(call.obj, m)) ? { fromLibrary: true } : {}) }
     if (call.name === '<init>') return this.construct(on, call, m, res)
     const bound = on.typeVar && !on.dims ? this.program.boundOf(on.base, m) : null
     if (bound) return this.resolveOn(bound, call, m, res)
@@ -522,6 +541,21 @@ export class Resolver {
       const t = this.typeOf(a, m)
       return t ? !this.isOfProject(t) : this.isFromLibrary(a, m)
     })
+  }
+
+  /** ReadRequest.newBuilder().setGroup(group): whatever a builder of a library is given, it does not become one of the project. */
+  private startsInLibrary(e: Expr | undefined, m: MethodInfo): boolean {
+    let at = e
+    for (let steps = 0; at && steps < 200; steps++) {
+      if (at.k === 'local') at = m.locals[at.i]?.type ? undefined : m.locals[at.i]?.init
+      else if (at.k === 'call') {
+        const obj: Expr | undefined = m.calls[at.i]?.obj
+        const on = this.typeOf(obj, m)
+        if (on) return !on.cls && !on.typeVar
+        at = obj
+      } else return false
+    }
+    return false
   }
 
   private isOfProject(t: RType): boolean {
@@ -617,6 +651,8 @@ export class Resolver {
         return own ? this.dispatch(on, cls, [], call, m, res) : this.inherited(plus, on, call, res)
       }
       if (!/^(get|is)[A-Z]/.test(call.name) && isWrapper(program.libraryTypes(on))) return { ...res, ret: on }
+      // A setter that something is called on, or that is handed on, returns its object.
+      if (call.argc === 1 && (/^set[A-Z]/.test(call.name) || program.fieldType(cls, call.name))) return { ...res, ret: on }
       // Accessors generated by Lombok or a record have no source; the field gives their type.
       const field = accessorField(call.name, call.argc)
       return { ...res, ret: (field ? (program.fieldType(cls, field) ?? program.fieldType(cls, call.name)) : null) ?? this.byClass(call, m) }
@@ -874,6 +910,11 @@ export class Resolver {
 
 /** Names that a project is not expected to use for a class of its own. */
 const KNOWN = new Set([...CONTAINERS, ...MAPS, ...SCALARS, ...TEXT_BUILDERS, 'Object', 'Objects', 'Arrays', 'Collections', 'Collectors', 'Math', 'System'])
+
+const DATES = new Set(['LocalDate', 'LocalDateTime', 'LocalTime', 'Instant', 'ZonedDateTime', 'OffsetDateTime', 'Duration', 'Period', 'YearMonth'])
+const kindOf = (base: string): string | undefined => (SCALARS.has(base) ? 'value' : DATES.has(base) ? base : MAPS.has(base) ? 'map' : CONTAINERS.has(base) && !SINGLE.has(base) ? 'many' : undefined)
+const isFunction = (e: Expr | undefined): boolean => e?.k === 'lambda' || e?.k === 'ref'
+const takesFunction = (t: RType | null): boolean => !t || (!t.dims && (t.cls ? t.cls.kind === 'interface' : !kindOf(BOXED[t.base] ?? t.base)))
 
 const NO = -1
 const UNSURE = 0

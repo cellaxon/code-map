@@ -67,13 +67,68 @@ import a.b.remote.StockClient;
 }`
   const items = { 'src/a/Items.java': `package a.b; ${ITEMS}` }
   expect(await doubts({ ...items, 'src/a/C.java': controller('') })).toEqual([])
-  // A class that is a field of a bean, is named like one, or does more than hold data may lead anywhere.
+  // A class that is a field of a bean or is named like one may lead anywhere.
   expect(await doubts({ ...items, 'src/a/C.java': controller('stock.getCount(); client.getCount(); new Item().publish();') })).toEqual([
-    'missingSource Item.newBuilder',
     'missingSource Stock.getCount',
     'missingSource StockClient.getCount',
-    'missingSource Item.publish',
   ])
+})
+
+it('leaves out helpers for values from another library of the same organisation', async () => {
+  const java = (body: string): string => `package a.b.web; import a.b.Items; import a.b.core.TextUtils; import a.b.core.StockUtils; import a.b.trace.Tracer;
+@RestController class C { private Items items; @GetMapping("/x") int x(String s) { ${body} return items.all(); } }`
+  const items = { 'src/a/Items.java': `package a.b; ${ITEMS}` }
+  expect(await doubts({ ...items, 'src/a/C.java': java('if (TextUtils.isBlank(s) || TextUtils.equals(s, "x")) Tracer.logEvent("x", s);') })).toEqual([])
+  expect(await doubts({ ...items, 'src/a/C.java': java('StockUtils.isEmpty(s); StockUtils.reserve(s);') })).toEqual(['missingSource StockUtils.isEmpty', 'missingSource StockUtils.reserve'])
+})
+
+it('knows that a builder of a library builds nothing of the project', async () => {
+  const java = `package a.b; import org.lib.Request; import org.lib.Client;
+@Mapper interface Items { @Select("select 1 from item") int all(); }
+class ItemBuilder { Items items; int build() { return items.all(); } }
+class Cache implements AutoCloseable { Items items; public void close() {} int find(String s) { return items.all(); } }
+@RestController class C { private Client client;
+  @GetMapping("/x") void x(ItemBuilder b) { Request r = Request.newBuilder().with(b).size(1).build(); client.kv().find("x"); }
+  @GetMapping("/y") void y() { Object o = Request.of("x").copy().build(); }
+}`
+  expect(await doubts({ 'src/a/C.java': java })).toEqual([])
+  expect(await doubts({ 'src/a/C.java': java.replace('Request.of("x").copy().build()', 'made().build()') })).toEqual(['unknownReceiver ?.build'])
+})
+
+it('follows calls on the object around', async () => {
+  const java = `package a.b; ${ITEMS}
+@RestController class C { private Items items; private void save(int x) { items.all(); }
+  @GetMapping("/x") void x() { run(new Step() { public void go() { C.this.save(1); C.this.items.getById(1L); } }); }
+  class Inner { void other() { C.this.save(2); } }
+  void run(Step s) { s.go(); }
+}
+interface Step { void go(); }`
+  const a = await analyzeAt(tempProject({ 'src/a/C.java': java }).root)
+  expect(a.graph.gaps.uncertain).toEqual([])
+  expect(a.reach('m:a.b.Items#getById(long)').map((e) => e.path)).toEqual(['/x'])
+  expect(a.graph.gaps.entryCandidates.map((c) => c.method)).toEqual(['other'])
+})
+
+it('chooses between methods of one name by lists, dates, functions and chained setters', async () => {
+  const java = `package a.b; ${ITEMS}
+@Data class Filter { String name; int size; }
+interface Field<T> { Object of(T t); }
+@Service class S { Items items;
+  int list(java.util.Collection<Long> ids) { return items.all(); } int list(Filter f) { return items.getById(1); }
+  int day(LocalDate d) { return items.all(); } int day(Integer back) { return items.getById(1); }
+  int by(String column, Object v) { return items.all(); } int by(Field<Filter> f, Object v) { return items.getById(1); }
+}
+@RestController class C { S s;
+  @GetMapping("/filter") int a() { return s.list(new Filter().setName("x").setSize(1)); }
+  @GetMapping("/list") int b(java.util.List<Long> ids) { return s.list(ids); }
+  @GetMapping("/day") int c(LocalDate d) { return s.day(d.minusDays(1)); }
+  @GetMapping("/now") int d() { return s.day(LocalDate.now()); }
+  @GetMapping("/by") int e() { return s.by(Filter::getName, 1); }
+}`
+  const a = await analyzeAt(tempProject({ 'src/a/C.java': java }).root)
+  expect(a.graph.gaps.uncertain).toEqual([])
+  const reads = (path: string): string[] => a.flow(a.summary.endpoints.find((e) => e.path === path)?.id ?? '').nodes.filter((n) => n.kind === 'mapper').map((n) => n.label)
+  expect(['/filter', '/list', '/day', '/now', '/by'].map((p) => `${p} ${reads(p).join()}`)).toEqual(['/filter Items.getById', '/list Items.all', '/day Items.all', '/now Items.all', '/by Items.getById'])
 })
 
 it('does not take what a library returns for an object of the project', async () => {

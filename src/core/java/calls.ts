@@ -26,6 +26,11 @@ const CHANGE = /^(?:set[A-Z]\w*|equals)$/
 const BUILDS = /^(?:builder|newBuilder|toBuilder|parseFrom|toByteArray|toByteString)$/
 const OF_BUILT = /^(?:get[A-Z]\w*|contains[A-Z]\w*|valueOf|forNumber|getDefaultInstance)$/
 const DATA_HOLDERS = new Set(['class', 'entity'])
+const UTILITY = /Utils?$/
+/** What such a class does with the values that it is given, and nothing else. */
+const ON_VALUES = /^(?:is|has|equals|contains|starts|ends|to|from|as|format|parse|join|split|trim|compare|default|nonNull|copy|convert|encode|decode|valueOf$|of$)/
+/** The one method of interfaces of the JDK that classes of any kind have. */
+const ONLY_METHOD: Record<string, string> = { AutoCloseable: 'close', Closeable: 'close', Cloneable: '', Comparable: 'compareTo', Runnable: 'run', Callable: 'call' }
 const WORKER = /(?:Service|Client|Repository|Mapper|Dao|DAO|Manager|Facade|Gateway|Provider|Handler|Helper|Utils?|Api|Proxy|Adapter|Factory|Processor|Executor|Template)(?:Impl)?$/
 
 /** EntityManager methods that change an entity. */
@@ -155,10 +160,11 @@ export class JavaCalls extends CallGraph<MethodInfo, ResolvedCall> {
       if (type === 'Builder' || type.endsWith('.Builder')) return true
       const built = calls.some((c) => BUILDS.test(c.name))
       return (
-        !WORKER.test(type) &&
-        (built || !held.has(fqn)) &&
+        (!WORKER.test(type) || (UTILITY.test(type) && !held.has(fqn) && calls.every((c) => ON_VALUES.test(c.name)))) &&
+        // Nothing but a bean or what is called like one leads anywhere.
+        (!held.has(fqn) || built) &&
         // A method reference has -1 arguments.
-        calls.every(({ name, argc }) => (argc < 1 && ACCESSOR.test(name)) || (argc < 2 && CHANGE.test(name)) || (built && (BUILDS.test(name) || (argc < 2 && OF_BUILT.test(name)))))
+        (!held.has(fqn) || calls.every(({ name, argc }) => (argc < 1 && ACCESSOR.test(name)) || (argc < 2 && CHANGE.test(name)) || (built && (BUILDS.test(name) || (argc < 2 && OF_BUILT.test(name))))))
       )
     }
     return new Set([...used].filter(([fqn, { type, calls }]) => isData(fqn, type, calls)).map(([fqn]) => fqn))
@@ -189,12 +195,13 @@ export class JavaCalls extends CallGraph<MethodInfo, ResolvedCall> {
   protected possibleTargets(c: ResolvedCall, m: MethodInfo, index: number): MethodInfo[] {
     if (!c.unknownReceiver) return []
     const argc = m.calls[index]?.argc ?? -1
-    return (this.program.methodsByName.get(c.name) ?? []).filter((x) => accepts(x, argc) && (!c.fromLibrary || this.isKnownToLibraries(x.owner)))
+    // Nobody but Spring has a controller in hand.
+    return (this.program.methodsByName.get(c.name) ?? []).filter((x) => accepts(x, argc) && (c.fromLibrary ? this.isKnownToLibraries(x) : this.program.role(x.owner) !== 'controller'))
   }
 
   /** A library can only hand out the project's own object under a type of the library that its class has. */
-  private isKnownToLibraries(cls: ClassInfo): boolean {
-    return this.program.libraryTypes(selfType(cls)).some((t) => !SUPERTYPES_OF_ANYTHING.has(t.base) && !isPlusType(t))
+  private isKnownToLibraries({ owner, name }: MethodInfo): boolean {
+    return this.program.libraryTypes(selfType(owner)).some((t) => !SUPERTYPES_OF_ANYTHING.has(t.base) && !isPlusType(t) && (ONLY_METHOD[t.base] ?? name) === name)
   }
 
   protected attach(from: Vertex, m: MethodInfo, { terminal: t, name }: ResolvedCall, edge: EdgeData, next: () => number): void {

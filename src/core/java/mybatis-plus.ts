@@ -12,7 +12,7 @@ export interface Plus {
 
 const LIBRARY = /^com\.(?:baomidou|github\.yulichang)\./
 /** Names that nothing else in a Spring project has, so that an import with a wildcard will do. */
-const OWN_NAMES = new Set(['BaseMapper', 'MPJBaseMapper', 'IService', 'ServiceImpl', 'MPJBaseService', 'MPJBaseServiceImpl'])
+const OWN_NAMES = new Set(['BaseMapper', 'MPJBaseMapper', 'IService', 'ServiceImpl', 'MPJBaseService', 'MPJBaseServiceImpl', ...['Lambda', ''].flatMap((n) => [`${n}QueryWrapper`, `${n}UpdateWrapper`]), 'MPJLambdaWrapper'])
 const MAPPERS = new Set(['BaseMapper', 'MPJBaseMapper'])
 /** Mapper first, entity second. */
 const SERVICES_WITH_MAPPER = new Set(['ServiceImpl', 'MPJBaseServiceImpl', 'CrudRepository', 'AbstractRepository'])
@@ -63,7 +63,7 @@ export const chainType = (name: string): string => (/update/i.test(name) ? 'Lamb
 export const isChain = (t: RType): boolean => !t.cls && CHAIN.test(t.base)
 export const chainOperation = (name: string): 'read' | 'write' | undefined => (Object.hasOwn(CHAIN_ENDS, name) ? CHAIN_ENDS[name] : undefined)
 
-export const isPlusType = (t: RType): boolean => !t.cls && !!t.fqn && LIBRARY.test(t.fqn)
+export const isPlusType = fromLibrary
 /** Conditions such as LambdaQueryWrapper: each method returns the object itself. */
 export const isWrapper = (types: RType[]): boolean => types.some((t) => isPlusType(t) && t.base.endsWith('Wrapper'))
 export const isPlusClass = (t: RType, name: string): boolean => t.base === name && isPlusType(t)

@@ -487,6 +487,7 @@ class BodyExtractor {
       case 'class_literal':
         return { k: 'type', type: `Class<${kids(n)[0]?.text ?? '?'}>` }
       case 'field_access':
+        if (n.childForFieldName('field')?.text === 'this') return { k: 'outer', name: n.childForFieldName('object')?.text ?? '' }
         return { k: 'field', obj: this.visitField(n, 'object'), name: n.childForFieldName('field')?.text ?? '' }
       case 'array_access':
         this.visitField(n, 'index')

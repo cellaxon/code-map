@@ -161,3 +161,21 @@ it('leaves other types of the same name alone', async () => {
   )
   expect(tables(a)).toEqual([])
 })
+
+it('tells an own method from the one of the library with the same name', async () => {
+  const a = await analyzeJava({
+    User: USER,
+    Filter: '@Data public class Filter { String name; }',
+    UserMapper: `import com.baomidou.mybatisplus.core.conditions.query.*;
+public interface UserMapper extends BaseMapper<User> {
+  default java.util.List<User> selectList(Filter f) { return selectList(new LambdaQueryWrapper<User>().eq(User::getId, 1)); }
+  default java.util.List<User> selectList(String name, Object value) { return this.selectList(new QueryWrapper<User>().eq(name, value)); }
+}`,
+    C: `@RestController class C { UserMapper users;
+  @GetMapping("/filter") Object a() { return users.selectList(new Filter().setName("x")); }
+  @GetMapping("/value") Object b() { return users.selectList("name", 1); }
+}`,
+  })
+  expect(tables(a)).toEqual(['sys_user: /filter read, /value read'])
+  expect(a.graph.gaps.uncertain).toEqual([])
+})

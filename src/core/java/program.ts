@@ -729,7 +729,7 @@ function commonLength(a: string[], b: string[]): number {
 }
 
 /** Packages that a project may add a class to, to replace one of the library. */
-const LIBRARY_PACKAGES = /^(?:java|javax|jakarta|org\.springframework|org\.apache|org\.hibernate|org\.mybatis|com\.baomidou)(?:\.|$)/
+const LIBRARY_PACKAGES = /^(?:java|javax|jakarta|org\.springframework|org\.apache|org\.hibernate|org\.mybatis|com\.baomidou|io\.grpc|io\.netty)(?:\.|$)/
 
 /** The project's own package roots, to tell "ours but not parsed" from library types. */
 function projectPrefixes(classes: ClassInfo[]): string[] {

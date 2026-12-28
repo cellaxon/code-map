@@ -5,6 +5,8 @@
 export type Expr =
   | { k: 'this' }
   | { k: 'super'; of?: string }
+  /** Orders.this, in a class within Orders. */
+  | { k: 'outer'; name: string }
   /** Parameter, local variable, lambda parameter...: index into MethodData.locals. */
   | { k: 'local'; i: number }
   /** An identifier that is not a local: a field or a class name. */
