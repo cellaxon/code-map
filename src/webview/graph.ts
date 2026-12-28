@@ -1,51 +1,29 @@
-import cytoscape, { type Core, type ElementDefinition, type EdgeSingular, type EventObject, type NodeSingular, type StylesheetJson } from 'cytoscape'
+import cytoscape, { type Core, type ElementDefinition, type EdgeSingular, type EventObject, type NodeSingular } from 'cytoscape'
 import dagre from 'cytoscape-dagre'
-import type { Flow, FlowEdge, FlowNode, Marks, NodeKind } from '../core/types'
+import type { Flow, FlowEdge, FlowNode, Marks } from '../core/types'
 import type { Translate } from '../shared/messages'
+import { Folding, type Beyond } from './folding'
+import { BUTTON, FONT_SIZE, graphStyle, HEIGHT, TEXT_WIDTH, WIDTH, type Direction } from './graph-style'
 import { around, besides, type Place } from './route'
 
 cytoscape.use(dagre)
 
-/** Colour variable for each kind; related kinds share one. */
-const COLOR: Record<NodeKind, string> = {
-  endpoint: '--endpoint',
-  controller: '--controller',
-  handler: '--controller',
-  service: '--service',
-  component: '--service',
-  class: '--service',
-  function: '--service',
-  dao: '--data',
-  mapper: '--data',
-  repository: '--data',
-  sql: '--sql',
-  external: '--external',
-  dto: '--dto',
-  entity: '--dto',
-  table: '--dto',
-  unknown: '--unknown',
-  type: '--dto',
-  module: '--service',
-  constant: '--service',
-}
 const READABLE_ZOOM = 0.7
 /** Around the whole path. */
 const MARGIN = 24
 /** Paths with more nodes than this fit in neither direction, so the other one is not tried. */
 const LARGE = 60
-const WIDTH = 204
-const HEIGHT = 44
-const FONT_SIZE = 12
-/** Room for text beside the coloured strip. */
-const TEXT_X = 14
-const TEXT_WIDTH = WIDTH - TEXT_X - 8
-
+/** Paths with more nodes than this are folded at first, until about as many are left as `OPEN`. */
+const FOLDED_FROM = 100
+const OPEN = 40
+/** More than this at once would take too long to lay out. */
+const MOST = 600
 /** Shortens text to the width of a node. Of "Class.method" the class is shortened first: the method tells more. */
-function fitter(font: string): (text: string) => string {
+function fitter(font: string, width = TEXT_WIDTH): (text: string) => string {
   const pen = document.createElement('canvas').getContext('2d')
   if (!pen) return (s) => s
   pen.font = `${FONT_SIZE}px ${font}`
-  const fits = (s: string): boolean => pen.measureText(s).width <= TEXT_WIDTH
+  const fits = (s: string): boolean => pen.measureText(s).width <= width
   const shorten = (s: string, rest: string): string | undefined => {
     for (let n = s.length - 1; n >= 4; n--) if (fits(`${s.slice(0, n)}…${rest}`)) return `${s.slice(0, n)}…${rest}`
     return undefined
@@ -58,7 +36,7 @@ function fitter(font: string): (text: string) => string {
 }
 
 type Point = { x: number; y: number }
-export type Direction = 'LR' | 'TB'
+export type { Direction }
 export interface View {
   zoom: number
   pan: Point
@@ -71,6 +49,8 @@ export interface GraphOptions {
   /** The keyboard moved to this node. */
   onFocus: (n: FlowNode) => void
   onEdge: (e: FlowEdge) => void
+  /** What comes after this node was folded or unfolded. */
+  onFold: (id: string) => void
   onViewChange: () => void
 }
 
@@ -81,6 +61,11 @@ export class GraphView {
   turned = false
   private cy: Core
   private key = ''
+  private folding = new Folding({ nodes: [], edges: [] })
+  private marks: Marks = { changed: [], near: [] }
+  private hits: ReadonlySet<string> = new Set()
+  /** What is folded, for each endpoint that was shown. */
+  private readonly folds = new Map<string, Set<string>>()
   /** Layout is the slow step for large paths, so positions are kept per endpoint and direction. */
   private readonly positions = new Map<string, Record<string, Point>>()
 
@@ -91,15 +76,22 @@ export class GraphView {
       maxZoom: 2,
       boxSelectionEnabled: false,
       textureOnViewport: true,
-      style: this.style(),
+      style: graphStyle(this.direction),
       layout: { name: 'preset' },
     })
     this.cy.on('tap', 'node', (e: EventObject) => {
       const node = e.target as NodeSingular
+      if (this.onButton(e)) return this.fold(node.id())
       this.select(node.id())
       o.onNode(node.data('node') as FlowNode)
     })
     this.cy.on('tap', 'edge', (e: EventObject) => o.onEdge((e.target as NodeSingular).data('edge') as FlowEdge))
+    this.cy.on('mousemove', (e: EventObject) => {
+      const over = this.onButton(e)
+      o.container.classList.toggle('on-button', over)
+      o.container.title = over ? o.t((e.target as NodeSingular).data('folded') ? 'ui.unfold' : 'ui.fold') : ''
+    })
+    this.cy.on('mouseover mouseout', 'node', (e: EventObject) => void (e.target as NodeSingular).toggleClass('over', e.type === 'mouseover'))
     this.cy.on('viewport dragfree', () => o.onViewChange())
     this.cy.on('dragfree', 'node', () => {
       this.remember()
@@ -112,13 +104,16 @@ export class GraphView {
     this.panWithMiddleButton(o.container)
   }
 
-  show(id: string, flow: Flow, marks?: Marks, view?: View): void {
-    const elements = this.elements(flow, marks)
+  /** Without `marks` nothing is marked as changed. A `view` belongs to the path as it was shown before. */
+  show(id: string, flow: Flow, marks: Marks = { changed: [], near: [] }, view?: View): void {
     this.key = id
-    this.cy.batch(() => {
-      this.cy.elements().remove()
-      this.cy.add(elements)
-    })
+    this.marks = marks
+    const known = this.folds.get(id)
+    this.folding = new Folding(flow, known)
+    this.folds.set(id, this.folding.folded)
+    if (!known && flow.nodes.length > FOLDED_FROM) this.folding.open(OPEN)
+    for (const node of marks.changed) this.folding.reveal(node)
+    this.draw()
     if (view || this.turned) this.layout()
     else this.chooseDirection()
     if (view) this.cy.viewport(view)
@@ -126,10 +121,95 @@ export class GraphView {
   }
 
   /** Before anything is shown. */
-  restore(direction: Direction, turned: boolean): void {
+  restore(direction: Direction, turned: boolean, id?: string, folded?: readonly string[]): void {
     this.turned = turned
     this.face(direction)
+    if (id && folded) this.folds.set(id, new Set(folded))
   }
+
+  private draw(): void {
+    const elements = this.elements()
+    this.cy.batch(() => {
+      this.cy.elements().remove()
+      this.cy.add(elements)
+    })
+  }
+
+  // --- folding ---------------------------------------------------------------------------------------------
+
+  /** The path as it is shown. */
+  shown(): Flow {
+    return this.folding.shown()
+  }
+
+  get folded(): string[] {
+    return [...this.folding.folded]
+  }
+
+  /** What comes after a step that can be folded, and whether it is. */
+  foldingOf(id: string): (Beyond & { folded: boolean }) | undefined {
+    return this.folding.canFold(id) ? { ...this.folding.beyond(id), folded: this.folding.folded.has(id) } : undefined
+  }
+
+  /** Folds what comes after a step, or shows it again. The step stays where it is on the screen. */
+  fold(id: string): void {
+    if (!this.folding.canFold(id)) return
+    this.redraw(id, () => this.folding.toggle(id))
+    this.select(id)
+    this.o.onFold(id)
+  }
+
+  /** Folds all but the first steps, or unfolds everything if anything is folded. */
+  foldAll(): void {
+    if (this.folding.folded.size) this.folding.open(MOST)
+    else this.folding.open(0)
+    const selected = this.cy.nodes(':selected').first().id() as string | undefined
+    this.draw()
+    this.layout()
+    this.fit()
+    const id = selected && this.cy.getElementById(selected).nonempty() ? selected : this.cy.nodes('[kind != "endpoint"]').first().id()
+    this.select(id)
+    this.o.onFold(id)
+  }
+
+  private redraw(anchor: string, change: () => void): void {
+    const before = this.cy.getElementById(anchor).renderedPosition() as Point | undefined
+    change()
+    this.draw()
+    this.layout()
+    const after = this.cy.getElementById(anchor).renderedPosition() as Point | undefined
+    if (before && after) this.cy.panBy({ x: before.x - after.x, y: before.y - after.y })
+  }
+
+  /** Whether the pointer is on the button of a node that folds what comes after it. */
+  private onButton(e: EventObject): boolean {
+    if (e.target === this.cy || !(e.target as NodeSingular).isNode() || !(e.target as NodeSingular).data('foldable')) return false
+    return e.position.x > (e.target as NodeSingular).position('x') + WIDTH / 2 - BUTTON - 12
+  }
+
+  // --- found steps -----------------------------------------------------------------------------------------
+
+  /** Marks steps, and those that hide one of them. */
+  mark(hits: ReadonlySet<string>): void {
+    if (!hits.size && !this.hits.size) return
+    this.hits = hits
+    this.cy.batch(() => {
+      for (const n of this.cy.nodes().toArray() as NodeSingular[]) n.data(this.found(n.id()))
+    })
+  }
+
+  private found(id: string): { hit: boolean; hitAfter: boolean } {
+    const hit = this.hits.has(id)
+    return { hit, hitAfter: !hit && this.folding.hides(id, this.hits) }
+  }
+
+  /** Brings the first of the marked steps into view, unless one is there already. */
+  bring(): void {
+    const marked = this.cy.nodes('[?hit], [?hitAfter]')
+    if (marked.nonempty() && !marked.toArray().some((n) => this.inView(n as NodeSingular))) this.cy.center(marked.first())
+  }
+
+  // ---------------------------------------------------------------------------------------------------------
 
   private face(direction: Direction): void {
     if (direction === this.direction) return
@@ -156,8 +236,12 @@ export class GraphView {
     return Math.min((widths * this.cy.width() - 2 * MARGIN) / w, (this.cy.height() - 2 * MARGIN) / h) >= READABLE_ZOOM
   }
 
-  /** Selects a node, brings it into view and fades what is neither before nor after it. */
+  /** Selects a node, brings it into view, unfolding the way to it, and fades what is neither before nor after it. */
   select(id: string): void {
+    if (this.cy.getElementById(id).empty()) {
+      const anchor = this.cy.nodes(':selected').first()
+      this.redraw(anchor.nonempty() ? anchor.id() : this.key, () => this.folding.reveal(id))
+    }
     const node = this.cy.getElementById(id)
     this.cy.batch(() => {
       this.cy.$(':selected').unselect()
@@ -177,6 +261,10 @@ export class GraphView {
     const node = this.cy.nodes(':selected').first() as NodeSingular
     if (node.empty()) return
     if (e.key === 'Enter') return this.o.onNode(node.data('node') as FlowNode)
+    if (e.key === ' ') {
+      e.preventDefault()
+      return this.fold(node.id())
+    }
     const [main, side] = this.direction === 'LR' ? (['x', 'y'] as const) : (['y', 'x'] as const)
     const [ahead, behind, after, before] = this.direction === 'LR' ? ['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp'] : ['ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft']
     const from = node.position()
@@ -202,7 +290,7 @@ export class GraphView {
   }
 
   restyle(): void {
-    this.cy.style(this.style())
+    this.cy.style(graphStyle(this.direction))
   }
 
   /** Opening a file beside the map takes away half of its width: keep the selected node in sight. */
@@ -212,10 +300,13 @@ export class GraphView {
   }
 
   private reveal(): void {
-    const selected = this.cy.nodes(':selected')
-    if (!selected.nonempty()) return
-    const b = selected.renderedBoundingBox()
-    if (b.x1 < 0 || b.y1 < 0 || b.x2 > this.cy.width() || b.y2 > this.cy.height()) this.cy.center(selected)
+    const selected = this.cy.nodes(':selected').first() as NodeSingular
+    if (selected.nonempty() && !this.inView(selected)) this.cy.center(selected)
+  }
+
+  private inView(node: NodeSingular): boolean {
+    const b = node.renderedBoundingBox()
+    return b.x1 >= 0 && b.y1 >= 0 && b.x2 <= this.cy.width() && b.y2 <= this.cy.height()
   }
 
   view(): View {
@@ -260,9 +351,13 @@ export class GraphView {
     })
   }
 
+  /** Each way in which a path is folded has a layout of its own. */
+  private get layoutKey(): string {
+    return [this.direction, this.key, ...this.folded.toSorted()].join(' ')
+  }
+
   private place(): void {
-    const key = `${this.direction} ${this.key}`
-    const saved = this.positions.get(key)
+    const saved = this.positions.get(this.layoutKey)
     if (saved && this.cy.nodes().toArray().every((n) => n.id() in saved)) {
       this.cy.nodes().positions((n) => saved[n.id()] ?? { x: 0, y: 0 })
       return
@@ -273,23 +368,30 @@ export class GraphView {
   }
 
   private remember(): void {
-    this.positions.set(`${this.direction} ${this.key}`, Object.fromEntries(this.cy.nodes().map((n) => [n.id(), { ...n.position() }])))
+    this.positions.set(this.layoutKey, Object.fromEntries(this.cy.nodes().map((n) => [n.id(), { ...n.position() }])))
   }
 
-  private elements(flow: Flow, marks: Marks = { changed: [], near: [] }): ElementDefinition[] {
+  private elements(): ElementDefinition[] {
     const { t } = this.o
-    const [changed, near] = [new Set(marks.changed), new Set(marks.near)]
-    const fit = fitter(getComputedStyle(document.body).fontFamily)
+    const flow = this.folding.shown()
+    const [changed, near] = [new Set(this.marks.changed), new Set(this.marks.near)]
+    const font = getComputedStyle(document.body).fontFamily
+    const [fit, fitButton] = [fitter(font), fitter(font, TEXT_WIDTH - BUTTON)]
     const called = new Set(flow.edges.filter((e) => !e.io).map((e) => e.to))
     // A type that is both the request body and a stored entity keeps one position: drop its request edge.
     const edges = flow.edges.filter((e) => !(e.io === 'request' && called.has(e.from)))
     return [
       ...flow.nodes.map((n): ElementDefinition => {
+        const folded = this.folding.folded.has(n.id)
         const remark = n.note || n.kind === 'sql' ? describe(t, n) : ''
-        const second = [changed.has(n.id) && t('changes.code.changed'), n.io ? t(`io.${n.io}`) : t(`kind.${n.kind}`), transaction(n), n.op && n.op !== 'unknown' && t(`op.${n.op}`), remark].filter(Boolean).join(' · ')
+        const op = n.op && n.op !== 'unknown' && t(`op.${n.op}`)
+        // Its colour tells the kind of a folded step; there is only room for what is behind it.
+        const parts = folded ? [op, summary(t, this.folding.beyond(n.id))] : [n.io ? t(`io.${n.io}`) : t(`kind.${n.kind}`), transaction(n), op, remark]
+        const second = [changed.has(n.id) && t('changes.code.changed'), ...parts].filter(Boolean).join(' · ')
+        const text = folded ? fitButton : fit
         return {
           group: 'nodes',
-          data: { id: n.id, kind: n.kind, op: n.op, uncertain: !!n.uncertain, stale: !!n.stale, added: !!n.source, changed: changed.has(n.id), near: near.has(n.id), text: `${fit(n.label)}\n${fit(second)}`, node: n },
+          data: { id: n.id, kind: n.kind, op: n.op, uncertain: !!n.uncertain, stale: !!n.stale, added: !!n.source, changed: changed.has(n.id), near: near.has(n.id) || (!changed.has(n.id) && this.folding.hides(n.id, changed)), ...this.found(n.id), foldable: this.folding.canFold(n.id), folded, text: `${text(n.label)}\n${text(second)}`, node: n },
         }
       }),
       ...edges.map(
@@ -299,83 +401,6 @@ export class GraphView {
         }),
       ),
     ]
-  }
-
-  private style(): StylesheetJson {
-    const computed = getComputedStyle(document.body)
-    const css = (name: string): string => computed.getPropertyValue(name).trim()
-    const line = (color: string) => ({ 'line-color': css(color), 'target-arrow-color': css(color) })
-    return [
-      {
-        selector: 'node',
-        style: {
-          shape: 'round-rectangle',
-          width: WIDTH,
-          height: HEIGHT,
-          'corner-radius': 7,
-          'border-width': 1,
-          'border-color': css('--node-line'),
-          label: 'data(text)',
-          color: css('--text'),
-          'font-size': FONT_SIZE,
-          'font-family': computed.fontFamily || 'sans-serif',
-          'text-wrap': 'wrap',
-          'text-valign': 'center',
-          // Labels to the right of a node start at its edge; moved back by its width they are aligned left inside it.
-          'text-halign': 'right',
-          'text-margin-x': TEXT_X - WIDTH,
-          'text-justification': 'left',
-          'line-height': 1.35,
-          'min-zoomed-font-size': 6,
-          'background-fill': 'linear-gradient',
-          'background-gradient-direction': 'to-right',
-          'background-gradient-stop-positions': '0 2.5 2.5 100',
-        },
-      },
-      // The coloured strip at the left tells the kind.
-      ...Object.entries(COLOR).map(([kind, color]) => ({ selector: `node[kind="${kind}"]`, style: { 'background-gradient-stop-colors': `${css(color)} ${css(color)} ${css('--node')} ${css('--node')}` } })),
-      { selector: 'node[?uncertain]', style: { 'border-style': 'dashed', 'border-width': 1.5, 'border-color': css('--doubt') } },
-      { selector: 'node[?added]', style: { 'border-width': 2, 'border-color': css('--accent') } },
-      { selector: 'node[?stale]', style: { 'border-color': css('--doubt') } },
-      // A halo: the border already tells other things.
-      { selector: 'node[?changed]', style: { 'underlay-color': css('--changed'), 'underlay-opacity': 0.75, 'underlay-padding': 4, 'underlay-shape': 'round-rectangle' } },
-      { selector: 'node[?near]', style: { 'underlay-color': css('--changed'), 'underlay-opacity': 0.3, 'underlay-padding': 4, 'underlay-shape': 'round-rectangle' } },
-      { selector: 'node:selected', style: { 'border-width': 2.5, 'border-style': 'solid', 'border-color': css('--accent') } },
-      { selector: 'node:active, edge:active', style: { 'overlay-opacity': 0 } },
-      {
-        selector: 'edge',
-        style: {
-          width: 1.3,
-          ...line('--edge'),
-          'target-arrow-shape': 'triangle',
-          'arrow-scale': 0.8,
-          'curve-style': 'taxi',
-          'taxi-direction': this.direction === 'LR' ? 'horizontal' : 'vertical',
-          'taxi-turn': '50%',
-        },
-      },
-      {
-        selector: 'edge[corners]',
-        style: {
-          'curve-style': 'segments',
-          'edge-distances': 'node-position',
-          'segment-weights': (e: EdgeSingular) => e.data('corners').weights,
-          'segment-distances': (e: EdgeSingular) => e.data('corners').distances,
-        },
-      },
-      {
-        selector: 'edge[label != ""]',
-        style: { label: 'data(label)', 'font-size': FONT_SIZE - 2, 'font-family': computed.fontFamily || 'sans-serif', color: css('--muted'), 'text-background-color': css('--bg'), 'text-background-opacity': 1, 'text-background-padding': '2px' },
-      },
-      { selector: 'edge[?uncertain]', style: { 'line-style': 'dashed', ...line('--doubt') } },
-      { selector: 'edge[?io]', style: { 'line-style': 'dotted' } },
-      { selector: 'edge[?added]', style: { width: 2.6, ...line('--accent') } },
-      { selector: 'edge[?confirmed]', style: { width: 1.6 } },
-      { selector: 'edge[?stale]', style: { 'line-style': 'dashed', ...line('--doubt') } },
-      { selector: '.dim', style: { opacity: 0.22 } },
-      // The underlay would show through a faded node, and these are what one looks for.
-      { selector: 'node.dim[?changed], node.dim[?near]', style: { opacity: 1 } },
-    ] as StylesheetJson
   }
 
   /** Also when the pointer starts on a node, where a left drag would move the node. */
@@ -416,6 +441,12 @@ export class GraphView {
       if (e.button === 1) e.preventDefault()
     })
   }
+}
+
+/** What is behind a folded step, in few words. */
+export function summary(t: Translate, b: Beyond): string {
+  const parts = [b.data && t('fold.data', { count: b.data }), b.writes && t('fold.writes', { count: b.writes }), b.external && t('fold.external', { count: b.external })].filter(Boolean)
+  return parts.length ? parts.join(' · ') : t('fold.steps', { count: b.steps })
 }
 
 export const transaction = ({ tx }: Partial<FlowNode>): string => (tx === undefined ? '' : `@Transactional${tx ? `(${tx})` : ''}`)

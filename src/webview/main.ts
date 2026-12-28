@@ -2,7 +2,7 @@ import { type EndpointRef, type Flow, type FlowEdge, type FlowNode, type Marks, 
 import { localDay } from '../shared/dates'
 import { errorText, toLocale, translator } from '../shared/messages'
 import { h, icon, iconButton } from './dom'
-import { describe, GraphView, transaction, type Direction, type View } from './graph'
+import { describe, GraphView, summary, transaction, type Direction, type View } from './graph'
 import { connect } from './host'
 import { ListView, type ListState } from './list'
 import { Message, showProgress } from './message'
@@ -21,6 +21,8 @@ interface State extends ListState {
   /** The user has chosen the direction. */
   turned?: boolean
   view?: View
+  /** The steps of the path whose calls are folded away. */
+  folded?: string[]
 }
 
 const host = connect()
@@ -69,9 +71,19 @@ function arrange(change: Partial<Layout>): void {
 }
 /** Explains the kinds of lines, when the path has any. */
 const legend = h('div', { id: 'legend', className: 'small muted' })
+const foldButton = h('button', { className: 'icon-button', onclick: () => graph.foldAll() })
+/** The button folds the path, or unfolds it as soon as something is folded. */
+function showFolding(): void {
+  const isFolded = graph.folded.length > 0
+  const label = t(isFolded ? 'ui.unfoldAll' : 'ui.foldAll')
+  foldButton.replaceChildren(icon(isFolded ? 'unfold' : 'fold'))
+  foldButton.title = label
+  foldButton.setAttribute('aria-label', label)
+}
 const controls = h(
   'div',
   { id: 'controls' },
+  foldButton,
   iconButton('plus', t('ui.zoomIn'), () => graph.zoomBy(1.25)),
   iconButton('minus', t('ui.zoomOut'), () => graph.zoomBy(0.8)),
   iconButton('fit', t('ui.fit'), () => graph.fit(true)),
@@ -107,7 +119,7 @@ app.append(
 )
 arrange({})
 
-const graph = new GraphView({ container: graphBox, t, onNode: (n) => run(pick(n)), onFocus: (n) => run(showNode(n)), onEdge: showEdge, onViewChange: () => save() })
+const graph = new GraphView({ container: graphBox, t, onNode: (n) => run(pick(n)), onFocus: (n) => run(showNode(n)), onEdge: showEdge, onFold: (id) => run(folded(id)), onViewChange: () => save() })
 
 const report = (e: unknown): void => {
   detail.replaceChildren(h('div', { className: 'warning', role: 'alert' }, t('ui.error', { message: errorText(t, e) })))
@@ -118,7 +130,7 @@ const run = (work: Promise<unknown>): void => void work.catch(report)
 /** Nothing is saved until the first endpoint is shown, or it would overwrite what is to be restored. */
 let settled = false
 const save = (): void => {
-  if (settled) host.saveState({ project: document.body.dataset.folder ?? project.name, endpoint: current, ...list?.state, direction: graph.direction, turned: graph.turned, view: graph.view() } satisfies State)
+  if (settled) host.saveState({ project: document.body.dataset.folder ?? project.name, endpoint: current, ...list?.state, direction: graph.direction, turned: graph.turned, view: graph.view(), folded: graph.folded } satisfies State)
 }
 
 // --- graph -------------------------------------------------------------------------------------------------
@@ -166,7 +178,11 @@ async function travel(step: number): Promise<void> {
 
 async function copyMermaid(): Promise<void> {
   if (!shownFlow) return
-  await navigator.clipboard.writeText(toMermaid(shownFlow, (n) => [n.io ? t(`io.${n.io}`) : t(`kind.${n.kind}`), n.kind === 'endpoint' ? '' : n.note || n.kind === 'sql' ? describe(t, n) : ''].filter(Boolean).join(' · ')))
+  const behind = (n: FlowNode): string => {
+    const folding = graph.foldingOf(n.id)
+    return folding?.folded ? summary(t, folding) : ''
+  }
+  await navigator.clipboard.writeText(toMermaid(graph.shown(), (n) => [n.io ? t(`io.${n.io}`) : t(`kind.${n.kind}`), n.kind === 'endpoint' ? '' : n.note || n.kind === 'sql' ? describe(t, n) : '', behind(n)].filter(Boolean).join(' · ')))
   copyButton.replaceChildren(icon('done'))
   copyButton.title = t('ui.copied')
   setTimeout(() => {
@@ -199,6 +215,7 @@ async function showEndpoint(id: string, options: { node?: string; view?: View } 
   heading.replaceChildren(httpTag(endpoint.http), ` ${endpoint.path}`)
   renderLegend(flow)
   graph.show(id, flow, marks, options.view)
+  showFolding()
   const node = flow.nodes.find((n) => n.id === options.node) ?? flow.nodes.find((n) => n.kind === 'controller' || n.kind === 'handler') ?? flow.nodes[0]
   visit({ endpoint: id, ...(node ? { node: node.id } : {}) })
   if (node) {
@@ -268,6 +285,22 @@ function dataBelow(start: string): FlowNode[] {
   return shownFlow.nodes.filter((n) => seen.has(n.id) && (n.kind === 'sql' || n.kind === 'entity' || n.kind === 'external'))
 }
 
+/** After a step was folded or unfolded, its details say so. */
+async function folded(id: string): Promise<void> {
+  showFolding()
+  save()
+  const node = shownFlow?.nodes.find((n) => n.id === id)
+  if (node) await showNode(node)
+}
+
+/** Folds what comes after a step, or tells what is folded there and shows it. */
+function foldRow(id: string): HTMLElement | false {
+  const folding = shownFlow?.nodes.some((n) => n.id === id) && graph.foldingOf(id)
+  if (!folding) return false
+  const label = folding.folded ? t('fold.show', { count: folding.steps }) : t('fold.hide', { count: folding.steps })
+  return h('button', { className: 'fold', onclick: () => graph.fold(id) }, icon(folding.folded ? 'unfold' : 'fold'), label)
+}
+
 const section = (title: string, ...content: HTMLElement[]): HTMLElement => h('div', { className: 'block' }, h('h3', {}, title), ...content)
 
 function dataList(id: string): HTMLElement | false {
@@ -335,6 +368,7 @@ async function showNode(n: TypeRef & Partial<FlowNode>): Promise<void> {
     ...[
       h('div', { className: 'node-head' }, h('span', { className: `kind ${n.kind}` }, t(`kind.${n.kind}`)), h('h2', { className: 'break' }, n.label), states && h('div', { className: 'muted break' }, states)),
       h('button', { className: 'file', title: t('ui.open'), onclick: () => run(host.request('open', { file: n.file, line: n.line })) }, icon('open'), h('span', { className: 'break' }, `${n.file}:${n.line}`)),
+      foldRow(n.id),
       record && recordBox(record),
       tableChips(full),
       dataList(n.id),
@@ -423,7 +457,7 @@ async function load(): Promise<void> {
 }
 
 async function start(): Promise<void> {
-  if (saved.direction) graph.restore(saved.direction, !!saved.turned)
+  if (saved.direction) graph.restore(saved.direction, !!saved.turned, saved.endpoint, saved.folded)
   initial = load()
   host.onEvent((e) => {
     if (e.event === 'changed') {

@@ -130,6 +130,7 @@ h1 { font-size: 1.25em; }
 #title h2 { flex: 1; margin-left: 8px; font-size: 1.08em; }
 #stage { position: relative; flex: 1; min-height: 0; }
 #graph { position: absolute; inset: 0; overflow: hidden; }
+#graph.on-button { cursor: pointer; }
 #graph.panning { cursor: grabbing; }
 #controls { position: absolute; right: 12px; bottom: 12px; display: flex; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
 #legend { position: absolute; left: 12px; bottom: 12px; display: flex; gap: 14px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); pointer-events: none; }
@@ -173,6 +174,8 @@ h1 { font-size: 1.25em; }
 .datum { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 0 8px; margin: 0 -8px; padding: 4px 8px; border-radius: var(--radius); }
 .datum .op { font-size: .85em; line-height: 1.7; color: var(--get); } .datum .op.write { color: var(--delete); } .datum .op.external { color: var(--external); }
 .datum .muted { grid-column: 2; font-size: .92em; }
+.fold { display: flex; gap: 8px; align-items: center; justify-self: start; margin: -8px -6px; padding: 5px 6px; border-radius: var(--radius); color: var(--link); font-size: .92em; }
+.fold:hover { background: var(--hover); }
 .chips { display: flex; flex-wrap: wrap; gap: 5px; }
 .chip { padding: 2px 9px; border-radius: 12px; background: var(--input); }
 .chip:hover { background: var(--hover); color: var(--link); }
