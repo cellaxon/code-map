@@ -1,6 +1,7 @@
 // The declarations of a Java file as text, to tell which of them differ between two versions.
 import type { Node } from 'web-tree-sitter'
-import { annotationName, CLASS_KIND, isAnnotation, isComment, kids, lineOf, paramsOf } from './extract-java'
+import { isComment, kids, lineOf } from '../syntax'
+import { annotationName, CLASS_KIND, isAnnotation, paramsOf } from './extract-java'
 import { simpleTypeName } from './type-text'
 
 export interface JavaPart {

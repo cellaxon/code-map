@@ -12,6 +12,7 @@ import type {
   ParamData,
 } from './model'
 import { ALTERNATIVE, CONFIGURED } from '../sql-tables'
+import { firstError, isComment, kids, lineOf, parse } from '../syntax'
 
 /** Without a prototype: looking up a Java name such as "toString" must not find a method of Object. */
 const nameTable = <T = string>(): Record<string, T> => Object.create(null) as Record<string, T>
@@ -66,22 +67,7 @@ const STRING_TYPES = new Set(['String', 'var', 'StringBuilder', 'StringBuffer'])
 /** Text put together from more than this is not SQL that could be told apart. */
 const MAX_TEXT = 50_000
 
-export const kids = (n: Node): Node[] => n.namedChildren.filter((c): c is Node => c !== null)
-export const lineOf = (n: Node): number => n.startPosition.row + 1
-export const isComment = (n: Node): boolean => n.type === 'line_comment' || n.type === 'block_comment'
-
-/** Hands the syntax tree of a source to `read`, which must not keep any of its nodes. */
-export function parseJava<T>(parser: Parser, source: string, read: (root: Node) => T): T {
-  const tree = parser.parse(source)
-  if (!tree) throw new Error('parser returned no tree')
-  try {
-    return read(tree.rootNode)
-  } finally {
-    tree.delete()
-  }
-}
-
-export const extractJava = (parser: Parser, file: string, source: string): JavaFileData => parseJava(parser, source, (root) => extractFile(root, file))
+export const extractJava = (parser: Parser, file: string, source: string): JavaFileData => parse(parser, source, (root) => extractFile(root, file))
 
 export function extractFile(root: Node, file: string): JavaFileData {
   const data: JavaFileData = { file, pkg: '', imports: nameTable(), stars: [], statics: nameTable(), staticStars: [], classes: [] }
@@ -93,15 +79,6 @@ export function extractFile(root: Node, file: string): JavaFileData {
   for (const n of top) declareClass(n, undefined, data)
   if (root.hasError) data.syntaxErrorLine = firstError(root)
   return data
-}
-
-function firstError(n: Node): number {
-  for (const c of n.children) {
-    if (!c) continue
-    if (c.isError || c.isMissing) return lineOf(c)
-    if (c.hasError) return firstError(c)
-  }
-  return lineOf(n)
 }
 
 function addImport(n: Node, data: JavaFileData): void {

@@ -44,7 +44,7 @@ fn cleanup
 it('keeps what is about one language in the folder of that language', () => {
   const core = resolve('src/core')
   const folders = readdirSync(core, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => join(core, e.name))
-  expect(folders.map((f) => basename(f))).toEqual(['java'])
+  expect(folders.map((f) => basename(f))).toEqual(['java', 'rust'])
   const wrong: string[] = []
   for (const file of readdirSync('src', { recursive: true, encoding: 'utf8' }).map((f) => resolve('src', f)).filter((f) => f.endsWith('.ts'))) {
     const home = folders.find((f) => file.startsWith(f))

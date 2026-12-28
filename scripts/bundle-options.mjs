@@ -17,9 +17,9 @@ export const nodeBundle = {
   alias: { 'web-tree-sitter': join(root, 'node_modules/web-tree-sitter/web-tree-sitter.cjs') },
 }
 
-/** The grammar and its runtime are loaded from the bundle's folder; both versions are pinned together. */
+/** The grammars and their runtime are loaded from the bundle's folder; the versions are pinned together. */
 export async function copyGrammar(outdir) {
   await mkdir(outdir, { recursive: true })
   await copyFile(join(root, 'node_modules/web-tree-sitter/web-tree-sitter.wasm'), join(outdir, 'web-tree-sitter.wasm'))
-  await copyFile(join(root, 'node_modules/tree-sitter-java/tree-sitter-java.wasm'), join(outdir, 'tree-sitter-java.wasm'))
+  for (const name of ['tree-sitter-java', 'tree-sitter-rust']) await copyFile(join(root, 'node_modules', name, `${name}.wasm`), join(outdir, `${name}.wasm`))
 }

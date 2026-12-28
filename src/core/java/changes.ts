@@ -2,10 +2,11 @@
 import type { ChangeItem, Comparison, FileVersions } from '../code'
 import { differences, type Change, type Difference, type Located } from '../differences'
 import { pacer } from '../pace'
+import { parse } from '../syntax'
 import type { ChangedCode } from '../types'
 import { entryPointsOf, type JavaCode as Code } from './code'
 import type { Handler } from './endpoints'
-import { extractFile, parseJava } from './extract-java'
+import { extractFile } from './extract-java'
 import { mapperParts } from './extract-mapper'
 import { JAVA_FILES } from './files'
 import type { JavaFileData, MapperElement } from './model'
@@ -28,9 +29,9 @@ export async function compareJava({ program, entryPoints }: Code, files: string[
       const was = before(file)
       const is = await current(file)
       if (JAVA_FILES.code.test(file)) {
-        if (is !== undefined) now.java.push(...at(parseJava(parser, is, outline)))
+        if (is !== undefined) now.java.push(...at(parse(parser, is, outline)))
         if (was === undefined) continue
-        parseJava(parser, was, (root) => {
+        parse(parser, was, (root) => {
           old.java.push(...at(outline(root)))
           old.units.push(extractFile(root, file))
         })

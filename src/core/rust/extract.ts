@@ -1,0 +1,179 @@
+import type { Node, Parser } from 'web-tree-sitter'
+import { firstError, parse } from '../syntax'
+import { Body } from './extract-body'
+import type { FunctionData, ImplData, ItemData, ModuleData, RustFileData, TypeData } from './model'
+import { allBounds, boundsOf, field, ITEMS, kids, nameTable, readUse, typeOf } from './nodes'
+
+const TEST = /^#\[\s*(?:(?:\w+::)*test\b|(?:\w+::)*rstest\b|cfg\s*\(\s*(?:all\s*\(\s*)?test\b)/
+export const extractRust = (parser: Parser, file: string, source: string): RustFileData =>
+  parse(parser, source, (root) => {
+    const data: RustFileData = { file, modules: [] }
+    const isTest = root.namedChildren.some((c) => c?.type === 'inner_attribute_item' && /cfg\s*\(\s*test\b/.test(c.text))
+    if (!isTest) new Extractor(parser, data).module(kids(root), '', 1)
+    if (root.hasError) data.syntaxErrorLine = firstError(root)
+    return data
+  })
+
+export class Extractor {
+  private readonly at: ModuleData[] = []
+
+  constructor(
+    readonly parser: Parser,
+    private readonly data: RustFileData,
+  ) {}
+
+  /** The module that is being read. */
+  get here(): ModuleData {
+    return this.at.at(-1) as ModuleData
+  }
+
+  module(nodes: Node[], path: string, line: number): void {
+    const m: ModuleData = { path, line, uses: nameTable(), globs: [], items: [], impls: [], functions: [] }
+    this.data.modules.push(m)
+    this.at.push(m)
+    this.withAttributes(nodes, (n, attributes) => this.item(n, attributes))
+    this.at.pop()
+  }
+
+  /** Attributes are nodes before the one they belong to. Leaves out what is only there for tests. */
+  private withAttributes(nodes: Node[], read: (n: Node, attributes: Node[]) => void): void {
+    let attributes: Node[] = []
+    for (const n of nodes) {
+      if (n.type === 'attribute_item') attributes.push(n)
+      else {
+        if (n.type === 'mod_item' && !field(n, 'body') && attributes.some((a) => TEST.test(a.text))) (this.data.testModules ??= []).push([this.here.path, field(n, 'name')?.text].filter(Boolean).join('::'))
+        if (!attributes.some((a) => TEST.test(a.text))) read(n, attributes)
+        attributes = []
+      }
+    }
+  }
+
+  /** `within` is set for what is declared in a function. */
+  item(n: Node, attributes: Node[], within?: { prefix: string; body: Body }): void {
+    const { here } = this
+    const name = `${within?.prefix ?? ''}${field(n, 'name')?.text ?? ''}`
+    const line = (within?.body.shift ?? 0) + (field(n, 'name') ?? n).startPosition.row + 1
+    const rename = within ? (path: string): string => within.body.rename(path) : undefined
+    const kind = ITEMS[n.type]
+    if (kind) here.items.push(this.declaration(kind, n, name, line, attributes, rename, within?.body))
+    else if (n.type === 'function_item') here.functions.push(this.function(n, attributes, name, within?.body))
+    else if (n.type === 'impl_item') this.implementation(n, line, rename)
+    else if (n.type === 'use_declaration') readUse(field(n, 'argument'), '', (alias, path) => (here.uses[alias] = path), here.globs)
+    else if (n.type === 'mod_item') {
+      here.items.push({ kind: 'mod', name, line })
+      const body = field(n, 'body')
+      if (body) this.module(kids(body), here.path ? `${here.path}::${name}` : name, line)
+    } else {
+      const macro = n.type === 'macro_invocation' ? n : n.type === 'expression_statement' ? kids(n).find((k) => k.type === 'macro_invocation') : undefined
+      if (macro && /^(?:\w+::)*(?:lazy_static|thread_local)$/.test(field(macro, 'macro')?.text ?? '')) this.statics(macro)
+    }
+  }
+
+  private declaration(kind: ItemData['kind'], n: Node, name: string, line: number, attributes: Node[], rename?: (path: string) => string, body?: Body): ItemData {
+    const item: ItemData = { kind, name, line }
+    const params = kids(field(n, 'type_parameters')).flatMap((p) => (p.type === 'type_parameter' ? (field(p, 'name')?.text ?? []) : []))
+    if (params.length) item.params = params
+    const derives = attributes.flatMap((a) => /^#\[\s*derive\s*\(([^)]*)\)/.exec(a.text)?.[1]?.split(',') ?? []).flatMap((d) => d.trim().split('::').at(-1) || [])
+    if (derives.length) item.derives = derives
+    const content = field(n, 'body')
+    if (kind === 'struct') item.fields = fieldsOf(content, rename)
+    else if (kind === 'enum') {
+      item.variants = nameTable()
+      for (const v of kids(content)) if (v.type === 'enum_variant') item.variants[field(v, 'name')?.text ?? ''] = fieldsOf(field(v, 'body'), rename)
+    } else if (kind === 'trait') {
+      item.functions = []
+      this.members(kids(content), item.functions, (item.consts = []), rename)
+      const supers = boundsOf(field(n, 'bounds'), rename)
+      if (supers.length) item.supers = supers
+    } else {
+      const type = typeOf(field(n, 'type'), rename)
+      if (type) item.type = type
+      if (kind === 'const') {
+        const value = new Body(this, '', body).constant(field(n, 'value'))
+        if (value) item.value = value
+      }
+    }
+    return item
+  }
+
+  private members(nodes: Node[], functions: FunctionData[], consts: ItemData[], rename?: (path: string) => string, types?: Record<string, TypeData>): void {
+    this.withAttributes(nodes, (n, attributes) => {
+      const name = field(n, 'name')?.text ?? ''
+      if (n.type === 'function_item' || n.type === 'function_signature_item') functions.push(this.function(n, attributes, name))
+      else if (n.type === 'const_item') consts.push(this.declaration('const', n, name, n.startPosition.row + 1, attributes, rename))
+      else if (n.type === 'type_item' && types) {
+        const type = typeOf(field(n, 'type'), rename)
+        if (type) types[name] = type
+      }
+    })
+  }
+
+  private implementation(n: Node, line: number, rename?: (path: string) => string): void {
+    const type = typeOf(field(n, 'type'), rename)
+    if (!type) return
+    const impl: ImplData = { type, line, functions: [] }
+    const trait = typeOf(field(n, 'trait'), rename)
+    if (trait) impl.trait = trait
+    const bounds = allBounds(n, rename)
+    if (bounds) impl.bounds = bounds
+    const [consts, types]: [ItemData[], Record<string, TypeData>] = [[], nameTable()]
+    this.members(kids(field(n, 'body')), impl.functions, consts, rename, types)
+    if (consts.length) impl.consts = consts
+    if (Object.keys(types).length) impl.types = types
+    this.here.impls.push(impl)
+  }
+
+  private function(n: Node, attributes: Node[], name: string, around?: Body): FunctionData {
+    const shift = around?.shift ?? 0
+    const f: FunctionData = {
+      name,
+      line: shift + (field(n, 'name') ?? n).startPosition.row + 1,
+      start: shift + (attributes[0] ?? n).startPosition.row + 1,
+      endLine: shift + n.endPosition.row + 1,
+      hasBody: !!field(n, 'body'),
+      params: [],
+      locals: [],
+      calls: [],
+      returns: [],
+    }
+    const names = attributes.flatMap((a) => /^#\[\s*([\w:]+)/.exec(a.text)?.[1] ?? [])
+    if (names.length) f.attributes = names
+    const body = new Body(this, name, around, f)
+    const rename = (path: string): string => body.rename(path)
+    const params = kids(field(n, 'parameters')).filter((p) => p.type === 'parameter')
+    if (kids(field(n, 'parameters')).some((p) => p.type === 'self_parameter')) f.method = true
+    if (field(params[0] ?? null, 'pattern')?.type === 'self') {
+      f.method = true
+      params.shift()
+    }
+    const bounds = allBounds(n, rename)
+    if (bounds) f.bounds = bounds
+    f.params = params.map((p) => typeOf(field(p, 'type'), rename) ?? { name: '_' })
+    const ret = typeOf(field(n, 'return_type'), rename)
+    if (ret) f.ret = ret
+    body.read(
+      params.map((p) => field(p, 'pattern')),
+      field(n, 'body'),
+    )
+    return f
+  }
+
+  /** `static ref NAME: Type = value;` in a macro. */
+  private statics(macro: Node): void {
+    const text = kids(macro).find((k) => k.type === 'token_tree')?.text ?? ''
+    for (const m of text.matchAll(/\bstatic\s+(?:ref\s+)?([A-Z]\w*)\s*:\s*([\w:]+)(?:<\s*([\w:]+)\s*>)?/g)) {
+      const line = macro.startPosition.row + text.slice(0, m.index).split('\n').length
+      this.here.items.push({ kind: 'const', name: m[1] ?? '', line, type: { name: m[2] ?? '', ...(m[3] ? { args: [{ name: m[3] }] } : {}) } })
+    }
+  }
+}
+
+function fieldsOf(body: Node | null, rename?: (path: string) => string): Record<string, TypeData> {
+  const out = nameTable<TypeData>()
+  if (body?.type === 'ordered_field_declaration_list') {
+    kids(body)
+      .filter((k) => k.type !== 'visibility_modifier' && k.type !== 'attribute_item')
+      .forEach((k, i) => (out[i] = typeOf(k, rename) ?? { name: '_' }))
+  } else for (const k of kids(body)) if (k.type === 'field_declaration') out[field(k, 'name')?.text ?? ''] = typeOf(field(k, 'type'), rename) ?? { name: '_' }
+  return out
+}

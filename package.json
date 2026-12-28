@@ -237,6 +237,7 @@
     "esbuild": "0.28.1",
     "oxlint": "1.74.0",
     "tree-sitter-java": "0.23.5",
+    "tree-sitter-rust": "0.24.0",
     "typescript": "6.0.2",
     "vitest": "4.1.10",
     "web-tree-sitter": "0.27.3"
