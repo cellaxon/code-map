@@ -86,6 +86,8 @@ export interface Entrance {
   vertex: Vertex
   requests: Vertex[]
   responses: Vertex[]
+  /** What runs as part of it although nothing in the code calls it, and what brings it in. */
+  before?: { vertex: Vertex; via: string }[]
 }
 
 /** The code after it was put on the map. */

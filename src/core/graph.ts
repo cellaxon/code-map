@@ -23,7 +23,7 @@ export interface GraphInput {
 
 interface Entry {
   info: Omit<EndpointInfo, 'nodes' | 'writes' | 'uncertain' | 'data'>
-  /** Where the path starts: the handler, then added entry points that run as part of this endpoint. */
+  /** Where the path starts: the handler, then what else runs as part of this endpoint. */
   starts: { vertex: Vertex; edge: EdgeData }[]
   provenance?: Provenance
   requests: Vertex[]
@@ -84,8 +84,8 @@ export class Graph {
       }
       throw new Error(`no code for ${method.id}`)
     }
-    const add = (info: Entry['info'], { vertex, requests, responses }: Entrance, p?: Provenance): void => {
-      this.entries.set(info.id, { info, starts: [{ vertex, edge: {} }], ...(p ? { provenance: p } : {}), requests, responses, members: new Uint32Array(0) })
+    const add = (info: Entry['info'], { vertex, requests, responses, before = [] }: Entrance, p?: Provenance): void => {
+      this.entries.set(info.id, { info, starts: [{ vertex, edge: {} }, ...before.map((b) => ({ vertex: b.vertex, edge: { via: b.via } }))], ...(p ? { provenance: p } : {}), requests, responses, members: new Uint32Array(0) })
     }
     for (const e of entryPoints) {
       const { method, controller } = e

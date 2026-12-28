@@ -95,7 +95,7 @@ export interface FlowEdge {
   annId?: string
   stale?: boolean
   confirmed?: boolean
-  /** Name of the added entry point that brought this edge into the path. */
+  /** Name of what brings this edge into the path without being called: an added entry point, for example. */
   via?: string
 }
 
