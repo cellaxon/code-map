@@ -102,6 +102,8 @@ const GLOBAL: Item = Item(Inner);
 
   it('counts functions that are handed on, but not the ones given to a router', async () => {
     expect(await callsOf(`${types} fn one(x: &Item) {} fn page() {} fn run(app: App) { app.all.iter().for_each(one); app.all.iter().map(Item::go); Router::new().route("/", get(page)).layer(from_fn(page)); }`, 'app#run')).toEqual(['app#one', 'app::Item#go', 'app#page', 'app#page'])
+    // Not the "any" of a router.
+    expect(await callsOf(`${types} fn is_open(x: &Item) -> bool { true } fn run(app: App) { app.all.iter().any(is_open); }`, 'app#run')).toEqual(['app#is_open'])
   })
 
   it('says so only if the receiver is not known', async () => {

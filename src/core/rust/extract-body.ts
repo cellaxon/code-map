@@ -4,7 +4,7 @@ import type { Extractor } from './extract'
 import { asArguments } from './macro-text'
 import type { CallData, Expr, FunctionData, LocalData } from './model'
 import { field, isItem, kids, pathOf, readUse, typeOf } from './nodes'
-import { VERBS } from './verbs'
+import { takesHandler } from './verbs'
 
 const UNKNOWN: Expr = { k: 'unknown' }
 const ofType = (name: string): Expr => ({ k: 'type', type: { name } })
@@ -434,8 +434,8 @@ export class Body {
     return this.note({ name, path: `self::${name}`, ref: true, args: [], line: f.line })
   }
 
-  private args(nodes: Node[], name: string): Expr[] {
-    const isRoute = VERBS.has(name) || name === 'fallback'
+  private args(nodes: Node[], name: string, on?: Expr): Expr[] {
+    const isRoute = name === 'fallback' || takesHandler({ name, ...(on ? { on } : {}) }, this.f)
     return nodes.map((a) => (isRoute && a.type === 'closure_expression' ? this.handler(a) : this.value(a)))
   }
 
@@ -448,7 +448,7 @@ export class Body {
       const on = this.value(field(callee, 'value'))
       const at = field(callee, 'field')
       const name = at?.text ?? ''
-      const args = this.args(given, name)
+      const args = this.args(given, name, on)
       if (name === 'push_str' || name === 'push' || name === 'extend') this.add(on, args[0] ?? UNKNOWN)
       return this.note({ name, on, args, line: this.line(at ?? n), ...types })
     }

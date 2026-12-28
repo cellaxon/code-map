@@ -173,6 +173,11 @@ describe('function bodies', () => {
     ])
   })
 
+  it('leaves a closure where it is when its function only has the name of a route', () => {
+    const m = read('fn run(s: &S) { let get_it = s.lines().iter().any(|l| check(l)); s.map.get(|k| two(k)); let r = get(list); r.layer(x).post(|| async { three() }); }').modules[0]
+    expect(m?.functions.map((f) => `${f.name}: ${callsOf(f).join()}`)).toEqual(['run::{closure}: three', 'run: .lines,.iter,check,.any,two,.get,&list,get,&x,.layer,&self::run::{closure},.post'])
+  })
+
   it('reads paths with types in them', () => {
     const f = bodyOf('Vec::<u8>::with(1); <Pg as Store>::open(2); Self::make(3); p.rows::<Order>(4); load::<A, B>(5);')
     expect(callsOf(f)).toEqual(['Vec::with', 'Pg::open', 'Self::make', '.rows', 'load'])

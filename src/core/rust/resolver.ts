@@ -4,7 +4,7 @@ import type { OwnerInfo } from '../code'
 import { elementOf, givenBy, isWrapper, LIBRARY, make, partOf, resultOf, returnOf, unwrapped } from './library'
 import type { CallData, Expr } from './model'
 import { inside, isConst, isFunction, isModule, isType, type Program, type RType, type RustFunction, type Scope } from './program'
-import { VERBS } from './verbs'
+import { takesHandler } from './verbs'
 
 export interface RustCall extends Call<RustFunction> {
   data: CallData
@@ -54,7 +54,7 @@ export class FunctionReader {
     readonly f: RustFunction,
   ) {
     this.scope = program.scopeOf(f)
-    this.kept = new Set(f.data.calls.filter((c) => !c.ref && (VERBS.has(c.name) || KEEPS.test(c.name))).flatMap((c) => c.args.flatMap((a) => (a.k === 'call' && f.data.calls[a.i]?.ref ? [a.i] : []))))
+    this.kept = new Set(f.data.calls.filter((c) => !c.ref && (KEEPS.test(c.name) || takesHandler(c, f.data))).flatMap((c) => c.args.flatMap((a) => (a.k === 'call' && f.data.calls[a.i]?.ref ? [a.i] : []))))
   }
 
   /** Whether a function is handed to the router, which is no call of it. */
