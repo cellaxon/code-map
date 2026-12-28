@@ -55,6 +55,7 @@
     "workspaceContains:**/pom.xml",
     "workspaceContains:**/build.gradle",
     "workspaceContains:**/build.gradle.kts",
+    "workspaceContains:**/Cargo.toml",
     "onWebviewPanel:codemap.map"
   ],
   "capabilities": {
@@ -132,7 +133,7 @@
       "editor/context": [
         {
           "command": "codemap.showMethod",
-          "when": "codemap.hasProject && resourceExtname == .java",
+          "when": "codemap.hasProject && resourceExtname =~ /^\\.(java|rs)$/",
           "group": "navigation@90"
         }
       ],

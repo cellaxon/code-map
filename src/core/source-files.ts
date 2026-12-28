@@ -8,6 +8,8 @@ export interface FileRules {
   sources: RegExp
   /** Those with functions in them, in which the editor offers the map. */
   code: RegExp
+  /** Of the sources, those that only matter in a folder with a project file or below one. */
+  beside?: RegExp
   /** ID of the language in VS Code. */
   editorLanguage: string
   /** They show that a folder holds such a project. */
@@ -63,7 +65,15 @@ export async function listSources(root: string, all: readonly FileRules[], onFol
     )
   }
   await walk('')
-  return out.sort((a, b) => (a.file < b.file ? -1 : 1))
+  return withoutStrays(out, all).sort((a, b) => (a.file < b.file ? -1 : 1))
+}
+
+function withoutStrays(files: SourceFile[], all: readonly FileRules[]): SourceFile[] {
+  const projects = new Map(all.map((r) => [r, r.beside ? files.flatMap(({ file }) => (r.projectFiles.includes(file.slice(file.lastIndexOf('/') + 1)) ? [file.slice(0, file.lastIndexOf('/') + 1)] : [])) : []]))
+  return files.filter(({ file }) => {
+    const rules = all.some((r) => r.beside?.test(file)) ? rulesFor(file, all) : undefined
+    return !rules?.beside?.test(file) || projects.get(rules)?.some((dir) => file.startsWith(dir))
+  })
 }
 
 /** `load` must not reject. Yields the results in order while the next few are already being loaded: disk access dominates. */

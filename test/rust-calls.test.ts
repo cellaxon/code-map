@@ -105,7 +105,7 @@ const GLOBAL: Item = Item(Inner);
   })
 
   it('says so only if the receiver is not known', async () => {
-    expect(await run('x.go(); lib::thing().go(); app.name().go(); app.missing.go(); serde_json::from_str::<Item>("")?.go();', 'x: impl Any, app: App')).toEqual(['?.go', '?.go', 'Item#go'])
+    expect(await run('x.go(); lib::thing().go(); app.name().go(); app.missing.go(); serde_json::from_str::<Item>("")?.go();', 'x: impl Any, app: App')).toEqual(['?.go', '?.go', '?.go', 'Item#go'])
   })
 
   it('looks through Deref and extension traits', async () => {

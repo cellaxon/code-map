@@ -236,6 +236,8 @@ export class FunctionReader {
       return
     }
     const behind = program.strip(on) ?? on
+    // Anything that has a trait of a library may be something of the project.
+    if (behind.dyn && !behind.item && program.methodsByName.has(data.name)) call.unknownReceiver = true
     // What a macro has added to a type of the project, or a lock was asked for.
     if (behind.item && behind.item.kind !== 'external') call.type = /^(?:clone|as_ref|as_mut|borrow|to_owned|by_ref|deref|unwrap|expect)$/.test(data.name) ? on : undefined
     else call.type = resultOf(behind, { name: data.name, types: this.given(data), args: this.args(data) })

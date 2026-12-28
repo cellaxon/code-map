@@ -60,7 +60,10 @@ it('has the file rules of every language, and what the manifest repeats of them'
   expect(FILE_RULES).toEqual(LANGUAGES.map((l) => l.files))
   const { activationEvents, contributes } = JSON.parse(readFileSync('package.json', 'utf8')) as { activationEvents: string[]; contributes: { menus: Record<string, { command: string; when: string }[]> } }
   expect(activationEvents.filter((e) => e.startsWith('workspaceContains:'))).toEqual(FILE_RULES.flatMap((r) => r.projectFiles.map((f) => `workspaceContains:**/${f}`)))
-  for (const { when } of contributes.menus['editor/context'] ?? []) for (const r of FILE_RULES) expect(r.code.test(/resourceExtname == (\.\w+)/.exec(when)?.[1] ?? '')).toBe(true)
+  for (const { when } of contributes.menus['editor/context'] ?? []) {
+    const endings = /resourceExtname =~ \/\^\\\.\((.+)\)\$\//.exec(when)?.[1]?.split('|') ?? []
+    expect(FILE_RULES.map((r) => endings.filter((e) => r.code.test(`.${e}`)).length)).toEqual(FILE_RULES.map(() => 1))
+  }
 })
 
 it('maps functions without a class, next to code in another language', async () => {

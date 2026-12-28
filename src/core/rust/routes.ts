@@ -53,6 +53,7 @@ export class Routes {
     for (const [f, own] of all) if (!this.used.has(f)) for (const r of own) routes.set(`${r.http} ${r.path} ${r.method.id}`, r)
     const list = [...routes.values()]
     const addresses = Map.groupBy(list, (r) => r.method)
+    list.sort((a, b) => a.path.localeCompare(b.path, 'en') || a.http.localeCompare(b.http, 'en') || (a.method.id < b.method.id ? -1 : 1))
     return list.map(({ http, path, method }) => {
       // The same handler may answer at several addresses.
       const single = addresses.get(method)?.length === 1
