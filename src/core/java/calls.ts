@@ -73,6 +73,7 @@ export class JavaCalls extends CallGraph<MethodInfo, ResolvedCall> {
     this.cascades = new Cascades(program, this.tables)
     this.versions = new Versions(program, this.resolver, starts)
     this.calls = this.versions.calls
+    this.resolver.queries.settle(this.calls, this.tables)
     this.onward = new Onward(program, starts, (m, on) => this.versions.of(m, on))
     this.dataTypes = this.computeDataTypes()
     this.build()
@@ -102,7 +103,8 @@ export class JavaCalls extends CallGraph<MethodInfo, ResolvedCall> {
   }
 
   protected dataName({ terminal: t, name }: ResolvedCall): string | undefined {
-    return t && isData(t) ? `${t.kind === 'jdbc' ? t.api : t.cls.name}.${name}` : undefined
+    if (!t || !isData(t)) return undefined
+    return t.kind === 'jdbc' ? `${t.api}.${t.run ?? name}` : `${t.cls.name}.${name}`
   }
 
   /** Reading an attribute of an annotation calls nothing. */
@@ -230,9 +232,9 @@ export class JavaCalls extends CallGraph<MethodInfo, ResolvedCall> {
     if (t.kind === 'jdbc') {
       const table = t.entity && this.tables.ofEntity(t.entity)
       const change = t.api === 'EntityManager' ? ENTITY_CHANGES[name] : undefined
-      const uses = table && t.entity ? [{ name: table.name, op: t.op === 'write' ? ('write' as const) : ('read' as const) }, ...(change ? this.cascades.along(t.entity, change) : [])] : t.sql ? this.tables.ofCall(name, t.sql, m.owner) : undefined
+      const uses = table && t.entity ? [{ name: table.name, op: t.op === 'write' ? ('write' as const) : ('read' as const) }, ...(change ? this.cascades.along(t.entity, change) : [])] : t.sql ? this.tables.ofCall(name, t.sql, m.owner) : t.uses
       const op = table || !uses ? t.op : uses.some((u) => u.op === 'write') ? 'write' : 'read'
-      this.map.connect(from, this.map.use({ id: `jdbc:${m.id}:${nth}${m.self ? `@${m.self.id}` : ''}`, kind: 'sql', label: `${t.api}.${name}`, note: t.builtIn ? 'inheritedMethod' : 'jdbc', ...here, op }, { ...using(uses), ...(t.sql ? { sqlOf: () => sqlAt(this.program.sqlText(t.sql ?? '', m.owner), here, name === 'createQuery') } : {}) }), edge)
+      this.map.connect(from, this.map.use({ id: `jdbc:${m.id}:${nth}${m.self ? `@${m.self.id}` : ''}`, kind: 'sql', label: `${t.api}.${t.run ?? name}`, note: t.builtIn ? 'inheritedMethod' : t.query ? 'querydsl' : 'jdbc', ...here, op }, { ...using(uses), ...(t.sql ? { sqlOf: () => sqlAt(this.program.sqlText(t.sql ?? '', m.owner), here, name === 'createQuery') } : {}) }), edge)
       return
     }
     if (t.kind === 'plus') {

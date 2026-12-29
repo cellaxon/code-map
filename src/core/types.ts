@@ -25,6 +25,7 @@ export type Note =
   | 'sqlNotFound'
   | 'entityNotFound'
   | 'jdbc'
+  | 'querydsl'
   /** Certain: a request to another service. */
   | 'httpCall'
   /** Certain: something is sent that another program receives. */

@@ -1,7 +1,9 @@
+import type { SqlTable } from '../sql-tables'
 import { isPublishing, Listeners } from './events'
 import type { CallData, Expr } from './model'
 import { chainOperation, chainType, isChain, isPlusClass, isPlusType, isWrapper, plusOperation, plusResult, startsChain, type Plus } from './mybatis-plus'
 import { FLUENT_CLIENTS, FLUENT_METHOD, httpMethodIn, REQUEST, sender, type Way } from './outgoing'
+import { Queries } from './querydsl'
 import { bindingsOf, libraryType, REPOSITORY_BASES, selfType, signatureOf, sourceRoot, SUPERTYPES_OF_ANYTHING, type ClassInfo, type Injection, type MethodInfo, type Program, type RType } from './program'
 
 const JDBC_TYPES = new Set(['JdbcTemplate', 'NamedParameterJdbcTemplate', 'JdbcClient', 'EntityManager', 'SqlSession', 'SqlSessionTemplate'])
@@ -67,7 +69,7 @@ const SCALARS = new Set([...NUMERIC, 'boolean', 'String'])
 const VAGUE_EVENTS = new Set(['Object', 'ApplicationEvent', 'Serializable'])
 
 export type Terminal =
-  | { kind: 'jdbc'; api: string; op: 'read' | 'write' | 'unknown'; sql?: string; entity?: ClassInfo; builtIn?: true }
+  | { kind: 'jdbc'; api: string; op: 'read' | 'write' | 'unknown'; sql?: string; entity?: ClassInfo; builtIn?: true; /** It runs a query of QueryDSL, or hands one to a method that does (`run` is what that calls). */ query?: true; run?: string; uses?: SqlTable[] }
   /** The type belongs to the project's packages but its source was not found. */
   | { kind: 'missing'; type: string; fqn: string }
   /** `op` is set for a method with a body that works on the table of `cls` through inherited methods. */
@@ -122,11 +124,14 @@ export class Resolver {
   private readonly resolved = new Map<MethodInfo, (ResolvedCall | undefined)[]>()
   private readonly localTypes = new Map<MethodInfo, (RType | null | undefined)[]>()
 
+  readonly queries: Queries
   private listeners?: Listeners
   /** Interfaces that are asked for by a parameter to which a call passes a lambda. */
   private readonly passed = new Set<ClassInfo>()
 
-  constructor(private readonly program: Program) {}
+  constructor(private readonly program: Program) {
+    this.queries = new Queries(program, this)
+  }
 
   calls(m: MethodInfo): ResolvedCall[] {
     return m.calls.map((_, i) => this.call(m, i))
@@ -154,7 +159,7 @@ export class Resolver {
   // --- expression types ----------------------------------------------------------------------------
 
   /** Type of an expression, as far as it can be told without a full type checker. */
-  private typeOf(e: Expr | undefined, m: MethodInfo): RType | null {
+  typeOf(e: Expr | undefined, m: MethodInfo): RType | null {
     if (!e) return null
     switch (e.k) {
       case 'this':
@@ -177,6 +182,8 @@ export class Resolver {
         if (mapper) return mapper
         const r = this.program.resolveName(e.name, m.owner)
         if (r.cls || r.fqn) return { ...libraryType(e.name), ...r }
+        const path = this.queries.imported(e.name, m.owner.unit)
+        if (path) return path
         if (e.name === 'log' && this.program.hasGeneratedLogger(m.owner)) return libraryType('Logger')
         return /^[A-Z]/.test(e.name) ? libraryType(e.name) : null
       }
@@ -187,6 +194,8 @@ export class Resolver {
           const t = this.program.fieldType(owner.cls, e.name)
           if (t) return t
         }
+        const path = this.queries.field(owner, e)
+        if (path) return path
         const mapper = owner && e.name === 'baseMapper' && this.mapperOf(owner)
         if (mapper) return mapper
         if (!dotted) return null
@@ -253,9 +262,24 @@ export class Resolver {
         if (CONTAINERS.has(receiver.base)) t = orNull(receiver.args[0])
         else if (MAPS.has(receiver.base)) t = orNull(receiver.args[local.lambda.pos])
       }
+      t ??= this.queryIn(local.lambda, m)
     }
     memo[i] = t
     return t
+  }
+
+  /** page(pageable, query -> query.selectFrom(order)): what the method declares that the lambda is called with. */
+  private queryIn({ call: at, pos, arg = 0 }: { call: number; pos: number; arg?: number }, m: MethodInfo): RType | null {
+    const call = m.calls[at]
+    if (!call || call.argc < 0) return null
+    // The call itself is being resolved, so this only asks for what is declared under the name.
+    const on = !call.obj || call.obj.k === 'this' ? selfType(m.self ?? m.owner) : this.typeOf(call.obj, m)
+    for (const { method, bindings } of on?.cls ? this.program.methodsIn(on, call.name) : []) {
+      const param = accepts(method, call.argc) ? method.params[arg] : undefined
+      const type = param && this.queries.parameter(this.program.resolveType(param.type, method.owner, method, bindings), pos)
+      if (type) return type
+    }
+    return null
   }
 
   /** What the elements come from that a lambda is called with: list in list.forEach(x -> ...) and list.sort(Comparator.comparing(x -> ...)). */
@@ -474,6 +498,10 @@ export class Resolver {
       if (param.typeVar && method.typeParams.includes(param.base)) {
         if (!out.has(param.base) && arg.dims >= param.dims) out.set(param.base, { ...arg, dims: arg.dims - param.dims })
       } else if (param.base === arg.base && param.args.length === arg.args.length) param.args.forEach((p, i) => bind(p, arg.args[i] as RType))
+      else {
+        const [p, a] = [this.queries.inner(param), this.queries.inner(arg)]
+        if (p?.typeVar && a) bind(p, a)
+      }
     }
     method.params.forEach((p, i) => {
       const given = call.args[i]
@@ -577,6 +605,8 @@ export class Resolver {
       if (plus && (plusOperation(plus.kind, call.name) || call.name === 'getBaseMapper' || startsChain(call.name, call.argc))) return this.resolveOn(self, call, m, res)
       if (REPOSITORY_METHOD.test(call.name) && this.program.role(c) === 'repository') return this.resolveOn(self, call, m, res)
     }
+    const query = this.queries.implied(call, m)
+    if (query) return this.resolveOn(query, call, m, res)
     const { statics, staticStars } = m.owner.unit
     const named = statics.get(call.name)
     for (const owner of named ? [named] : staticStars) {
@@ -592,6 +622,8 @@ export class Resolver {
     const { cls } = on
     if (on.dims) return res
     if (!cls) {
+      const query = this.queries.result(on, call, m)
+      if (query) return { ...res, ...query }
       if (JDBC_TYPES.has(on.base)) {
         const op = JDBC_READ.test(call.name) ? 'read' : WRITE_NAME.test(call.name) ? 'write' : 'unknown'
         const { sql } = call
@@ -629,6 +661,12 @@ export class Resolver {
     if (role === 'mapper' || role === 'repository') {
       const [first] = declared
       if (!first && (OBJECT_METHODS.has(call.name) || (role === 'mapper' && startsChain(call.name, call.argc)))) return res
+      // Spring Data puts a class of the project behind the methods of an interface that is not a repository itself.
+      const part = role === 'repository' && first && !first.method.hasBody && first.method.owner !== cls ? first.method.owner : undefined
+      if (part && program.role(part) !== 'repository' && program.implementersOf(part).some((c) => !c.abstract)) {
+        const as = program.lineage(on).find((t) => t.cls === part) ?? selfType(part)
+        return this.dispatch(as, part, declared.filter((x) => x.method.owner === part), call, m, res)
+      }
       const ret = first ? this.returnType(first, call, m) : role === 'repository' ? repositoryResult(call.name, program.repositoryEntity(cls)) : libraryResultOf(call.name, program.plus(on)?.entity)
       let op: 'read' | 'write' | undefined
       if (first?.method.hasBody) {
@@ -643,6 +681,8 @@ export class Resolver {
       if (first && !first.method.hasBody) return { ...res, terminal: { kind: 'client', cls, decl: first.method }, ret: this.returnType(first, call, m) }
     }
     if (!declared.length) {
+      const query = this.queries.isSupported(cls) ? this.queries.implied(call, m) : null
+      if (query) return this.resolveOn(query, call, m, res)
       if ((call.name === 'builder' || call.name === 'toBuilder') && !call.argc && program.hasAnnotation(cls, 'Builder', 'SuperBuilder')) return { ...res, ret: libraryType(BUILDER, [on]) }
       const plus = program.plus(on)
       if (plus && (plusOperation(plus.kind, call.name) || call.name === 'getBaseMapper' || startsChain(call.name, call.argc))) {

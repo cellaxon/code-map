@@ -33,7 +33,9 @@ export interface LocalData {
   /** Loop variable: the iterated expression. */
   each?: Expr
   /** Untyped lambda parameter: the call the lambda is passed to and the parameter position. */
-  lambda?: { call: number; pos: number }
+  lambda?: { call: number; pos: number; /** Which argument of the call the lambda is, when it is not the first. */ arg?: number }
+  /** Of a variable for a query or a part of one: what else is put into it. */
+  set?: Expr[]
 }
 
 export interface CallData {

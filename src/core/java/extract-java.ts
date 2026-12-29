@@ -60,6 +60,8 @@ const URL_LIKE = /ur[il]|https?:|\/[\w{$]|host|endpoint/i
 /** Types of variables that hold an address or a request. */
 const URL_TYPES = new Set(['URI', 'URL', 'UriComponents', 'UriComponentsBuilder', 'UriBuilder'])
 const REQUEST_TYPES = /^(?:Http(?:Get|Post|Put|Delete|Patch|Head|Request(?:\.Builder)?|UriRequest(?:Base)?|RequestBase)|Request(?:\.Builder)?|(?:RequestEntity|ProducerRecord)\b.*|var)$/
+/** Variables for a query that is put together in several steps. */
+const QUERY_TYPES = /(?:Query|Clause|Expression|Predicate)(?:<.*>)?$/s
 const STRING_TYPES = new Set(['String', 'var', 'StringBuilder', 'StringBuffer'])
 /** Text put together from more than this is not SQL that could be told apart. */
 const MAX_TEXT = 50_000
@@ -490,8 +492,10 @@ class BodyExtractor {
         this.visitField(n, 'index')
         return { k: 'elem', of: this.visitField(n, 'array') }
       case 'assignment_expression': {
-        this.visitField(n, 'right')
+        const value = this.visitField(n, 'right')
         const left = this.visitField(n, 'left')
+        const local = left.k === 'local' ? this.locals[left.i] : undefined
+        if (local && value.k !== 'unknown' && QUERY_TYPES.test(local.type)) (local.set ??= []).push(value)
         if (left.k === 'local' && STRING_TYPES.has(this.locals[left.i]?.type || 'var')) {
           const [before, right] = [this.texts.get(left.i), this.textOf(n.childForFieldName('right'))]
           // Another value may be set in another branch: both count, one after the other.
@@ -603,7 +607,7 @@ class BodyExtractor {
     const call: CallData = { name: '<init>', argc: args.length, obj, args: [], line: lineOf(n) }
     const i = this.calls.push(call) - 1
     if (args[0] && obj.k === 'type' && NAMED_TYPES.test(obj.type)) call.text = this.textOf(args[0])
-    call.args = args.map((a) => (a.type === 'lambda_expression' ? this.visitLambdaOf(a, i) : this.visit(a)))
+    call.args = args.map((a, at) => (a.type === 'lambda_expression' ? this.visitLambdaOf(a, i, at) : this.visit(a)))
   }
 
   private visitCall(n: Node): Expr {
@@ -616,7 +620,7 @@ class BodyExtractor {
     else if (obj) call.obj = this.visit(obj)
     const args = argumentsOf(n)
     call.argc = args.length
-    call.args = args.map((a) => (a.type === 'lambda_expression' ? this.visitLambdaOf(a, i) : this.visit(a)))
+    call.args = args.map((a, at) => (a.type === 'lambda_expression' ? this.visitLambdaOf(a, i, at) : this.visit(a)))
     if (SQL_CALLS.has(call.name) && args[0] && obj) call.sql = this.textOf(args[0])
     else if (call.name === 'append') this.append(obj, args[0])
     const to = args[0] && obj && SENDING.test(call.name) ? this.sent(call.name, args[0]) : undefined
@@ -647,22 +651,22 @@ class BodyExtractor {
     return { k: 'ref', i: this.calls.push({ name: name.text, argc: -1, obj, args: [], line: lineOf(name) }) - 1 }
   }
 
-  private visitLambdaOf(n: Node, call: number): Expr {
+  private visitLambdaOf(n: Node, call: number, at: number): Expr {
     this.scopes.push(new Map())
     try {
-      return this.visitLambda(n, call)
+      return this.visitLambda(n, call, at)
     } finally {
       this.scopes.pop()
     }
   }
 
-  private visitLambda(n: Node, call?: number): Expr {
+  private visitLambda(n: Node, call?: number, at?: number): Expr {
     const params = n.childForFieldName('parameters')
     if (params?.type === 'formal_parameters') {
       for (const p of paramsOf(params)) this.declare(p.type === 'var' ? { name: p.name, type: '' } : { name: p.name, type: p.type })
     } else if (params) {
       const names = params.type === 'identifier' ? [params] : kids(params)
-      names.forEach((p, pos) => this.declare({ name: p.text, type: '', ...(call === undefined ? {} : { lambda: { call, pos } }) }))
+      names.forEach((p, pos) => this.declare({ name: p.text, type: '', ...(call === undefined ? {} : { lambda: { call, pos, ...(at ? { arg: at } : {}) } }) }))
     }
     const body = n.childForFieldName('body')
     if (!body) return { k: 'lambda' }
