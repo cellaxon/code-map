@@ -159,6 +159,8 @@ async fn run(db: &DatabaseConnection) { let one = Order::find().one(db).await?.u
         'Cargo.toml': '[package]\nname = "app"',
         'src/main.rs': `${HEAD}use axum::{extract::State, routing::get, Router};
 fn main() { let app = Router::new().route("/orders", get(list)); }
+struct M1;
+impl MigrationTrait for M1 { async fn up(&self, manager: &SchemaManager) { manager.get_connection().execute_unprepared("update orders set name = ''").await?; } }
 async fn list(State(db): State<DatabaseConnection>) -> Json<Vec<order::Model>> { Json(Order::find().find_also_related(Customer).all(&db).await.unwrap()) }`,
       }).root,
     )
@@ -167,6 +169,6 @@ async fn list(State(db): State<DatabaseConnection>) -> Json<Vec<order::Model>> {
     expect(sql).toMatchObject({ label: 'SELECT shop.orders', op: 'read', tables: [{ name: 'shop.orders', op: 'read' }, { name: 'customers', op: 'read' }] })
     expect(a.sql(sql?.id ?? '')).toEqual([])
     expect(nodes.some((n) => n.kind === 'dto' && n.label === 'Model')).toBe(true)
-    expect(a.summary.gaps.uncertain).toEqual([])
+    expect(a.summary.gaps).toMatchObject({ uncertain: [], entryCandidates: [] })
   })
 })

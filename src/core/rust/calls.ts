@@ -75,8 +75,9 @@ export class RustCalls extends CallGraph<RustFunction, RustCall> {
     return { annotations: (data.attributes ?? []).map((a) => `#[${a}]`), supers: trait ? [trait] : isModule(owner) ? [] : [...new Set(owner.impls.flatMap((i) => i.trait?.name ?? []))] }
   }
 
-  /** A function of a trait that every type has a version of its own of. */
+  /** A change of the schema, that a tool runs, or a function of a trait that every type has a version of its own of. */
   protected needsNoCaller(f: RustFunction): boolean {
+    if (f.impl?.trait?.name === 'MigrationTrait') return true
     if (isModule(f.owner) || f.owner.kind !== 'trait') return false
     const all = [...this.program.implementations(f).values()]
     return all.length > 0 && !all.includes(f)
