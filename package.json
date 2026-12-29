@@ -2,7 +2,7 @@
   "name": "cellaxon-code-map",
   "displayName": "CELLAXON Code Map",
   "description": "%extension.description%",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "private": true,
   "publisher": "cellaxon",
   "license": "MIT",
@@ -26,6 +26,8 @@
     "axum",
     "sqlx",
     "diesel",
+    "sea-orm",
+    "querydsl",
     "call graph",
     "mcp"
   ],

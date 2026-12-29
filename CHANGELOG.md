@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.10.0
+
+- New: the details of a statement show its SQL, laid out line by line, from mapper XML, annotations and code. A button copies it. Dynamic parts of MyBatis stay as they are written, and what is only known while the program runs is shown as `${…}`.
+- New: queries of QueryDSL (`JPAQueryFactory`, `JPAQuery`, `QuerydslRepositorySupport`). The map shows what they do and to which tables: those they start from, join, change or ask in a subquery, also when the query is put together in several methods.
+- New: SeaORM for Rust. The map leads from the entities to their tables, through relations, joins, subqueries and rows that are written, and to the SQL of a `Statement`. A change of an entity leads to the APIs that use it.
+- Java: a method that a Spring Data repository gets from an interface of your own leads to the class that implements it. Before, it was taken for a query made of its name.
+- Rust: what a generic function returns is known from what it is given, so fewer calls are uncertain.
+
 ## 0.9.1
 
 - Fixed: Show all could leave nodes under the minimap when the path filled the map, for example with the details at the bottom or beside an open file. The path now gets a little smaller when it has to, so that all of it is in sight.
