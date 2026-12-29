@@ -52,6 +52,8 @@ export function relatives(item: TypeInfo): TypeInfo[] {
 
 export const isOrmQuery = (t: RType | undefined): boolean => !!t && (!t.item || t.item.kind === 'external') && QUERIES.test(t.name)
 
+export const isAnyEntity = (t: RType | undefined): boolean => !!t && [t, ...(t.also ?? [])].some((x) => x.name === 'EntityTrait' && x.item?.kind !== 'struct')
+
 type Make = (name: string, ...args: (RType | undefined)[]) => RType
 
 /** order::Entity::find(), Row::find_by_statement(...) */
@@ -59,7 +61,8 @@ export function ormStart(of: RType, name: string, make: Make): RType | undefined
   if (name === 'find_by_statement') return make('Selector', of)
   // It has a function "to", as entities do.
   if (/^(?:belongs_to|has_many|has_one)$/.test(name) && entityOf(of)) return make('RelationBuilder')
-  const verb = entityOf(of) && startOf(name)
+  // fn all<E: EntityTrait>() { E::find() }: a query, of whatever entity.
+  const verb = (entityOf(of) || isAnyEntity(of)) && startOf(name)
   if (!verb) return undefined
   return make(verb === 'select' ? 'Select' : verb === 'insert' ? 'Insert' : `${verb === 'update' ? 'Update' : 'Delete'}${name.endsWith('many') ? 'Many' : 'One'}`, of)
 }

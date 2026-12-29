@@ -5,7 +5,7 @@ import { isDieselQuery } from './diesel'
 import { elementOf, givenBy, isWrapper, LIBRARY, make, partOf, resultOf, returnOf, unwrapped } from './library'
 import type { CallData, Expr, TypeData } from './model'
 import { hasMore, inside, isConst, isFunction, isModule, isType, type Program, type RType, type RustFunction, type Scope } from './program'
-import { ormOfRow, ormStart } from './sea-orm-types'
+import { isAnyEntity, ormOfRow, ormStart } from './sea-orm-types'
 import { takesHandler } from './verbs'
 
 export interface RustCall extends Call<RustFunction> {
@@ -220,7 +220,7 @@ export class FunctionReader {
       call.external = external
       const of = program.type({ name: path.slice(0, Math.max(0, path.lastIndexOf('::'))) }, scope)
       // User::find_by_id(...), which a derive has added.
-      type = of?.item && of.item.kind !== 'external' && hasMore(of.item) ? (ofDiesel(of, data.name) ?? ormStart(of, data.name, make) ?? { ...of, guess: true }) : returnOf(external, this.args(data), this.given(data))
+      type = of && isAnyEntity(of) ? ormStart(of, data.name, make) : of?.item && of.item.kind !== 'external' && hasMore(of.item) ? (ofDiesel(of, data.name) ?? ormStart(of, data.name, make) ?? { ...of, guess: true }) : returnOf(external, this.args(data), this.given(data))
       if (!isDieselQuery(type) && /(?:^|::)query(?:_as|_scalar)?(?:_with)?$/.test(external)) type = make('SqlQuery', data.name.startsWith('query_as') || data.name.startsWith('query_scalar') ? this.given(data).at(-1) : LIBRARY)
     }
     // A table or a column of Diesel is written like the name of a function.

@@ -118,6 +118,12 @@ fn tagged(all: bool) -> Select<Order> { let mut q = Order::find(); if all { q = 
     `, more)).toEqual(['one: SELECT shop.orders | shop.orders,customers', 'all: SELECT shop.orders | shop.orders,order_tags,tags,customers', 'page: SELECT customers | customers,shop.orders', 'send: DELETE marks | marks!', 'one: SELECT shop.orders | shop.orders'])
   })
 
+  it('are not left out when the entity is not known', async () => {
+    const { program, resolver } = await rustProgram({ ...ENTITIES, 'src/lib.rs': `${HEAD}async fn list<E: EntityTrait>(db: &DatabaseConnection) -> Vec<E::Model> { E::find().filter(1).all(db).await }` })
+    const statements = statementsIn(program, resolver)
+    expect(resolver.calls(program.functionById.get('app#list')!).flatMap((c) => statements.of(c) ?? [])).toMatchObject([{ api: 'all', tables: [] }])
+  })
+
   it('may be handed to functions that know nothing of the entity', async () => {
     const more = `struct Store { db: DatabaseConnection }
 struct Count { n: i64 }
