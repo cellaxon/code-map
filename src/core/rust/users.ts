@@ -2,6 +2,7 @@
 import { pacer } from '../pace'
 import type { RustCode as Code } from './code'
 import type { Expr, FunctionData, TypeData } from './model'
+import { relatives } from './sea-orm-types'
 import { inside, isConst, isType, type Found, type Program, type RType, type RustFunction, type TypeInfo } from './program'
 
 export interface Wanted {
@@ -35,7 +36,7 @@ export class Users {
       }
     }
     const seen = new Set([type])
-    for (const t of seen) for (const h of this.holders.get(t) ?? []) seen.add(h)
+    for (const t of seen) for (const h of [...relatives(t), ...(this.holders.get(t) ?? [])]) seen.add(h)
     return [...seen]
   }
 
@@ -43,6 +44,8 @@ export class Users {
   handling(types: TypeInfo[]): string[] {
     const wanted = new Set(types)
     const names = new Set(types.map((t) => t.name))
+    // use entity::order::Entity as Order
+    for (const m of this.program.modules.values()) for (const [alias, path] of m.data.uses) if (names.has(path.slice(path.lastIndexOf(':') + 1))) names.add(alias)
     return this.program.functions.filter((f) => {
       const { scope } = this.code.resolver.of(f)
       const isNamed = (path: string): boolean => path === 'Self' || path.split('::').some((p) => names.has(p))
@@ -50,7 +53,10 @@ export class Users {
       const isPath = (path: string): boolean => {
         if (!isNamed(path) && !path.startsWith('Self::')) return false
         const found = this.program.value(path, scope) ?? this.program.find(path, scope.module, 'type')
-        return isType(found) ? wanted.has(found) : !!found && 'variant' in found && wanted.has(found.of)
+        // Order::find(), which a derive has added.
+        const at = path.lastIndexOf('::')
+        const of = at > 0 && (!found || 'external' in found) ? this.program.find(path.slice(0, at), scope.module, 'type') : found
+        return isType(of) ? wanted.has(of) : !!of && 'variant' in of && wanted.has(of.of)
       }
       return (
         f.data.locals.slice(f.data.params.length).some((l) => l.type && isWanted(l.type)) ||

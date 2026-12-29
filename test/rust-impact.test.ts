@@ -118,6 +118,25 @@ async fn people() { users::table.select(users::id).load::<i32>(&mut conn()); }
   expect(found.code[0]).toMatchObject({ file: 'src/schema.rs', line: 2 })
 })
 
+it('leads from a row of SeaORM to the functions that use its entity', async () => {
+  const p = repository({
+    'Cargo.toml': files['Cargo.toml'] ?? '',
+    'src/main.rs': `mod order;
+use axum::{routing::{get, post}, Router};
+use crate::order::Entity as Order;
+fn router() -> Router { Router::new().route("/orders", get(list).post(place)).route("/health", get(health)) }
+async fn list() { Order::find().all(&db()).await; }
+async fn place() { let new = order::ActiveModel { id: Set(1) }; new.insert(&db()).await; }
+async fn health() {}
+`,
+    'src/order.rs': 'use sea_orm::entity::prelude::*;\n#[derive(Clone, DeriveEntityModel)]\n#[sea_orm(table_name = "orders")]\npub struct Model {\n    pub id: i64,\n    pub name: String,\n}\n',
+  })
+  p.change('src/order.rs', ['name: String', 'name: Option<String>'])
+  const found = await p.impact()
+  expect(code(found)).toEqual(['changed type Model (name) 2'])
+  expect(apis(found)).toEqual(['GET /orders Model', 'POST /orders Model'])
+})
+
 it('tells which addresses are new, gone or different', async () => {
   const p = repository(files)
   p.change('src/orders.rs', ['.route("/orders/{id}", delete(cancel))', '.route("/v2/orders/{id}", delete(cancel)).route("/health", get(health))'], ['get(list).post(place)', 'get(list)'], ['#[cfg(test)]', 'async fn health() -> &\'static str { "ok" }\n#[cfg(test)]'])

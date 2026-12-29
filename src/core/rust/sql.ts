@@ -1,10 +1,11 @@
-// The statements that are run with SQLx or Diesel.
+// The statements that are run with SQLx, Diesel or SeaORM.
 import { ALTERNATIVE, distinctTables, tableUses, type SqlTable } from '../sql-tables'
 import { Diesel } from './diesel'
 import type { Expr } from './model'
 import { givenRoot, type Places, type Root } from './place'
 import type { Program, RustFunction } from './program'
 import type { Resolver, RustCall } from './resolver'
+import { SeaOrm, type Source } from './sea-orm'
 import type { Texts } from './text'
 
 export interface Statement {
@@ -23,7 +24,7 @@ export interface Statement {
 const MACRO = /^(?:sqlx::)?query(?:_file)?(?:_as|_scalar)?(?:_unchecked)?$/
 const FUNCTION = /^sqlx::(?:\w+::)*(?:query(?:_as|_scalar)?(?:_with)?|raw_sql)$/
 const BUILD = /^build(?:_query_as|_query_scalar)?$/
-const RUN = /^(?:execute|execute_many|fetch|fetch_one|fetch_optional|fetch_all|fetch_many)$/
+const RUN = /^(?:execute|execute_unprepared|execute_many|fetch|fetch_one|fetch_optional|fetch_all|fetch_many)$/
 const VERB = /^[\s(]*(select|insert|update|delete|with|merge|truncate|create|alter|drop|copy|call|do|set|lock|refresh|replace|begin|commit|pragma|explain|analyze|vacuum|notify|listen|grant)\b/i
 const READS = new Set(['SELECT', 'WITH', 'PRAGMA', 'EXPLAIN', 'LISTEN', 'SET', 'BEGIN', 'COMMIT', 'LOCK'])
 
@@ -33,12 +34,13 @@ interface Runner {
   call: RustCall
   /** It is a statement whatever it says. */
   isCertain: boolean
-  /** It is a query of Diesel, and not text. */
-  isQuery?: true
+  /** It is a query of Diesel or SeaORM, or what SeaORM has for a statement, and not text. */
+  of?: 'diesel' | Exclude<Source, 'text'>
 }
 
 export class Statements {
   private readonly diesel: Diesel
+  private readonly orm: SeaOrm
   private readonly known = new Map<RustCall, Statement>()
   /** Functions that run a statement that they are given. */
   private readonly runners = new Map<RustFunction, Runner>()
@@ -50,6 +52,7 @@ export class Statements {
     private readonly texts: Texts,
   ) {
     this.diesel = new Diesel(program, places, (at, e) => texts.at(at, e))
+    this.orm = new SeaOrm(program, places, (at, e) => texts.at(at, e), texts.seaQuery)
     const functions = program.functions.map((f) => ({ f, calls: resolver.calls(f) }))
     for (const { f, calls } of functions) {
       calls.forEach((call, i) => {
@@ -73,10 +76,18 @@ export class Statements {
     const { args, name, on } = call.data
     // Type::run(&self, sql)
     const first = args.length - to!.data.params.length
-    if (runner.parameter === 'self' || runner.isQuery) {
+    if (runner.parameter === 'self' || runner.of) {
       const query = runner.parameter === 'self' ? (on ?? args[0]) : args[runner.parameter + first]
-      const text = query && this.diesel.text(this.places.of(f), query, i)
-      if (text === undefined) this.noteQuery(f, query, call, runner.isCertain)
+      const { of = 'diesel' } = runner
+      const at = this.places.of(f)
+      const readers = {
+        diesel: (e: Expr) => this.diesel.text(at, e, i),
+        orm: (e: Expr) => this.orm.query(at, e, i),
+        raw: (e: Expr) => this.orm.raw(at, e, i),
+        row: (e: Expr) => this.orm.row(at, e, runner.call.data.name),
+      }
+      const text = query && readers[of](query)
+      if (text === undefined) this.noteQuery(f, query, call, runner.isCertain, of)
       if (text !== undefined || runner.isCertain) this.known.set(call, statement(name, text))
       this.known.delete(runner.call)
       return
@@ -95,9 +106,9 @@ export class Statements {
   }
 
   /** fn load(self, conn: &mut PgConnection) { self.query.load(conn) } */
-  private noteQuery(f: RustFunction, e: Expr | undefined, call: RustCall, isCertain: boolean): void {
+  private noteQuery(f: RustFunction, e: Expr | undefined, call: RustCall, isCertain: boolean, of: NonNullable<Runner['of']> = 'diesel'): void {
     const parameter = givenRoot(f.data, e)
-    if (parameter !== undefined) this.runners.set(f, { parameter, call, isCertain, isQuery: true })
+    if (parameter !== undefined) this.runners.set(f, { parameter, call, isCertain, of })
   }
 
   /** orders::table.filter(orders::id.eq(id)).first(conn) */
@@ -111,6 +122,21 @@ export class Statements {
     const isCertain = /(?:Connection|Conn)$/.test(type?.name ?? '') || (connection?.k === 'local' && /(?:^|_)conn(?:ection)?$/.test(f.data.locals[connection.i]?.name ?? ''))
     this.noteQuery(f, on, call, isCertain)
     return isCertain ? statement(name, undefined) : null
+  }
+
+  /** order::Entity::find().all(db), order.insert(db), db.execute(statement) */
+  private ofOrm(f: RustFunction, call: RustCall, i: number): Statement | null {
+    const { orm } = this
+    const { name, args } = call.data
+    const text = orm.text(this.places.of(f), call, i)
+    if (text !== undefined) return statement(name, text)
+    const [first] = args
+    const isRaw = orm.isRaw(call)
+    if (!orm.isConnection(isRaw ? call.on : this.resolver.of(f).typeOf(first))) return null
+    const { e, of } = orm.source(f.data, call)
+    if (of === 'text') this.noteIfGiven(f, e, call, true)
+    else this.noteQuery(f, e, call, true, of)
+    return statement(name, isRaw ? undefined : orm.byType(call.on))
   }
 
   /** The statement that a call runs or prepares; every statement is counted once. */
@@ -145,7 +171,8 @@ export class Statements {
       if (isText && sql === undefined) this.noteIfGiven(f, first, call, false)
       if (sql && VERB.test(sql)) return statement(data.name, sql)
     }
-    return this.diesel.mayRun(call) ? this.query(f, call, i) : null
+    const orm = this.orm.mayRun(call) ? this.ofOrm(f, call, i) : null
+    return orm ?? (this.diesel.mayRun(call) ? this.query(f, call, i) : null)
   }
 }
 

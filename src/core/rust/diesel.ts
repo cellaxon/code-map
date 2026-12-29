@@ -59,7 +59,7 @@ export class Diesel {
     const own: Query = { tables: [] }
     if (depth > MAX_DEPTH || budget.left-- <= 0) return own
     const add = (name: string | undefined, op: SqlTable['op']): void => void (name && own.tables.push({ name, op }))
-    for (const { at: place, call, path } of this.places.steps(at, e, before, (c) => this.mayRun(c))) {
+    for (const { at: place, call, path } of this.places.steps(at, e, before, (c) => this.mayRun(c) && 'before')) {
       if (!call) {
         add(this.named(place, path), 'read')
         continue

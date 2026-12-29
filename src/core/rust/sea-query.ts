@@ -4,6 +4,8 @@ import { asSql, snake, type Verb } from './as-sql'
 import type { Expr } from './model'
 import { scopeIn, type Place, type Places } from './place'
 import { isConst, isType, type Program, type RType, type TypeInfo } from './program'
+import type { RustCall } from './resolver'
+import { tableOfEntity } from './sea-orm-types'
 
 type Read = (at: Place, e: Expr | undefined) => string | undefined
 interface Query {
@@ -13,7 +15,12 @@ interface Query {
   named: Set<string>
 }
 
-const START = /(?:^|::)(?:Query::(select|insert|update|delete)|(Select|Insert|Update|Delete)Statement::(?:new|default))$/
+const START = /(?:^|::)(?:(?:Query|Table)::(select|insert|update|delete|truncate)|(Select|Insert|Update|Delete)Statement::(?:new|default))$/
+/** What a function of the library starts: Query::select(). */
+export const verbOf = (external: string): Verb | undefined => {
+  const start = START.exec(external)
+  return (start?.[1] ?? start?.[2]?.toLowerCase()) as Verb | undefined
+}
 /** Where a table is written, and what is done to it. */
 const TABLES: Record<string, [at: number, op: SqlTable['op']]> = {
   from: [0, 'read'], from_as: [0, 'read'], into_table: [0, 'write'], table: [0, 'write'], from_table: [0, 'write'],
@@ -22,7 +29,7 @@ const TABLES: Record<string, [at: number, op: SqlTable['op']]> = {
 const MAX_DEPTH = 8
 
 /** What the library itself calls a statement. */
-export const isSeaQuery = (t: RType | undefined): boolean => !!t && /^(?:(?:Select|Insert|Update|Delete)Statement|With(?:Clause|Query))$/.test(t.name) && (!t.item || t.item.kind === 'external')
+export const isSeaQuery = (t: RType | undefined): boolean => !!t && /^(?:(?:Select|Insert|Update|Delete|TableTruncate)Statement|With(?:Clause|Query))$/.test(t.name) && (!t.item || t.item.kind === 'external')
 /** They hand out the text, or the text and the values: build_sqlx(PostgresQueryBuilder). */
 export const BUILDS = /^(?:build(?:_\w+)?|to_string)$/
 
@@ -45,12 +52,11 @@ export class SeaQuery {
     for (const { at: place, call } of this.places.steps(at, e, before)) {
       if (!call) continue
       const { name, data, external = '' } = call
-      const start = START.exec(external)
-      if (start) own.verb ??= (start[1] ?? start[2]?.toLowerCase()) as Verb
-      const where = data.on ? TABLES[name] : undefined
-      const table = where && data.args[where[0]]
-      if (table && where) own.tables.push(...this.tableNames(place, table).map((t) => ({ name: t, op: where[1] })))
-      if (name === 'table_name' && data.args[0]) for (const t of this.tableNames(place, data.args[0])) own.named.add(t)
+      const verb = verbOf(external)
+      if (verb) own.verb ??= verb
+      const { table, tables, named } = this.partOf(place, call)
+      own.tables.push(...tables)
+      for (const t of named) own.named.add(t)
       for (const a of data.args) {
         if (a === table || !mayHoldQuery(a)) continue
         const inner = this.query(place, a, call.index, depth + 1)
@@ -61,6 +67,17 @@ export class SeaQuery {
       }
     }
     return own
+  }
+
+  /** The tables that one call adds, and the names that it gives; `table` is the argument that says so. */
+  partOf(at: Place, { name, data }: RustCall): { table?: Expr; tables: SqlTable[]; named: string[] } {
+    const where = data.on ? TABLES[name] : undefined
+    const table = where && data.args[where[0]]
+    return {
+      ...(table ? { table } : {}),
+      tables: table ? this.tableNames(at, table).map((t) => ({ name: t, op: where[1] })) : [],
+      named: name === 'table_name' && data.args[0] ? this.tableNames(at, data.args[0]) : [],
+    }
   }
 
   /** Users::Table, (Schema::Table, Users::Table), Alias::new("users"), or one of several. */
@@ -91,8 +108,10 @@ export class SeaQuery {
 /** Plain values are most of what a statement is given. */
 const mayHoldQuery = (e: Expr): boolean => !['text', 'type', 'path', 'unknown', 'file'].includes(e.k)
 
-function nameOf({ data, name, impls }: TypeInfo): string {
-  if (data.table) return data.table
+function nameOf(item: TypeInfo): string {
+  const { data, name, impls } = item
+  const table = data.table ?? tableOfEntity(item)
+  if (table) return table
   // What an implementation by hand says is only known by running it.
   return data.derives?.some((d) => d.endsWith('Iden')) || !impls.some((i) => i.trait?.name.endsWith('Iden')) ? snake(name) : `\${${name}}`
 }

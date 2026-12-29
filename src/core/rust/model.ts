@@ -125,6 +125,8 @@ export interface ItemData {
   deref?: string
   /** The table that it stands for in the database: #[iden = "users"], or what Diesel's table! declares. */
   table?: string
+  /** Of the relations of an entity of SeaORM: path of the other entity, by variant. */
+  relations?: Map<string, string>
   /** Path of the module that Diesel has for its table. */
   tableOf?: string
   /** Such paths for all tables that its queries start from. */

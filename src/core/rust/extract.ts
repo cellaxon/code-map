@@ -4,6 +4,7 @@ import { Body } from './extract-body'
 import type { FunctionData, ImplData, ItemData, ModuleData, RustFileData, TypeData } from './model'
 import { snake } from './as-sql'
 import { readAliases, readTable, tableOf } from './extract-diesel'
+import { entityTypes, relationsOf } from './extract-sea-orm'
 import { documentedRoute } from './macro-text'
 import { allBounds, boundsOf, field, ITEMS, kids, readUse, typeOf } from './nodes'
 
@@ -65,7 +66,7 @@ export class Extractor {
     const kind = ITEMS[n.type]
     if (kind) {
       const item = this.declaration(kind, n, name, line, attributes, rename, within?.body)
-      here.items.push(item)
+      here.items.push(item, ...entityTypes(item, attributes.map((a) => a.text)))
       // sea_query::enum_def makes an enum with the names of the table and its columns.
       const made = attributes.flatMap((a) => /^#\[\s*(?:\w+::)*enum_def\b(.*)/s.exec(a.text)?.[1] ?? [])[0]
       const said = (key: string): string | undefined => new RegExp(`\\b${key}\\s*=\\s*"([^"]*)"`).exec(made ?? '')?.[1]
@@ -109,6 +110,8 @@ export class Extractor {
     else if (kind === 'enum') {
       const variants = (item.variants = new Map<string, Map<string, TypeData>>())
       for (const v of kids(content)) if (v.type === 'enum_variant') variants.set(field(v, 'name')?.text ?? '', fieldsOf(field(v, 'body'), rename))
+      const relations = derives.includes('DeriveRelation') ? relationsOf(kids(content).flatMap((v) => (v.type === 'enum_variant' ? { name: field(v, 'name')?.text ?? '', attributes: attributesBefore(v) } : []))) : undefined
+      if (relations) item.relations = relations
     } else if (kind === 'trait') {
       item.functions = []
       this.members(kids(content), item.functions, (item.consts = []), rename)
@@ -212,6 +215,13 @@ export class Extractor {
       for (const n of kids(root)) if (n.type === 'static_item') this.here.items.push(this.declaration('const', n, field(n, 'name')?.text ?? '', shift + n.startPosition.row + 1, [], undefined, undefined, shift))
     })
   }
+}
+
+/** Attributes are nodes before the one they belong to. */
+function attributesBefore(n: Node): string[] {
+  const out: string[] = []
+  for (let at = n.previousNamedSibling; at && (at.type === 'attribute_item' || at.type.endsWith('comment')); at = at.previousNamedSibling) if (at.type === 'attribute_item') out.push(at.text)
+  return out
 }
 
 function fieldsOf(body: Node | null, rename?: (path: string) => string): Map<string, TypeData> {

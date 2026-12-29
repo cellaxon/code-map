@@ -65,8 +65,8 @@ export class Places {
     return { in: this.resolver.of(f), on: isSelf && at.on ? at.on : called?.item && called.item.kind !== 'trait' ? called : undefined, given }
   }
 
-  /** The calls that a value was made with, in the order in which they are written: up to the one that uses it. What went into a call for which `ends` holds is left out. */
-  steps(at: Place, e: Expr | undefined, before = Infinity, ends: (call: RustCall) => boolean = () => false): Step[] {
+  /** The calls that a value was made with, in the order in which they are written: up to the one that uses it. `ends` says where to stop: before a call, or at it, when what it is made on is something else. */
+  steps(at: Place, e: Expr | undefined, before = Infinity, ends: (call: RustCall) => 'before' | 'at' | false = () => false): Step[] {
     const out: Step[] = []
     const seen = new Map<Place, Set<string>>()
     let left = MAX_STEPS
@@ -81,10 +81,11 @@ export class Places {
     const call = (p: Place, i: number, depth: number): void => {
       if (!isNew(p, `${i}`)) return
       const c = p.in.call(i)
-      if (ends(c)) return
-      const targets = c.data.ref ? [] : this.targets(p, c)
+      const end = ends(c)
+      if (end === 'before') return
+      const targets = c.data.ref || end ? [] : this.targets(p, c)
       if (!targets.length) {
-        if (c.data.on) value(p, c.data.on, depth, i)
+        if (c.data.on && !end) value(p, c.data.on, depth, i)
         out.push({ at: p, call: { ...c, index: i } })
         return
       }

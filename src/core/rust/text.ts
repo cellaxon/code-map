@@ -20,7 +20,7 @@ const MAX_DEPTH = 12
 /** Puts text together from what the code says. What is only known while the program runs stays as "${name}". */
 export class Texts {
   private readonly constants = new Map<ConstInfo, RustFunction>()
-  private readonly seaQuery: SeaQuery
+  readonly seaQuery: SeaQuery
 
   constructor(
     private readonly program: Program,

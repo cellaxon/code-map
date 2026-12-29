@@ -2,6 +2,7 @@
 // through them.
 import { isDieselQuery } from './diesel'
 import { ownItem, type RType } from './program'
+import { isOrmQuery, ormResult } from './sea-orm-types'
 import { isSeaQuery } from './sea-query'
 import { ROUTERS } from './verbs'
 
@@ -30,7 +31,7 @@ export function elementOf(t: RType | undefined): RType | undefined {
 /** What is left after "?", or after unwrap. */
 export const unwrapped = (t: RType | undefined): RType | undefined => (t && isMaybe(t) ? t.args[0] : t)
 /** It holds something, and lets others use it as if it were that. */
-export const isWrapper = (t: RType): boolean => t.args.length === 1 && !LISTS.has(t.name) && !isMaybe(t) && !/^\W/.test(t.name) && !/^(?:fn|SqlQuery|DieselQuery|Selection|SqlBuilder)$/.test(t.name)
+export const isWrapper = (t: RType): boolean => t.args.length === 1 && !LISTS.has(t.name) && !isMaybe(t) && !/^\W/.test(t.name) && !/^(?:fn|SqlQuery|DieselQuery|Selection|SqlBuilder)$/.test(t.name) && !isOrmQuery(t)
 
 /** What a method of a library gives to the closure that it is called with. */
 export function givenBy(on: RType, name: string, at: number, start: () => RType | undefined): RType | undefined {
@@ -101,6 +102,11 @@ export function resultOf(on: RType, { name, types, args }: MethodUse): RType | u
   }
   if (on.name === 'Entry') return /^(?:or_insert\w*|or_default)$/.test(name) ? held : /^and_modify$/.test(name) ? on : LIBRARY
   if (LISTS.has(on.name)) {
+    // orders.load_one(customer::Entity, db), of SeaORM
+    if (name.startsWith('load_') && args[0]) {
+      const row = ormResult(make('Select', args[0]), { name: 'one', types, args }, make).args[0]
+      return make('Result', many(name === 'load_one' ? row : many(row?.args[0])))
+    }
     if (name === 'collect' || name === 'try_collect') {
       const to = types[0]
       if (name === 'try_collect') return make('Result', to ?? many(unwrapped(held)))
@@ -135,6 +141,7 @@ export function resultOf(on: RType, { name, types, args }: MethodUse): RType | u
     if (name === 'select' || name === 'returning') return make('DieselQuery', selected(args[0]))
     return on.name === 'DieselQuery' ? on : make('DieselQuery')
   }
+  if (isOrmQuery(on)) return ormResult(on, { name, types, args }, make)
   if (isSeaQuery(on)) return name === 'to_string' ? TEXT : name.startsWith('build') ? make('()', TEXT, LIBRARY) : name === 'query' ? make('WithQuery') : on
   if (ROUTERS.has(on.name)) return name === 'split_for_parts' ? make('()', make('Router'), LIBRARY) : on
   if (on.name === 'SqlQuery') {
@@ -162,6 +169,11 @@ export function returnOf(path: string, args: (RType | undefined)[], types: (RTyp
   if (/^diesel::|^(?:insert_into|insert_or_ignore_into|replace_into|sql_query)$/.test(path) && /^(?:update|delete|insert_into|insert_or_ignore_into|replace_into|select|sql_query)$/.test(name)) return make('DieselQuery')
   // sea_query::Query::select()
   if (of === 'Query' && /^(?:select|insert|update|delete|with)$/.test(name)) return make(name === 'with' ? 'WithClause' : `${name[0]?.toUpperCase()}${name.slice(1)}Statement`)
+  // sea_orm::Insert::one(order)
+  if (/(?:^|::)(?:Insert|Update|Delete)::(?:one|many)$/.test(path)) return make(of === 'Insert' ? of : `${of}${name === 'one' ? 'One' : 'Many'}`, first)
+  if (of === 'Table' && name === 'truncate') return make('TableTruncateStatement')
+  if (name === 'find_by_statement') return make('Selector', LIBRARY)
+  if (of === 'Statement' && name.startsWith('from_')) return make('Statement')
   if (name === 'Some') return some(first)
   if (name === 'Ok') return make('Result', first)
   if (name === 'Err') return make('Result', undefined, first)

@@ -3,8 +3,9 @@ import type { Call } from '../call-graph'
 import type { OwnerInfo } from '../code'
 import { isDieselQuery } from './diesel'
 import { elementOf, givenBy, isWrapper, LIBRARY, make, partOf, resultOf, returnOf, unwrapped } from './library'
-import type { CallData, Expr } from './model'
+import type { CallData, Expr, TypeData } from './model'
 import { hasMore, inside, isConst, isFunction, isModule, isType, type Program, type RType, type RustFunction, type Scope } from './program'
+import { ormOfRow, ormStart } from './sea-orm-types'
 import { takesHandler } from './verbs'
 
 export interface RustCall extends Call<RustFunction> {
@@ -210,7 +211,7 @@ export class FunctionReader {
       const own = receiver && receiver !== on ? (program.method(receiver, found.name) ?? found) : found
       if (receiver) call.on = receiver
       this.target(call, own, receiver, data.args[0])
-      type = this.returned(own, receiver, this.given(data))
+      type = this.returned(own, receiver, data)
     } else if (isType(found)) type = { name: found.name, args: [], item: found }
     else if (isConst(found)) type = program.type(found.const.type, { module: found.module, on: found.on })
     else if (found && 'variant' in found) type = { name: found.of.name, args: [], item: found.of }
@@ -219,7 +220,7 @@ export class FunctionReader {
       call.external = external
       const of = program.type({ name: path.slice(0, Math.max(0, path.lastIndexOf('::'))) }, scope)
       // User::find_by_id(...), which a derive has added.
-      type = of?.item && of.item.kind !== 'external' && hasMore(of.item) ? (ofDiesel(of, data.name) ?? { ...of, guess: true }) : returnOf(external, this.args(data), this.given(data))
+      type = of?.item && of.item.kind !== 'external' && hasMore(of.item) ? (ofDiesel(of, data.name) ?? ormStart(of, data.name, make) ?? { ...of, guess: true }) : returnOf(external, this.args(data), this.given(data))
       if (!isDieselQuery(type) && /(?:^|::)query(?:_as|_scalar)?(?:_with)?$/.test(external)) type = make('SqlQuery', data.name.startsWith('query_as') || data.name.startsWith('query_scalar') ? this.given(data).at(-1) : LIBRARY)
     }
     // A table or a column of Diesel is written like the name of a function.
@@ -246,21 +247,38 @@ export class FunctionReader {
     const found = this.lookUp(on, data.name)
     if (found) {
       this.target(call, found, on, data.on)
-      call.type = this.returned(found, program.strip(on), this.given(data))
+      call.type = this.returned(found, program.strip(on), data)
       return
     }
     const behind = program.strip(on) ?? on
     // Anything that has a trait of a library may be something of the project.
     if (behind.dyn && !behind.item && program.methodsByName.has(data.name)) call.unknownReceiver = true
+    const row = behind.item && ormOfRow(behind, data.name, this.args(data), make)
     // What a macro has added to a type of the project, or a lock was asked for.
-    if (behind.item && behind.item.kind !== 'external' && !isDieselQuery(behind)) call.type = /^(?:clone|as_ref|as_mut|borrow|to_owned|by_ref|deref|unwrap|expect)$/.test(data.name) ? on : hasMore(behind.item) ? { ...behind, guess: true } : undefined
+    if (row) call.type = row
+    else if (behind.item && behind.item.kind !== 'external' && !isDieselQuery(behind)) call.type = /^(?:clone|as_ref|as_mut|borrow|to_owned|by_ref|deref|unwrap|expect)$/.test(data.name) ? on : hasMore(behind.item) ? { ...behind, guess: true } : undefined
     else call.type = resultOf(behind, { name: data.name, types: this.given(data), args: this.args(data) })
   }
 
-  private returned(f: RustFunction, on: RType | undefined, given: (RType | undefined)[]): RType | undefined {
+  /** What a function of its own types is asked for: page::<Order>(q), or what it is given says so: fn page<Q: QuerySelect>(q: Q) -> (Q, bool). */
+  private typeArgs({ data: { bounds, params, ret } }: RustFunction, data: CallData): (RType | undefined)[] {
+    const said = this.given(data)
+    if (said.length || !bounds?.size || !ret) return said
+    const first = data.args.length - params.length
+    return [...bounds.keys()].map((name) => {
+      if (!isNamed(ret, name)) return undefined
+      for (const [i, p] of params.entries()) {
+        const found = p && isNamed(p, name) && data.args[i + first] ? matching(p, this.typeOf(data.args[i + first]), name) : undefined
+        if (found && found !== LIBRARY) return found
+      }
+      return undefined
+    })
+  }
+
+  private returned(f: RustFunction, on: RType | undefined, data: CallData): RType | undefined {
     const { program } = this
     if (!f.data.ret) return make('()')
-    const scope = program.scopeOf(f, given)
+    const scope = program.scopeOf(f, this.typeArgs(f, data))
     // Through an impl the type arguments are those of the object, and "Self" is what it was called on.
     if (on && !isModule(f.owner) && (on.item === f.owner || (f.owner.kind === 'external' && f.owner.name === on.name))) {
       scope.on = on.item?.kind === 'trait' ? on : { ...on, args: on.args.length ? on.args : (f.on?.args ?? []) }
@@ -290,4 +308,17 @@ export class FunctionReader {
     const field = receiver?.k === 'field' ? this.program.strip(this.typeOf(receiver.of))?.item : undefined
     if (field && receiver?.k === 'field') call.choice = { key: `${field.id}.${receiver.name}`, methods: new Map([...all].map(([owner, own]): [OwnerInfo, RustFunction[]] => [owner, [own]])) }
   }
+}
+
+const isNamed = (t: TypeData, name: string): boolean => t.name === name || !!t.args?.some((a) => isNamed(a, name))
+
+/** What stands for a name: Order for "T" of Option<T>, if Option<Order> is given. */
+function matching(t: TypeData, given: RType | undefined, name: string): RType | undefined {
+  if (!given || t.name === name) return given
+  if (given.name !== t.name.slice(t.name.lastIndexOf(':') + 1)) return undefined
+  for (const [i, a] of (t.args ?? []).entries()) {
+    const found = isNamed(a, name) ? matching(a, given.args[i], name) : undefined
+    if (found) return found
+  }
+  return undefined
 }
