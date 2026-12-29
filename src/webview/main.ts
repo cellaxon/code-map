@@ -411,8 +411,10 @@ async function showTable(id: string): Promise<void> {
   )
 }
 
-async function showNode(n: TypeRef & Partial<FlowNode>): Promise<void> {
-  if (n.kind === 'table') return showTable(n.id)
+async function showNode(given: TypeRef & Partial<FlowNode>): Promise<void> {
+  if (given.kind === 'table') return showTable(given.id)
+  // A result of the search or a use of a table says less than the step of the path that it is.
+  const n = shownFlow?.nodes.find((x) => x.id === given.id) ?? given
   selected = n.id
   shownTable = undefined
   // The steps that use the table that was shown before.

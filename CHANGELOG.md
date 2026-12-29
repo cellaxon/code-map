@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.1
+
+- Fixed: when you picked a statement on the open path in the search or in the details of a table, its details said that the tables are not known, although they are.
+
 ## 0.10.0
 
 - New: the details of a statement show its SQL, laid out line by line, from mapper XML, annotations and code. A button copies it. Dynamic parts of MyBatis stay as they are written, and what is only known while the program runs is shown as `${…}`.
