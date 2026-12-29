@@ -1,6 +1,7 @@
 import { CallGraph, type AppliedLink } from '../call-graph'
 import type { Entrance } from '../code'
-import type { TypeRef } from '../types'
+import { readableSql } from '../sql-text'
+import type { SqlText, TypeRef } from '../types'
 import type { EdgeData, NodeData, Vertex, Vertices } from '../vertices'
 import type { FunctionKind } from './code'
 import { isModule, type Program, type RType, type RustFunction, type TypeInfo } from './program'
@@ -118,10 +119,14 @@ export class RustCalls extends CallGraph<RustFunction, RustCall> {
     if (!s) return
     const { api, sql, tables, op, label, file } = s
     const found = sql === undefined ? { uncertain: true, note: 'sqlNotFound' as const } : {}
+    const sqlOf = (): SqlText[] => {
+      const text = readableSql(sql ?? '')
+      return text ? [{ text, file: node.file, line: node.line }] : []
+    }
     const node: NodeData = file
       ? { id: `sql:${file}`, kind: 'sql', label, sub: file.slice(file.lastIndexOf('/') + 1), file, line: 1, ...(op ? { op } : {}) }
       : { id: `sql:${f.id}:${next()}`, kind: 'sql', label, sub: api, file: f.file, line: call.line, ...(op ? { op } : {}), ...found }
-    this.map.connect(from, this.map.use(node, sql === undefined ? {} : { uses: tables }), { ...edge, ...found })
+    this.map.connect(from, this.map.use(node, sql === undefined ? {} : { uses: tables, sqlOf }), { ...edge, ...found })
   }
 
   /** Nothing stands for a statement without being a function with a body. */

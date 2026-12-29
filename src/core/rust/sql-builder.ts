@@ -1,5 +1,5 @@
 // The crate sql_builder: puts a statement together from the calls that make it.
-import { ALTERNATIVE } from '../sql-tables'
+import { ALTERNATIVE, MADE } from '../sql-tables'
 
 /** A call on the builder, with its arguments as far as they are known: "${name}" for the others. */
 export interface BuilderCall {
@@ -19,7 +19,7 @@ export function composeSql(calls: BuilderCall[]): string | undefined {
   // One or the other: if archived { select_from("a") } else { select_from("b") }
   const starts = calls.filter((c) => c.name === start.name)
   const tables = new Set(starts.flatMap((c) => (c.args[0] ?? '').split(ALTERNATIVE)))
-  return [...tables].map((table) => compose(calls, start.name, table)).join(ALTERNATIVE)
+  return [...tables].map((table) => compose(calls, start.name, table)).join(ALTERNATIVE) + MADE
 }
 
 function compose(calls: BuilderCall[], start: string, table: string): string {

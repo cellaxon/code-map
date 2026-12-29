@@ -106,18 +106,30 @@ export class Tables {
     return this.read(scriptSql(parts.map((p) => this.program.sqlText(p, from)).join(' ')))
   }
 
+  /** The SQL in an annotation, as it is written; undefined for a provider. */
+  textOf(a: AnnotationData, from: ClassInfo): string | undefined {
+    return a.name.endsWith('Provider') ? undefined : (a.args.value ?? a.args.query)?.map((p) => this.program.sqlText(p, from)).join(' ')
+  }
+
+  private queryOf(decl: MethodInfo | undefined): AnnotationData | undefined {
+    return decl && this.program.effectiveAnnotations(decl.annotations, decl.owner).find((a) => a.name === 'Query' || a.name === 'NativeQuery')
+  }
+
+  /** What @Query says, and whether that is SQL of the database. */
+  queryText(decl: MethodInfo | undefined): { text: string; isNative: boolean; line: number } | undefined {
+    const query = this.queryOf(decl)
+    const text = decl && query && this.textOf(query, decl.owner)
+    return text ? { text, isNative: query.name === 'NativeQuery' || query.args.nativeQuery?.[0] === 'true', line: query.line } : undefined
+  }
+
   /** The query of a repository method; undefined when it has none that says which tables it uses. */
   ofQuery(decl: MethodInfo | undefined, entity: ClassInfo | null | undefined): SqlTable[] | undefined {
-    const query = decl && this.program.effectiveAnnotations(decl.annotations, decl.owner).find((a) => a.name === 'Query' || a.name === 'NativeQuery')
-    const parts = query && (query.args.value ?? query.args.query)
-    if (!parts) return undefined
-    const text = parts
-      .map((p) => this.program.sqlText(p, decl.owner))
-      .join(' ')
+    const query = this.queryText(decl)
+    if (!query) return undefined
+    const text = query.text
       .replace(/#\{\s*#entityName\s*\}/g, entity?.name ?? '?')
       .replace(/[:?]?#\{[^}]*\}/g, ' ? ')
-    const native = query.name === 'NativeQuery' || query.args.nativeQuery?.[0] === 'true'
-    const found = native ? distinctTables(tableUses(text)) : this.ofJpql(text)
+    const found = query.isNative ? distinctTables(tableUses(text)) : this.ofJpql(text)
     return found.length ? found : undefined
   }
 

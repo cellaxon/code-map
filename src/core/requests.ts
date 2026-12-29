@@ -29,6 +29,8 @@ export function answer(a: Analysis, method: AnalysisMethod, params: Params): Req
       return a.reach(String(params.node))
     case 'table':
       return a.table(String(params.id))
+    case 'sql':
+      return a.sql(String(params.node))
     case 'find':
       return a.find(String(params.text))
     case 'impact':

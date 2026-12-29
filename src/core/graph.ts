@@ -3,7 +3,7 @@ import type { Codebase, Connected, Entrance, EntryPoint, FunctionInfo } from './
 import { CodeMapError } from './errors'
 import { questionOf, WHO_CALLS, type CodeRecord } from './records'
 import { isDynamic } from './sql-tables'
-import type { EndpointInfo, FileProblem, Flow, FlowEdge, FlowNode, Gaps, Marks, RecordStatus, TableInfo, TypeRef, UncertainItem } from './types'
+import type { EndpointInfo, FileProblem, Flow, FlowEdge, FlowNode, Gaps, Marks, RecordStatus, SqlText, TableInfo, TypeRef, UncertainItem } from './types'
 import { Vertices, type Arc, type EdgeData, type Vertex } from './vertices'
 
 /** Paths are short; this only guards against a chain that would make a drawing useless. */
@@ -290,6 +290,11 @@ export class Graph {
     })
     const uses = table.users.map(({ vertex: { node: n }, op, along }) => ({ id: n.id, kind: n.kind, label: n.label, file: n.file, line: n.line, ...(n.sub ? { sub: n.sub } : {}), op, ...(along ? { along } : {}) }))
     return { id, name: table.name, ...(isDynamic(table.name) ? { uncertain: true } : {}), uses: writeFirst(uses), reach: writeFirst(reach) }
+  }
+
+  /** The SQL that a node runs, as the code has it; nothing where a library puts it together. */
+  sql(node: string, read: (file: string) => string): SqlText[] {
+    return this.vertices.get(node).find((v) => v.sqlOf)?.sqlOf?.(read) ?? []
   }
 
   /** Every node and type that is part of some path, and every table. */

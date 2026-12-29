@@ -1,14 +1,16 @@
 import { CallGraph, type AppliedLink } from '../call-graph'
 import type { Entrance, EntryPoint } from '../code'
 import type { SqlTable } from '../sql-tables'
-import type { Note, TypeRef, UnusedStatement } from '../types'
+import { readableSql } from '../sql-text'
+import type { Note, SqlText, TypeRef, UnusedStatement } from '../types'
 import type { EdgeData, NodeData, Vertex, Vertices } from '../vertices'
 import { Cascades, repositoryChange, type Change } from './cascades'
 import type { Handler } from './endpoints'
+import { mapperText } from './extract-mapper'
 import { isPlusType, isWrapper, plusOperation, redeclaredOperation } from './mybatis-plus'
 import { Onward } from './onward'
 import { clientRequest, targetText } from './outgoing'
-import { selfType, SQL_ANNOTATIONS, SUPERTYPES_OF_ANYTHING, type ClassInfo, type MethodInfo, type Program, type RType } from './program'
+import { selfType, SQL_ANNOTATIONS, SUPERTYPES_OF_ANYTHING, type ClassInfo, type MethodInfo, type Program, type RType, type Statement } from './program'
 import { accepts, Resolver, WRITE_NAME, type ResolvedCall, type Terminal } from './resolver'
 import { Tables } from './tables'
 import { Versions } from './versions'
@@ -41,6 +43,11 @@ const isData = (t: Terminal): t is DataAccess => t.kind !== 'missing' && t.kind 
 
 const using = (uses: SqlTable[] | undefined): { uses?: SqlTable[] } => (uses ? { uses } : {})
 const fileName = (path: string): string => path.slice(path.lastIndexOf('/') + 1)
+
+function sqlAt(sql: string | undefined, { file, line }: { file: string; line: number }, isJpql = false): SqlText[] {
+  const text = readableSql(sql ?? '')
+  return text ? [{ ...(isJpql ? { jpql: true } : {}), text, file, line }] : []
+}
 
 /** The calls of a Java project on the map: Spring's beans, MyBatis, Spring Data and what else leads out of the code. */
 export class JavaCalls extends CallGraph<MethodInfo, ResolvedCall> {
@@ -225,7 +232,7 @@ export class JavaCalls extends CallGraph<MethodInfo, ResolvedCall> {
       const change = t.api === 'EntityManager' ? ENTITY_CHANGES[name] : undefined
       const uses = table && t.entity ? [{ name: table.name, op: t.op === 'write' ? ('write' as const) : ('read' as const) }, ...(change ? this.cascades.along(t.entity, change) : [])] : t.sql ? this.tables.ofCall(name, t.sql, m.owner) : undefined
       const op = table || !uses ? t.op : uses.some((u) => u.op === 'write') ? 'write' : 'read'
-      this.map.connect(from, this.map.use({ id: `jdbc:${m.id}:${nth}${m.self ? `@${m.self.id}` : ''}`, kind: 'sql', label: `${t.api}.${name}`, note: t.builtIn ? 'inheritedMethod' : 'jdbc', ...here, op }, using(uses)), edge)
+      this.map.connect(from, this.map.use({ id: `jdbc:${m.id}:${nth}${m.self ? `@${m.self.id}` : ''}`, kind: 'sql', label: `${t.api}.${name}`, note: t.builtIn ? 'inheritedMethod' : 'jdbc', ...here, op }, { ...using(uses), ...(t.sql ? { sqlOf: () => sqlAt(this.program.sqlText(t.sql ?? '', m.owner), here, name === 'createQuery') } : {}) }), edge)
       return
     }
     if (t.kind === 'plus') {
@@ -296,10 +303,10 @@ export class JavaCalls extends CallGraph<MethodInfo, ResolvedCall> {
     const xml = this.statement(cls, name, decl)
     if (xml) {
       const op = xml.tag === 'select' ? 'read' : 'write'
-      this.map.connect(v, this.map.use({ id: `sql:${xml.namespace}#${xml.id}`, kind: 'sql', label: `<${xml.tag} id="${xml.id}">`, sub: fileName(xml.file), file: xml.file, line: xml.line, op }, using(this.tables.ofStatement(xml))), {})
+      this.map.connect(v, this.map.use({ id: `sql:${xml.namespace}#${xml.id}`, kind: 'sql', label: `<${xml.tag} id="${xml.id}">`, sub: fileName(xml.file), file: xml.file, line: xml.line, op }, { ...using(this.tables.ofStatement(xml)), sqlOf: (read) => this.mapperSql(xml, read) }), {})
     } else if (annotation) {
       const op = SQL_ANNOTATIONS[annotation.name]
-      this.map.connect(v, this.map.use({ id: `sql:${id}@`, kind: 'sql', label: `@${annotation.name}`, sub: fileName(at.file), file: at.file, line: annotation.line, ...(op ? { op } : {}) }, using(this.tables.ofAnnotation(annotation, decl?.owner ?? cls))), {})
+      this.map.connect(v, this.map.use({ id: `sql:${id}@`, kind: 'sql', label: `@${annotation.name}`, sub: fileName(at.file), file: at.file, line: annotation.line, ...(op ? { op } : {}) }, { ...using(this.tables.ofAnnotation(annotation, decl?.owner ?? cls)), sqlOf: () => sqlAt(this.tables.textOf(annotation, decl?.owner ?? cls), { file: at.file, line: annotation.line }) }), {})
     } else {
       const sql = this.map.use({ id: `sql?:${id}`, kind: 'sql', label: `${cls.name}.${name}`, note: 'sqlNotFound', ...at, uncertain: true })
       this.map.connect(v, sql, { uncertain: true, note: 'sqlNotFound' })
@@ -314,7 +321,29 @@ export class JavaCalls extends CallGraph<MethodInfo, ResolvedCall> {
     const entity = this.program.repositoryEntity(cls)
     const node: NodeData = { id: `m:${id}`, kind: 'repository', label: `${cls.name}.${name}`, note, file: decl?.file ?? cls.file, line: decl?.line ?? cls.line, op }
     const change = has('Query') || has('NativeQuery') || through ? undefined : repositoryChange(name)
-    return this.onEntity(node, cls, entity, op, this.tables.ofQuery(decl, entity?.cls), change)
+    const v = this.onEntity(node, cls, entity, op, this.tables.ofQuery(decl, entity?.cls), change)
+    if (note === 'query') {
+      v.sqlOf = () => {
+        const query = this.tables.queryText(decl)
+        return query ? sqlAt(query.text, { file: node.file, line: query.line }, !query.isNative) : []
+      }
+    }
+    return v
+  }
+
+  /** A statement of a mapper file and the parts that it includes, in the order in which they are met. */
+  private mapperSql({ namespace, id }: Statement, read: (file: string) => string): SqlText[] {
+    const { mapperElements } = this.program
+    const seen = new Set([`statement:${namespace}.${id}`])
+    const out: SqlText[] = []
+    for (const key of seen) {
+      const e = mapperElements.get(key)
+      const text = e && mapperText(read(e.file), key)
+      if (!e || text === undefined) continue
+      out.push({ ...(out.length ? { name: `<sql id="${e.id}">` } : {}), text, file: e.file, line: e.line })
+      for (const used of e.uses) if (used.startsWith('sql:')) seen.add(used)
+    }
+    return out
   }
 
   // --- specifications --------------------------------------------------------------------------------------

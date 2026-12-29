@@ -2,7 +2,7 @@
 // that can be reached from the handler, so shared code is not worked out again for each endpoint.
 import type { FunctionInfo } from './code'
 import { isDynamic, tableKeys, type SqlTable } from './sql-tables'
-import type { FlowEdge, FlowNode, Note, TableRef, TypeRef } from './types'
+import type { FlowEdge, FlowNode, Note, SqlText, TableRef, TypeRef } from './types'
 
 export type NodeData = Omit<FlowNode, 'depth'>
 export type EdgeData = Omit<FlowEdge, 'from' | 'to'>
@@ -22,6 +22,8 @@ interface VertexData {
   uses?: SqlTable[]
   /** The types that are passed through it. Asked for only when the path is shown. */
   typesOf?: () => TypeRef[]
+  /** The SQL that is run here, with the parts that it includes. Asked for only when someone looks at it. */
+  sqlOf?: (read: (file: string) => string) => SqlText[]
 }
 export interface Vertex extends VertexData {
   index: number

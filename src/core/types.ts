@@ -215,6 +215,16 @@ export interface ProjectSummary {
   storeProblem?: 'unreadable' | 'version' | 'invalidEntries'
 }
 
+/** SQL as the code has it. */
+export interface SqlText {
+  /** Of a part that a statement includes; nothing for the statement itself. */
+  name?: string
+  jpql?: true
+  text: string
+  file: string
+  line: number
+}
+
 export type EndpointRef = Pick<EndpointInfo, 'id' | 'http' | 'path'>
 
 /** A table and who uses it. */

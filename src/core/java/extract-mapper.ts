@@ -1,10 +1,12 @@
 import type { MapperElement, MapperFileData, StatementData } from './model'
 import { ALTERNATIVE } from '../sql-tables'
+import { dedent } from '../sql-text'
 
 const ATTRS = String.raw`((?:"[^"]*"|'[^']*'|[^>"'])*)`
 const MAPPER = new RegExp(String.raw`<mapper\b${ATTRS}>`)
 const STATEMENT = new RegExp(String.raw`<(select|insert|update|delete|sql)\b${ATTRS}>`, 'g')
 const ELEMENT = new RegExp(String.raw`<(select|insert|update|delete|sql|resultMap|parameterMap)\b${ATTRS}>`, 'g')
+const ELEMENT_START = new RegExp(`^${ELEMENT.source}`)
 /** Attributes that name another element, and its kind. */
 const USES: [name: string, kind: string][] = [['refid', 'sql'], ['resultMap', 'map'], ['extends', 'map'], ['parameterMap', 'map'], ['select', 'statement']]
 const EMPTY_INCLUDE = new RegExp(String.raw`<include\b((?:"[^"]*"|'[^']*'|[^>"'/])*)/>`, 'g')
@@ -106,6 +108,15 @@ function elementsOf(text: string, namespace: string): (MapperElement & { from: n
     out.push({ key: `${kindOf(tag)}:${namespace}.${id}`, tag, id, line, uses: [...uses], from, to })
   }
   return out
+}
+
+/** What an element of a mapper file holds, just as it is written. */
+export function mapperText(source: string, key: string): string | undefined {
+  const text = readable(source)
+  const namespace = attribute(MAPPER.exec(text)?.[1] ?? '', 'namespace')
+  const element = namespace ? elementsOf(text, namespace).find((e) => e.key === key) : undefined
+  const inner = element && source.slice(element.from, element.to)
+  return inner && dedent(inner.slice(ELEMENT_START.exec(inner)?.[0].length))
 }
 
 /** The elements of a mapper file with their source, without comments and line breaks; none when it is not a mapper. */

@@ -1,5 +1,5 @@
 // Messages between the map view and whatever hosts it: the extension, or the CLI's local server.
-import type { EndpointRef, Flow, FoundCode, Impact, Marks, Progress, ProjectSummary, TableInfo } from '../core/types'
+import type { EndpointRef, Flow, FoundCode, Impact, Marks, Progress, ProjectSummary, SqlText, TableInfo } from '../core/types'
 import type { Layout } from './layout'
 
 export interface SourceExcerpt {
@@ -36,6 +36,8 @@ export interface Requests {
   reach: { params: { node: string }; result: EndpointRef[] }
   /** Who reads and writes a table, by its node ID; null when it is gone. */
   table: { params: { id: string }; result: TableInfo | null }
+  /** The SQL that a node runs, as the code has it; empty where there is none. */
+  sql: { params: { node: string }; result: SqlText[] }
   /** What changed code affects, compared with a branch or, without one, with the last commit. */
   impact: { params: { base: string }; result: Impact }
   find: { params: { text: string }; result: FoundCode }
@@ -69,7 +71,7 @@ export type Method = keyof Requests
 export const VIEW_METHODS = ['show', 'shown', 'list', 'fill', 'method', 'settings', 'reveal', 'layout'] as const satisfies Method[]
 export type ViewMethod = (typeof VIEW_METHODS)[number]
 /** Requests about the project, which every host answers. */
-export const METHODS: readonly Exclude<Method, ViewMethod>[] = ['project', 'flow', 'reach', 'table', 'impact', 'find', 'open', 'confirm', 'check', 'uncheck', 'source']
+export const METHODS: readonly Exclude<Method, ViewMethod>[] = ['project', 'flow', 'reach', 'table', 'sql', 'impact', 'find', 'open', 'confirm', 'check', 'uncheck', 'source']
 
 export interface RequestMessage {
   id: number

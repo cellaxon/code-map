@@ -1,4 +1,4 @@
-import type { AnnotationData, ClassData, InPlace, JavaFileData, MapperFileData, MethodData, StatementData } from './model'
+import type { AnnotationData, ClassData, InPlace, JavaFileData, MapperElement, MapperFileData, MethodData, StatementData } from './model'
 import { plusOf, type Plus } from './mybatis-plus'
 import { isClient } from './outgoing'
 import { CONFIGURED } from '../sql-tables'
@@ -129,6 +129,8 @@ export class Program {
   readonly namespaces = new Map<string, string>()
   /** Reusable parts of mapper files, by namespace and ID. */
   readonly fragments = new Map<string, string>()
+  /** Everything in mapper files that has an ID, by its key. */
+  readonly mapperElements = new Map<string, MapperElement & { file: string }>()
   /** Classes that share a fully qualified name. */
   readonly duplicates: ClassInfo[][] = []
 
@@ -160,6 +162,7 @@ export class Program {
     for (const m of mappers) {
       if (!this.namespaces.has(m.namespace)) this.namespaces.set(m.namespace, m.file)
       for (const [id, sql] of m.fragments) if (!this.fragments.has(`${m.namespace}.${id}`)) this.fragments.set(`${m.namespace}.${id}`, sql)
+      for (const e of m.elements) if (!this.mapperElements.has(e.key)) this.mapperElements.set(e.key, { ...e, file: m.file })
       for (const s of m.statements) {
         const key = `${m.namespace}#${s.id}`
         if (!this.statements.has(key)) this.statements.set(key, { ...s, file: m.file, namespace: m.namespace })

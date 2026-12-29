@@ -7,7 +7,7 @@ import { languageOf, readFiles, type ExtractedFile, type Threads } from './read-
 import { evidenceOf, findSnippet, loadRecords, rangeHash, snippetAt, WHO_CALLS, type CodeRecord, type StoreProblem } from './records'
 import { listSources, readSource, splitLines, type FileRules, type SourceFile } from './source-files'
 import { impactOf } from './impact'
-import type { EndpointRef, FileProblem, Flow, FoundCode, Impact, MethodHit, MethodLine, Progress, ProjectStats, ProjectSummary, TableInfo, TypeRef } from './types'
+import type { EndpointRef, FileProblem, Flow, FoundCode, Impact, MethodHit, MethodLine, Progress, ProjectStats, ProjectSummary, SqlText, TableInfo, TypeRef } from './types'
 
 export interface AnalyzeOptions {
   /** Folder that holds web-tree-sitter.wasm and the grammars. */
@@ -172,6 +172,10 @@ export class Analysis {
 
   table(id: string): TableInfo | null {
     return this.graph.table(id)
+  }
+
+  sql(node: string): SqlText[] {
+    return this.graph.sql(node, (file) => readSource(this.root, file).text)
   }
 
   /** What the code changed since the last commit, or since it left a branch, affects. */

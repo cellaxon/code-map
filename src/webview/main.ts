@@ -13,6 +13,7 @@ import type { Layout } from '../shared/layout'
 import { toMermaid } from '../shared/mermaid'
 import type { ShowTarget } from '../shared/protocol'
 import { Splitter } from './splitter'
+import { sqlBlocks } from './sql-view'
 import './style.css'
 
 interface State extends ListState {
@@ -421,6 +422,7 @@ async function showNode(n: TypeRef & Partial<FlowNode>): Promise<void> {
   if (shownFlow?.nodes.some((x) => x.id === n.id) && current) visit({ endpoint: current, node: n.id })
   const states = [transaction(n), n.op && n.op !== 'unknown' && t(`op.${n.op}`), n.uncertain && t('uncertain'), describe(t, full)].filter(Boolean).join(' · ')
   const types = (n.types ?? []).map((x) => h('button', { className: 'chip', onclick: () => run(pick(x)) }, x.label, ' ', h('span', { className: 'muted' }, t(`kind.${x.kind}`))))
+  const sqlBox = h('div', { className: 'block' })
   const reachBox = h('div', { className: 'block' })
   detail.replaceChildren(
     ...[
@@ -429,14 +431,17 @@ async function showNode(n: TypeRef & Partial<FlowNode>): Promise<void> {
       foldRow(n.id),
       record && recordBox(record),
       tableChips(full),
+      sqlBox,
       dataList(n.id),
       types.length > 0 && section(t('ui.types'), h('div', { className: 'chips' }, ...types)),
       reachBox,
     ].filter((x): x is HTMLElement => !!x),
   )
-  const [reach, source] = await Promise.all([n.kind === 'endpoint' ? null : host.request('reach', { node: n.id }), host.preview ? sourceBox(n.file, n.line) : null])
+  const hasSql = n.kind === 'sql' || n.kind === 'repository'
+  const [reach, source, sql] = await Promise.all([n.kind === 'endpoint' ? null : host.request('reach', { node: n.id }), host.preview ? sourceBox(n.file, n.line) : null, hasSql ? host.request('sql', { node: n.id }) : []])
   // Something else is shown by now, or the same node once more.
   if (!reachBox.isConnected) return
+  sqlBox.replaceChildren(...sqlBlocks(t, sql, (file, line) => run(openAt(file, line))))
   if (reach) reachBox.replaceChildren(...reachList(reach))
   if (source) detail.insertBefore(source, reachBox)
 }
